@@ -286,3 +286,27 @@ test("parallel background tasks in one and in several workspaces all finish, wit
   const prompts = sessionCalls(calls, "/prompt").map((call) => call.body.text).sort();
   assert.deepEqual(prompts, targets.map((_, i) => `Parallel job ${i}`).sort(), "each prompt reached OpenCode once");
 });
+
+test("--resume-job continues one named task's session and refuses unsafe targets", async (t) => {
+  const { baseUrl, calls } = await serveV2(t);
+  const run = cli(t, baseUrl);
+  const first = await run("task", "First");
+  assert.equal(first.exitCode, 0, first.stderr);
+  const firstId = first.stdout.match(/## Job: (\S+)/)[1];
+  const created = calls.filter((c) => c.path === "/api/session" && c.method === "POST").length;
+
+  const resumed = await run("task", "--resume-job", firstId, "Follow up");
+  assert.equal(resumed.exitCode, 0, resumed.stderr);
+  assert.match(resumed.stdout, /- \*\*OpenCode Session\*\*: ses_fixture/);
+  assert.equal(calls.filter((c) => c.path === "/api/session" && c.method === "POST").length, created, "no new session");
+
+  assert.equal((await run("task", "--resume-job", "task-missing", "x")).exitCode, 4);
+  const both = await run("task", "--resume-job", firstId, "--fresh", "x");
+  assert.equal(both.exitCode, 3);
+  assert.match(both.stderr, /only one of --resume-last, --resume-job and --fresh/);
+  const elsewhere = createTmpDir("opencode-elsewhere");
+  t.after(() => cleanupTmpDir(elsewhere));
+  const wrongPlace = await run("task", "--cwd", elsewhere, "--resume-job", firstId, "x");
+  assert.equal(wrongPlace.exitCode, 3);
+  assert.match(wrongPlace.stderr, /pass --cwd/);
+});
