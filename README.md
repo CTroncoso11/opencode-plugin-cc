@@ -49,6 +49,7 @@ This repository is a Claude Code **plugin marketplace** with one plugin.
 | Plugin | `opencode` (folder `plugins/opencode`, manifest `plugins/opencode/.claude-plugin/plugin.json`) |
 | Plugin ID | `opencode@ctroncoso-opencode-plugin-cc` |
 | Commands | `/opencode:delegate`, `/opencode:review`, `/opencode:status`, `/opencode:result`, `/opencode:cancel`, `/opencode:setup` |
+| Agents | `opencode:opencode-worker`, `opencode:opencode-investigator` (see [Use from subagents and workflows](#use-from-subagents-and-workflows)) |
 
 ### Install
 
@@ -155,7 +156,7 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | Command | Purpose |
 | --- | --- |
 | `/opencode:review` | OpenCode's built-in `/review`; supports `--base <ref>`, `--scope` and `--model` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--fresh`, `--background` |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background` |
 | `/opencode:status` | Running/recent jobs for the current repository |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
@@ -172,8 +173,10 @@ OpenCode session.
 
 Claude prepares the delegation prompt with the context needed for the request,
 referencing existing artifacts by path or URL and including conversation-only
-details inline. Claude calls the companion directly with that prepared prompt,
-not through a forwarding Claude subagent or with raw command arguments.
+details inline. For the slash commands, Claude calls the companion directly with
+that prepared prompt, not through a forwarding Claude subagent or with raw
+command arguments. Subagents and Workflow scripts use the plugin's agents
+instead (see below).
 For `/opencode:delegate --fresh implement the plan`, this means
 supplying the plan's path or its inline contents; `--fresh` changes session
 routing, not context preparation.
@@ -206,6 +209,134 @@ Enable the optional Stop review gate with `/opencode:setup --enable-review-gate`
 It reviews Claude's response before allowing a stop. It is disabled by default
 and may increase latency and model usage.
 
+## Use from subagents and workflows
+
+The plugin has two Claude Code subagents that hand work to OpenCode. Use them
+when the hand-off must happen inside another agent: a Workflow script, a
+subagent, or several OpenCode jobs that run at the same time. In the main
+conversation, `/opencode:delegate` is still the simplest way.
+
+| Agent | OpenCode agent | Use it for |
+| --- | --- | --- |
+| `opencode:opencode-worker` | `build` (may edit files and run commands) | Implementation, fixes, refactors, tests in one folder |
+| `opencode:opencode-investigator` | `plan` (read-only: no edits, no shell, no subagents) | Research, diagnosis, code reading, a review with your own instructions |
+
+Each agent is a thin forwarder: Haiku at low effort, with only the Bash tool and
+no CLAUDE.md. It never reads the repository or does the work itself. It writes
+the task to a temporary file, starts one background companion job, waits in
+rounds of `wait-and-result --max-wait 480` (at most 20 rounds, inside the Bash
+10-minute limit), and returns the companion's `## Job:` report verbatim. It
+never starts a second job for the same request. Its errors are one line that
+starts with `ERROR:`. Both agents preload the internal `opencode-forwarding`
+skill, which holds this procedure in one place.
+
+There are two agents, not one with a mode flag, so that read-only is a choice of
+agent and not a word in the prompt: the investigator always passes
+`--agent plan` and refuses `--agent build` or `--write`.
+
+### The prompt
+
+The first line holds the routing controls; the rest is the task text, passed to
+OpenCode unchanged.
+
+```text
+--cwd D:/work/repo --model deepseek/deepseek-flash
+Fix the failing test in tests/calc.test.mjs. Run the test suite before you finish.
+```
+
+| Control | Meaning |
+| --- | --- |
+| `--cwd <absolute folder>` (or a line `cwd: <folder>`) | Required. The agent fails at once without it; it never guesses |
+| `--model <provider/model>` | Optional. Without it the companion default applies (see below) |
+| `--agent build` or `--agent plan` | Worker only; the investigator is always `plan` |
+| `--resume` | Continue the latest OpenCode task session in that folder |
+| `--resume-job <task-id>` | Continue the session of one named task (safe with parallel workers) |
+| `--fresh` | Start a new session (the default) |
+
+OpenCode does not see the Claude conversation, so put all needed context in the
+task text.
+
+### Agent tool
+
+```text
+Agent({
+  subagent_type: "opencode:opencode-worker",
+  description: "Fix calc test in OpenCode",
+  prompt: "--cwd D:/work/repo\nFix the failing test in tests/calc.test.mjs. Run the tests before you finish."
+})
+```
+
+The result is the job report. `- **Status**: completed` means success; a failed
+or cancelled job shows `failed` or `cancelled` there, with the error below it.
+
+### Workflow script
+
+Parallel writers must not share a folder: give each worker its own git worktree
+(`git worktree add ../repo-a -b task-a`). Create the worktrees before the
+workflow and pass their paths in `args`. The agents need an explicit `--cwd`, so
+do not use `isolation: 'worktree'` with them. Investigators can share a folder.
+
+```js
+export const meta = {
+  name: 'opencode-fan-out',
+  description: 'Run OpenCode workers in parallel worktrees, then one read-only check',
+  phases: [{ title: 'Work' }, { title: 'Check' }],
+}
+
+// args: [{ dir: 'D:/work/repo-a', task: '...' }, { dir: 'D:/work/repo-b', task: '...' }]
+phase('Work')
+const reports = await parallel(args.map((item, i) => () =>
+  agent(`--cwd ${item.dir}\n${item.task}`, {
+    agentType: 'opencode:opencode-worker',
+    model: 'haiku',
+    effort: 'low',
+    label: `worker ${i + 1}`,
+  })))
+
+const done = (report) => typeof report === 'string' && /- \*\*Status\*\*: completed/.test(report)
+log(`${reports.filter(done).length}/${reports.length} OpenCode jobs completed`)
+
+phase('Check')
+const review = await agent(
+  `--cwd ${args[0].dir}\nRead the changes in this worktree and list any bug you find. Do not edit files.`,
+  { agentType: 'opencode:opencode-investigator', model: 'haiku', effort: 'low' })
+
+return { reports, review }
+```
+
+### Default OpenCode model
+
+The agents name no OpenCode model, so the companion picks one in this order:
+`--model` in the prompt, `OPENCODE_PLUGIN_MODEL`, the saved default, then the
+model configured for the OpenCode agent. To use DeepSeek Flash for every job:
+
+```bash
+sh "<plugin root>/scripts/run.sh" config --set-model deepseek/deepseek-flash
+# or, for one shell or CI job:
+export OPENCODE_PLUGIN_MODEL=deepseek/deepseek-flash
+```
+
+`config --unset-model` clears the saved default. An unknown model fails before
+any job starts (exit code 3), and the report shows the model OpenCode really used.
+
+### Cost
+
+- The Claude side is small: a Haiku wrapper at low effort that makes one start
+  call and a few wait calls. A test run with three parallel jobs (two workers
+  and one investigator, started from a Sonnet session) cost about USD 0.07 in
+  Claude tokens.
+- OpenCode bills its own provider (for example DeepSeek) for the real work.
+- A job that runs a long time costs one short Haiku turn per 8-minute wait round.
+
+### Parallel jobs
+
+Any number of companions can run at once, in one workspace or in many. Job state
+updates use a lock and atomic file replacement, so parallel `task`, `status`,
+`wait-and-result` and hook calls never lose each other's updates, and active
+jobs are never pruned from the job list. In one shared folder, the "files
+changed" of a writer also counts files that another writer changed at the same
+time; use one worktree per writer.
+
 ## Companion CLI
 
 Claude Code calls the companion through one launcher, `scripts/run.sh`. It runs
@@ -227,6 +358,9 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   `--prompt-file -`, or as the remaining words. Use `--` before text that starts
   with `--`. No prompt ever goes through a shell or onto a worker's command line,
   so quotes, `$`, `&`, `%` and newlines arrive unchanged.
+- `task --resume-last` continues the newest task session in the workspace;
+  `task --resume-job <task-id>` continues the session of that one task (it must
+  have finished and belong to the same workspace).
 - `review` runs OpenCode's built-in `/review` and accepts no custom instructions
   (positional or `--prompt-file`); use `task --agent plan` for that.
 - Unknown options are errors. Errors are one line on stderr.

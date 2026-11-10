@@ -14,7 +14,7 @@ Claude dispatches and waits directly through Bash. Return OpenCode's report rath
 
 ## Resuming Sessions
 
-`task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available.
+`task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available. `task --resume-job <task-id>` reuses the session of that one finished task in the same workspace; use it when several jobs run in parallel.
 
 ## Inspecting Progress
 
