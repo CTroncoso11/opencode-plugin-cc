@@ -250,3 +250,39 @@ test("prompt timeout cancels an in-flight V2 request and interrupts server execu
   assert.match(result.stdout, /- \*\*Status\*\*: failed/);
   assert.equal(calls.filter((c) => c.path.endsWith("/interrupt")).length, 1);
 });
+
+test("parallel background tasks in one and in several workspaces all finish, with status reads in between", async (t) => {
+  const { baseUrl, calls } = await serveV2(t);
+  const run = cli(t, baseUrl);
+  const shared = createTmpDir("opencode-shared");
+  const other = createTmpDir("opencode-other");
+  t.after(() => { cleanupTmpDir(shared); cleanupTmpDir(other); });
+  const targets = [shared, shared, shared, shared, shared, other, other, other];
+
+  const [started, reads] = await Promise.all([
+    Promise.all(targets.map((cwd, i) => run("task", "--background", "--cwd", cwd, `Parallel job ${i}`))),
+    Promise.all(Array.from({ length: 6 }, () => run("status", "--json", "--all", "--cwd", shared))),
+  ]);
+  for (const read of reads) {
+    assert.equal(read.exitCode, 0, read.stderr);
+    assert.ok(Array.isArray(JSON.parse(read.stdout).running));
+  }
+  const ids = started.map((out) => {
+    assert.equal(out.exitCode, 0, out.stderr);
+    return out.stdout.match(/background: (\S+)/)[1];
+  });
+  assert.equal(new Set(ids).size, targets.length, "every task got its own ID");
+
+  const finished = await Promise.all(ids.map((id) => run("wait-and-result", id, "--max-wait", "30")));
+  finished.forEach((out, i) => {
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(out.stdout, new RegExp(`## Job: ${ids[i]}`));
+  });
+  for (const [i, id] of ids.entries()) {
+    const one = JSON.parse((await run("status", id, "--json")).stdout);
+    assert.equal(one.job.status, "completed", `${id} is recorded as completed`);
+    assert.equal(one.workspaceRoot, path.resolve(targets[i]), `${id} stays in its own workspace`);
+  }
+  const prompts = sessionCalls(calls, "/prompt").map((call) => call.body.text).sort();
+  assert.deepEqual(prompts, targets.map((_, i) => `Parallel job ${i}`).sort(), "each prompt reached OpenCode once");
+});

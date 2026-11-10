@@ -1,11 +1,8 @@
 // Job control: query, sort, enrich, and build status snapshots.
 
 import { tailLines } from "./fs.mjs";
-import { jobLogPath, listWorkspaceStates, loadState } from "./state.mjs";
+import { ACTIVE_STATUSES, jobLogPath, listWorkspaceStates, loadState } from "./state.mjs";
 
-// "starting", "investigating" and "finalizing" are phases that older records
-// stored as statuses; they still mean the job has not finished.
-const ACTIVE_STATUSES = new Set(["pending", "queued", "running", "starting", "investigating", "finalizing"]);
 const FINISHED_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
 /**

@@ -1,8 +1,7 @@
 // Job lifecycle tracking and progress reporting for the OpenCode companion.
 
-import fs from "node:fs";
 import path from "node:path";
-import { ensureDir, appendLine } from "./fs.mjs";
+import { ensureDir, appendLine, writeJson } from "./fs.mjs";
 import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath } from "./state.mjs";
 
 const SESSION_ID_ENV = "OPENCODE_COMPANION_SESSION_ID";
@@ -68,9 +67,7 @@ export async function runTrackedJob(workspacePath, job, runner) {
     report("starting", `Job ${job.id} started`);
     const result = await runner({ report, log });
 
-    const dataFile = jobDataPath(workspacePath, job.id);
-    ensureDir(path.dirname(dataFile));
-    fs.writeFileSync(dataFile, JSON.stringify(result, null, 2), "utf8");
+    writeJson(jobDataPath(workspacePath, job.id), result);
 
     upsertJob(workspacePath, {
       id: job.id,

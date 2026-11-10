@@ -7,9 +7,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureDir, readJson, writeJson } from "./fs.mjs";
+import { readJson, readJsonDetailed, writeJson } from "./fs.mjs";
+import { withFileLock } from "./file-lock.mjs";
 
 const MAX_JOBS = 50;
+// "starting", "investigating" and "finalizing" are phases that older records
+// stored as statuses; they still mean the job has not finished.
+export const ACTIVE_STATUSES = new Set(["pending", "queued", "running", "starting", "investigating", "finalizing"]);
 
 /**
  * Derive the opencode-companion's own plugin data directory from the script's
@@ -87,7 +91,8 @@ function stateFile(root) {
 }
 
 /**
- * Load the state for a workspace.
+ * Load the state for a workspace. A reader never blocks on writers: every
+ * write replaces the file atomically, so a read sees a whole file.
  * @param {string} workspacePath
  * @returns {{ config: object, jobs: object[] }}
  */
@@ -98,13 +103,29 @@ export function loadState(workspacePath) {
 }
 
 /**
- * Save the state for a workspace.
+ * Save the state for a workspace. Use updateState for read-modify-write.
  * @param {string} workspacePath
  * @param {object} state
  */
 export function saveState(workspacePath, state) {
   const root = stateRoot(workspacePath);
   writeJson(stateFile(root), { ...state, workspace: workspacePath });
+}
+
+/**
+ * Read a JSON file for an update made under its lock. A file that cannot be
+ * parsed is moved aside (kept for inspection) instead of being overwritten
+ * as if it were empty; a lasting read error throws.
+ * @param {string} filePath
+ * @param {() => object} empty
+ * @returns {object}
+ */
+function readForUpdate(filePath, empty) {
+  const read = readJsonDetailed(filePath);
+  if (!read.exists) return empty();
+  if ("data" in read && read.data && typeof read.data === "object") return read.data;
+  fs.renameSync(filePath, `${filePath}.corrupt-${Date.now()}`);
+  return empty();
 }
 
 /**
@@ -146,23 +167,31 @@ export function loadPluginConfig() {
  * @returns {{ model?: string }}
  */
 export function updatePluginConfig(mutator) {
-  const config = loadPluginConfig();
-  mutator(config);
-  writeJson(pluginConfigFile(), config);
-  return config;
+  const file = pluginConfigFile();
+  return withFileLock(`${file}.lock`, () => {
+    const config = readForUpdate(file, () => ({}));
+    mutator(config);
+    writeJson(file, config);
+    return config;
+  });
 }
 
 /**
- * Update the state atomically using a mutator function.
+ * Update the state with a mutator. The read, the mutation and the write run
+ * under a lock, so concurrent companions (parallel workers, status calls,
+ * hooks) never lose each other's updates.
  * @param {string} workspacePath
  * @param {(state: object) => void} mutator
  * @returns {object} the updated state
  */
 export function updateState(workspacePath, mutator) {
-  const state = loadState(workspacePath);
-  mutator(state);
-  saveState(workspacePath, state);
-  return state;
+  const file = stateFile(stateRoot(workspacePath));
+  return withFileLock(`${file}.lock`, () => {
+    const state = readForUpdate(file, () => ({ config: {}, jobs: [] }));
+    mutator(state);
+    saveState(workspacePath, state);
+    return state;
+  });
 }
 
 /**
@@ -172,7 +201,7 @@ export function updateState(workspacePath, mutator) {
  */
 export function generateJobId(prefix) {
   const ts = Date.now().toString(36);
-  const rand = Math.random().toString(36).slice(2, 8);
+  const rand = crypto.randomBytes(4).toString("hex");
   return `${prefix}-${ts}-${rand}`;
 }
 
@@ -190,12 +219,22 @@ export function upsertJob(workspacePath, job) {
     } else {
       state.jobs.push({ ...job, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     }
-    // Prune old jobs beyond MAX_JOBS
-    if (state.jobs.length > MAX_JOBS) {
-      state.jobs.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-      state.jobs = state.jobs.slice(0, MAX_JOBS);
-    }
+    state.jobs = pruneJobs(state.jobs);
   });
+}
+
+/**
+ * Keep at most MAX_JOBS jobs, dropping the oldest finished ones first. Active
+ * jobs are always kept, however many parallel workers run.
+ * @param {object[]} jobs
+ * @returns {object[]}
+ */
+function pruneJobs(jobs) {
+  if (jobs.length <= MAX_JOBS) return jobs;
+  const time = (job) => new Date(job.updatedAt).getTime() || 0;
+  const finished = jobs.filter((job) => !ACTIVE_STATUSES.has(job.status)).sort((a, b) => time(b) - time(a));
+  const keep = new Set(finished.slice(0, Math.max(0, MAX_JOBS - (jobs.length - finished.length))));
+  return jobs.filter((job) => ACTIVE_STATUSES.has(job.status) || keep.has(job));
 }
 
 /**

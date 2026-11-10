@@ -17,10 +17,8 @@
 // when the server is unreachable, so callers can sprinkle autoHealJob at
 // the top of status-reading paths without wrapping in try/catch themselves.
 
-import fs from "node:fs";
-import path from "node:path";
 
-import { ensureDir } from "./fs.mjs";
+import { writeJson } from "./fs.mjs";
 import { upsertJob, jobDataPath } from "./state.mjs";
 import { connect, createClient, formatModel } from "./opencode-server.mjs";
 import { isActiveJob } from "./job-control.mjs";
@@ -160,15 +158,13 @@ export async function autoHealJob(workspace, job, opts = {}) {
 
     // Persist the result payload to disk so handleResult can surface it.
     try {
-      const dataFile = jobDataPath(workspace, job.id);
-      ensureDir(path.dirname(dataFile));
       const payload = {
         rendered: probe.text,
         summary,
         healed: true,
         finish: probe.finish,
       };
-      fs.writeFileSync(dataFile, JSON.stringify(payload, null, 2), "utf8");
+      writeJson(jobDataPath(workspace, job.id), payload);
     } catch (err) {
       // Non-fatal: the status transition below is still useful.
       process.stderr.write(`auto-heal: failed to write data file for ${job.id}: ${err.message}\n`);

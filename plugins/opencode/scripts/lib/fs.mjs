@@ -1,7 +1,42 @@
 // Filesystem utilities for the OpenCode companion.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+
+// Windows reports these while another process briefly holds the file
+// (a reader, an antivirus scan, a concurrent rename). They clear in moments.
+const TRANSIENT_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+const RETRY_ATTEMPTS = 40;
+const RETRY_DELAY_MS = 25;
+
+const sleepCell = new Int32Array(new SharedArrayBuffer(4));
+
+/**
+ * Block the current thread. Every state operation is synchronous, so the
+ * waits that serialize them are synchronous too.
+ * @param {number} ms
+ */
+export function sleepSync(ms) {
+  Atomics.wait(sleepCell, 0, 0, ms);
+}
+
+/**
+ * Run `operation`, retrying while it fails with a transient Windows error.
+ * @template T
+ * @param {() => T} operation
+ * @returns {T}
+ */
+function retryTransient(operation) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return operation();
+    } catch (err) {
+      if (!TRANSIENT_CODES.has(err?.code) || attempt >= RETRY_ATTEMPTS) throw err;
+      sleepSync(RETRY_DELAY_MS);
+    }
+  }
+}
 
 /**
  * Ensure a directory exists (recursive mkdir).
@@ -18,22 +53,50 @@ export function ensureDir(dirPath) {
  */
 export function readJson(filePath) {
   try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return JSON.parse(retryTransient(() => fs.readFileSync(filePath, "utf8")));
   } catch {
     return null;
   }
 }
 
 /**
- * Write a JSON file atomically (write to tmp then rename).
+ * Read a JSON file and tell a missing file apart from one that cannot be
+ * read or parsed. Transient read errors are retried; a lasting one throws.
+ * @param {string} filePath
+ * @returns {{ exists: false } | { exists: true, data: any } | { exists: true, invalid: true }}
+ */
+export function readJsonDetailed(filePath) {
+  let text;
+  try {
+    text = retryTransient(() => fs.readFileSync(filePath, "utf8"));
+  } catch (err) {
+    if (err?.code === "ENOENT") return { exists: false };
+    throw err;
+  }
+  try {
+    return { exists: true, data: JSON.parse(text) };
+  } catch {
+    return { exists: true, invalid: true };
+  }
+}
+
+/**
+ * Write a JSON file atomically: write a uniquely named temporary file, then
+ * rename it over the target. Readers see the old or the new file, never a
+ * partial one.
  * @param {string} filePath
  * @param {any} data
  */
 export function writeJson(filePath, data) {
   ensureDir(path.dirname(filePath));
-  const tmp = `${filePath}.tmp.${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, filePath);
+  const tmp = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
+    retryTransient(() => fs.renameSync(tmp, filePath));
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 /**
