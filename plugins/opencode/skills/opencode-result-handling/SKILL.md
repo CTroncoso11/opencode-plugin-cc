@@ -14,11 +14,11 @@ Claude dispatches and waits directly through Bash. Return OpenCode's report rath
 
 ## Parent Jobs
 
-A `fanout`, `best-of` or `queue` report has no OpenCode session of its own. After the output it shows a table of its child task jobs: status, changes (`<n> file(s), +<added> -<removed>`), verify result, cost, and for best-of also tokens and duration. The last column says what happened to each child's changes: `in worktree` (not applied yet), `applied`, `picked`, `discarded`, `conflict: <files>` or `no changes`. Return it verbatim; the commands under "Next:" are for the user to choose, not for Claude to run unasked.
+A `fanout`, `best-of` or `queue` report has no OpenCode session of its own. After the output it shows a table of its child task jobs: status, changes (`<n> file(s), +<added> -<removed>`), verify result, cost, and for best-of also tokens and duration. The last column says what happened to each child's changes: `in worktree` (not applied yet), `applied`, `picked`, `discarded`, `conflict: <files>` or `no changes`. The table reads each child job when the report prints, so after a cancel or a stopped coordinator it shows the children's real status. The header's model lists the models the children used; "Files Changed" lists what was applied to the workspace (for the queue, what its tasks changed). Return it verbatim; the commands under "Next:" are for the user to choose, not for Claude to run unasked. A foreground `fanout` or `best-of` that exits 2 is still running: wait with the `next` command from its JSON line.
 
 ## Resuming Sessions
 
-`task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available. `task --resume-job <task-id>` reuses the session of that one finished task in the same workspace; use it when several jobs run in parallel.
+`task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available. Tasks started by `fanout`, `best-of` or `queue` are never picked. `task --resume-job <task-id>` reuses the session of that one finished task in the same workspace; use it when several jobs run in parallel.
 
 ## Inspecting Progress
 

@@ -289,14 +289,26 @@ later flow):
 - `lib/job-wait.mjs`: `jobPoller(workspace)` reads a job and reconciles a dead
   worker (heals a finished session; fails a job whose worker died before it had
   a session); `runJobs(workspace, ids, { start, concurrency, onSettled, shouldStop })`
-  starts pending jobs and waits for all of them.
+  starts pending jobs (`start` may be async) and waits for all of them, without
+  letting a slow `onSettled` hold up the others; `waitAndReport(workspace, id,
+  seconds)` waits for a job and prints its report or a "still running" JSON
+  line (exit 2), as `wait-and-result` does.
+- `lib/process.mjs`: `runShell(cmd, cwd, { timeoutMs, maxChars })` runs a
+  command line through the system shell and kills its whole process tree on
+  timeout.
 - `lib/job-cancel.mjs`: `cancelJob(workspace, job, reason?)` interrupts the
   session, stops the worker and cancels the active jobs whose `parentJobId` is
-  this job, recursively.
+  this job, recursively; `cancelChildJobs(workspace, parentId)` cancels only
+  the children (for a parent that already stopped).
+- `lib/job-control.mjs`: `activeChildJobs(workspace, parentId)`;
+  `latestTaskSession` (used by `--resume-last`) skips jobs with a `parentJobId`.
 - `lib/parallel.mjs`: child creation in worktrees, `--verify` fallback,
   diff inspection, conflict-safe sequential apply, and the parent snapshot
   `job.parallel = { kind, base, children: [...] }` that the
-  `flows-parallel` report section (order 260) renders.
+  `flows-parallel` report section (order 260) renders, overlaid with the
+  current child job records (`liveEntries`). Parent coordinators always run
+  detached (`spawnJobProcess`); a foreground command only waits for them, at
+  most 570 s by default.
 - `discardJobWorktree` asks a running OpenCode server to release the worktree
   directory (`debug.location.evict`) before removing it; on Windows the server
   otherwise keeps it locked.
