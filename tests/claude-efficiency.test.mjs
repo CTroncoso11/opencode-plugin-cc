@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it, test } from "node:test";
 import { cli, serveV2 } from "./v2-fixture.mjs";
-import { excerpt, formatUsage, renderSummary } from "../plugins/opencode/scripts/lib/report-summary.mjs";
+import { excerpt, renderSummary, reportMode } from "../plugins/opencode/scripts/lib/report-summary.mjs";
+import { isProcessAlive, spawnOrphan } from "../plugins/opencode/scripts/lib/process.mjs";
 import { registerReportSection, unregisterReportSection } from "../plugins/opencode/scripts/lib/render.mjs";
 
 const LONG_OUTPUT = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
@@ -43,8 +47,12 @@ test("task rejects --max-wait without --wait, and --background with --wait", asy
   const { baseUrl } = await serveV2(t);
   const run = cli(t, baseUrl);
   assert.equal((await run("task", "--max-wait", "5", "x")).exitCode, 3);
-  assert.equal((await run("run", "--background", "x")).exitCode, 3);
-  assert.equal((await run("run", "--max-wait", "601", "x")).exitCode, 3);
+  const background = await run("run", "--background", "x");
+  assert.equal(background.exitCode, 3);
+  assert.match(background.stderr, /run always waits; use task --background/);
+  const tooLong = await run("run", "--max-wait", "591", "x");
+  assert.equal(tooLong.exitCode, 3);
+  assert.match(tooLong.stderr, /between 1 and 590/);
   assert.equal((await run("run", "--summary", "--full", "x")).exitCode, 3);
 });
 
@@ -67,9 +75,77 @@ test("--summary writes the full report to a file and prints a short summary with
   assert.match(full, /line 40/);
 
   const id = summary.stdout.match(/^## Job: (\S+)/)[1];
-  const result = await run("result", id);
-  assert.match(result.stdout, /line 40/, "without --summary the report is full");
+  const again = await run("result", id);
+  assert.ok(fullReportPath(again.stdout), "result keeps the mode the task was started with");
+  const result = await run("result", id, "--full");
+  assert.match(result.stdout, /line 40/);
   assert.equal(fullReportPath(result.stdout), undefined);
+});
+
+test("a task started with --summary keeps it in later wait-and-result calls", async (t) => {
+  const { baseUrl } = await serveV2(t, { text: LONG_OUTPUT, onPrompt: () => delay(1500) });
+  const run = cli(t, baseUrl);
+  const started = await run("task", "--background", "--summary", "Print forty lines");
+  assert.equal(started.exitCode, 0, started.stderr);
+  const id = started.stdout.match(/task-\S+/)[0];
+  const waited = await run("wait-and-result", id, "--max-wait", "30");
+  assert.equal(waited.exitCode, 0, waited.stderr);
+  assert.ok(fullReportPath(waited.stdout), waited.stdout);
+  assert.doesNotMatch(waited.stdout, /line 40/);
+});
+
+test("the run worker is not in the caller's process tree and survives a tree kill", async (t) => {
+  const { baseUrl } = await serveV2(t, { onPrompt: () => delay(2500) });
+  const run = cli(t, baseUrl);
+  const script = path.resolve("plugins/opencode/scripts/opencode-companion.mjs");
+  const env = { ...process.env, OPENCODE_SERVER_URL: baseUrl, OPENCODE_SERVER_PASSWORD: "fixture", OPENCODE_SERVER_USERNAME: "opencode",
+    OPENCODE_COMPANION_DATA: run.dataDir, OPENCODE_COMPLETION_POLL_MS: "10", OPENCODE_PROMPT_TIMEOUT_MS: "5000" };
+  const caller = spawn(process.execPath, [script, "run", "Slow task"], { cwd: run.dataDir, env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+  t.after(() => caller.kill());
+  let stderr = "";
+  const id = await new Promise((resolve, reject) => {
+    caller.stderr.on("data", (chunk) => {
+      stderr += chunk;
+      const found = /OpenCode task started: (task-\S+)/.exec(stderr);
+      if (found) resolve(found[1]);
+    });
+    caller.once("exit", () => reject(new Error(`run exited early: ${stderr}`)));
+  });
+
+  const workerPid = () => {
+    const stateDir = path.join(run.dataDir, "state");
+    for (const dir of fs.readdirSync(stateDir)) {
+      const job = JSON.parse(fs.readFileSync(path.join(stateDir, dir, "state.json"), "utf8")).jobs?.find((j) => j.id === id);
+      if (job?.pid) return job.pid;
+    }
+    return null;
+  };
+  let pid = workerPid();
+  for (let i = 0; !pid && i < 100; i++) {
+    await delay(50);
+    pid = workerPid();
+  }
+  assert.ok(pid, "the worker pid is recorded");
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/T", "/F", "/PID", String(caller.pid)], { windowsHide: true });
+  } else {
+    const parent = spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+    assert.notEqual(Number(parent), caller.pid);
+    caller.kill("SIGKILL");
+  }
+  await new Promise((resolve) => (caller.exitCode !== null ? resolve() : caller.once("exit", resolve)));
+  assert.ok(isProcessAlive(pid), "the worker keeps running");
+
+  const waited = await run("wait-and-result", id, "--max-wait", "30");
+  assert.equal(waited.exitCode, 0, waited.stderr);
+  assert.match(waited.stdout, /- \*\*Status\*\*: completed/);
+});
+
+test("spawnOrphan returns the pid of a running process, and rejects a missing command", async () => {
+  const pid = await spawnOrphan(process.execPath, ["-e", "setTimeout(() => {}, 3000)"]);
+  assert.ok(isProcessAlive(pid));
+  process.kill(pid);
+  await assert.rejects(spawnOrphan(path.resolve("no-such-command-here.exe"), []), /ENOENT|not found/i);
 });
 
 test("the reportMode setting selects summary reports, and --full overrides it", async (t) => {
@@ -105,14 +181,15 @@ describe("summary rendering", () => {
     assert.deepEqual(excerpt("z".repeat(50), 15, 10), { text: "z".repeat(10), omittedLines: 1 });
   });
 
-  it("formats usage and leaves it out when unknown", () => {
-    assert.equal(formatUsage(null), null);
-    const usage = { tokens: { input: 12345, output: 678, reasoning: 0, cacheRead: 100, cacheWrite: 0 }, costUSD: 0.01234, steps: 1 };
-    assert.equal(formatUsage(usage), "12,345 in / 678 out tokens, 100 cache read, $0.0123, 1 step");
+  it("prefers the call's flags, then the task's saved flags, then the setting", () => {
+    const job = { request: { flags: { summary: true } } };
+    assert.equal(reportMode(process.cwd(), {}, job), "summary");
+    assert.equal(reportMode(process.cwd(), { full: true }, job), "full");
+    assert.equal(reportMode(process.cwd(), { summary: true }, { request: { flags: { full: true } } }), "summary");
   });
 
-  it("adds job fields and the summaries of registered sections", (t) => {
-    registerReportSection({ id: "test-extra", order: 250, render: () => "long", summary: (job) => `extra for ${job.id}` });
+  it("shows only the header, the section summaries and the output excerpt", (t) => {
+    registerReportSection({ id: "test-extra", order: 250, render: () => "long", summary: (job) => `- **Usage**: ${job.usage.costUSD}` });
     t.after(() => unregisterReportSection("test-extra"));
     const job = {
       id: "task-1", type: "task", status: "failed", errorMessage: "budget exceeded", stopReason: "budget",
@@ -120,10 +197,9 @@ describe("summary rendering", () => {
     };
     const text = renderSummary(job, undefined, "C:\\data\\task-1.report.md");
     assert.match(text, /^## Job: task-1/);
-    assert.match(text, /- \*\*Usage\*\*: 1 in \/ 2 out tokens, \$0\.5000, 2 steps/);
-    assert.match(text, /- \*\*Stop Reason\*\*: budget/);
+    assert.equal(text.match(/\*\*Usage\*\*/g)?.length, 1, "a section's summary is the only usage line");
+    assert.doesNotMatch(text, /Stop Reason/);
     assert.match(text, /- \*\*Full Report\*\*: C:\/data\/task-1\.report\.md/);
-    assert.match(text, /extra for task-1/);
     assert.doesNotMatch(text, /\blong\b/);
     assert.match(text, /### Error\n\nbudget exceeded$/);
   });

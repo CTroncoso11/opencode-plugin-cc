@@ -13,6 +13,7 @@ const IS_WINDOWS = process.platform === "win32";
 const NATIVE_EXTENSIONS = [".exe", ".com"];
 const SHIM_EXTENSIONS = [".cmd", ".bat", ".ps1"];
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+const ORPHAN_LAUNCHER = path.join(import.meta.dirname, "orphan-launcher.mjs");
 
 /**
  * Read an environment variable without caring about its case (Windows uses "Path").
@@ -229,6 +230,46 @@ export function spawnDetached(cmd, args, opts = {}) {
   }
   child.unref();
   return child;
+}
+
+/**
+ * Start a detached process through a short-lived launcher, so the process is
+ * not a child of the caller. Killing the caller's process tree (a Bash
+ * timeout, Esc in Claude Code, `taskkill /T`) then leaves it running.
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, logFile?: string }} [opts]
+ * @returns {Promise<number>} the pid of the started process
+ */
+export function spawnOrphan(cmd, args, opts = {}) {
+  const spec = JSON.stringify({ cmd, args, cwd: opts.cwd, logFile: opts.logFile });
+  return new Promise((resolve, reject) => {
+    const launcher = spawn(process.execPath, [ORPHAN_LAUNCHER, spec], {
+      stdio: ["ignore", "pipe", "pipe"],
+      cwd: opts.cwd,
+      env: mergeEnv(opts.env),
+      windowsHide: true,
+    });
+    let stdout = "";
+    let stderr = "";
+    // The detached process may inherit the launcher's pipes on Windows, so the
+    // pid line is the signal, not the pipes closing.
+    const finish = (error, pid) => {
+      launcher.stdout.destroy();
+      launcher.stderr.destroy();
+      launcher.unref();
+      if (pid) resolve(pid);
+      else reject(error);
+    };
+    launcher.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      const pid = Number.parseInt(stdout, 10);
+      if (stdout.includes("\n") && pid > 0) finish(null, pid);
+    });
+    launcher.stderr.on("data", (chunk) => (stderr += chunk));
+    launcher.once("error", (err) => finish(err));
+    launcher.once("close", (code) => finish(new Error(stderr.trim() || `the launcher exited with code ${code}`)));
+  });
 }
 
 /**

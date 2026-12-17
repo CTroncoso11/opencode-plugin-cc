@@ -284,3 +284,13 @@ export function jobLogPath(workspacePath, jobId) {
 export function jobDataPath(workspacePath, jobId) {
   return path.join(stateRoot(workspacePath), "jobs", `${jobId}.json`);
 }
+
+/**
+ * Get the path for a job's full report file, written by summary reports.
+ * @param {string} workspacePath
+ * @param {string} jobId
+ * @returns {string}
+ */
+export function jobReportPath(workspacePath, jobId) {
+  return path.join(stateRoot(workspacePath), "jobs", `${jobId}.report.md`);
+}

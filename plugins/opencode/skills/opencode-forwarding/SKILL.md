@@ -72,12 +72,14 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 5
 - Exit 2, or the call timed out: the job is still running. Run the same call again with the same task ID.
 - Any other result (exit 3 or 4, or exit 1 without a report): return `ERROR: waiting for OpenCode task <task-id> failed: <the stderr line>` and stop.
 
-Run step 2 at most 8 times. If the job is still running after the 8th call, return these two lines and stop (the job keeps running in OpenCode):
+Run step 2 at most 25 times (about 4 hours with step 1, the default job timeout). If the job is still running after the 25th call, return these two lines and stop (the job keeps running in OpenCode):
 
 ```text
-OpenCode task <task-id> is still running after 8 wait rounds.
+OpenCode task <task-id> is still running after 25 wait rounds.
 Continue with: sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570
 ```
+
+`wait-and-result` uses the `--summary` or `--full` choice the job was started with, so do not add it here.
 
 ## Return
 

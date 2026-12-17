@@ -1,51 +1,31 @@
 // Summary reports: the full report goes to a file and the caller gets a short
-// summary with its path (--summary, or the reportMode setting).
+// summary with its path (--summary, or the reportMode setting). Packs that add
+// job fields show them here through a section's `summary` renderer.
 
 import fs from "node:fs";
 import path from "node:path";
 
 import { getConfig } from "./config.mjs";
-import { jobOutput, listReportSections, renderResult } from "./render.mjs";
-import { stateRoot } from "./state.mjs";
+import { listReportSections, renderResult } from "./render.mjs";
+import { jobReportPath } from "./state.mjs";
 
 export const EXCERPT_LINES = 15;
 export const EXCERPT_CHARS = 1500;
 
 /**
+ * `--full` and `--summary` of the current call win, then the flags the task
+ * was started with, then the reportMode setting.
  * @param {string} workspace
- * @param {string} jobId
- * @returns {string}
- */
-export function jobReportPath(workspace, jobId) {
-  return path.join(stateRoot(workspace), "jobs", `${jobId}.report.md`);
-}
-
-/**
- * `--full` and `--summary` win over the reportMode setting.
- * @param {string} workspace
- * @param {Record<string, unknown>} [options]
+ * @param {Record<string, unknown>} [options] - the current command's options
+ * @param {object} [job] - the job, for the flags saved in `job.request.flags`
  * @returns {"full"|"summary"}
  */
-export function reportMode(workspace, options = {}) {
-  if (options.full) return "full";
-  if (options.summary) return "summary";
+export function reportMode(workspace, options = {}, job = undefined) {
+  for (const flags of [options, job?.request?.flags ?? {}]) {
+    if (flags.full) return "full";
+    if (flags.summary) return "summary";
+  }
   return getConfig(workspace).reportMode === "summary" ? "summary" : "full";
-}
-
-/**
- * @param {import("./usage.mjs").SessionUsage|null|undefined} usage
- * @returns {string|null}
- */
-export function formatUsage(usage) {
-  if (!usage?.tokens) return null;
-  const count = (n) => Number(n ?? 0).toLocaleString("en-US");
-  const { input, output, reasoning, cacheRead } = usage.tokens;
-  const parts = [`${count(input)} in / ${count(output)} out tokens`];
-  if (reasoning) parts.push(`${count(reasoning)} reasoning`);
-  if (cacheRead) parts.push(`${count(cacheRead)} cache read`);
-  parts.push(`$${Number(usage.costUSD ?? 0).toFixed(4)}`);
-  parts.push(`${usage.steps ?? 0} step${usage.steps === 1 ? "" : "s"}`);
-  return parts.join(", ");
 }
 
 /**
@@ -66,6 +46,17 @@ export function excerpt(text, maxLines = EXCERPT_LINES, maxChars = EXCERPT_CHARS
 }
 
 /**
+ * The registered output section as a heading and its text.
+ * @param {string|null|undefined} rendered
+ * @returns {{ heading: string, text: string }|null}
+ */
+function splitSection(rendered) {
+  if (!rendered) return null;
+  const match = /^###\s+(.+)\r?\n(?:\r?\n)?([\s\S]*)$/.exec(rendered);
+  return match ? { heading: match[1].trim(), text: match[2] } : { heading: "Output", text: rendered };
+}
+
+/**
  * @param {object} job - an enriched job
  * @param {object|undefined} resultData
  * @param {string} reportFile - where the full report was written
@@ -73,28 +64,26 @@ export function excerpt(text, maxLines = EXCERPT_LINES, maxChars = EXCERPT_CHARS
  */
 export function renderSummary(job, resultData, reportFile) {
   const sections = listReportSections();
-  const header = sections.find((section) => section.id === "header")?.render(job, resultData) || `## Job: ${job.id}`;
-  const usage = formatUsage(job.usage);
-  const fields = [
-    job.title ? `- **Title**: ${job.title}` : null,
-    usage ? `- **Usage**: ${usage}` : null,
-    job.stopReason ? `- **Stop Reason**: ${job.stopReason}` : null,
-    job.verify ? `- **Verify**: ${job.verify.passed ? "passed" : "failed"} (\`${job.verify.cmd}\`)` : null,
-    job.worktree?.branch ? `- **Worktree Branch**: ${job.worktree.branch}` : null,
-    `- **Full Report**: ${reportFile.replace(/\\/g, "/")}`,
-  ].filter(Boolean);
+  const render = (id) => sections.find((section) => section.id === id)?.render(job, resultData);
+  const header = render("header") || `## Job: ${job.id}`;
 
   const extras = sections
     .filter((section) => section.id !== "header" && typeof section.summary === "function")
     .map((section) => section.summary(job, resultData));
 
-  const { heading, text } = jobOutput(job, resultData);
-  const shown = excerpt(text);
-  const body = shown.omittedLines > 0
-    ? `${shown.text}\n\n(${shown.omittedLines} more line${shown.omittedLines === 1 ? "" : "s"} in the full report)`
-    : shown.text;
+  const output = splitSection(render("output"));
+  let outputBlock = null;
+  if (output) {
+    const shown = excerpt(output.text);
+    const more = shown.omittedLines;
+    outputBlock = [
+      `### ${output.heading}${more > 0 ? " (excerpt)" : ""}`,
+      "",
+      more > 0 ? `${shown.text}\n\n(${more} more line${more === 1 ? "" : "s"} in the full report)` : shown.text,
+    ].join("\n");
+  }
 
-  return [`${header}\n${fields.join("\n")}`, ...extras, `### ${heading}${shown.omittedLines > 0 ? " (excerpt)" : ""}\n\n${body}`]
+  return [`${header}\n- **Full Report**: ${reportFile.replace(/\\/g, "/")}`, ...extras, outputBlock]
     .filter(Boolean)
     .join("\n\n");
 }
@@ -110,7 +99,7 @@ export function renderSummary(job, resultData, reportFile) {
  */
 export function formatJobReport(workspace, job, resultData, options) {
   const full = renderResult(job, resultData);
-  if (reportMode(workspace, options) !== "summary") return full;
+  if (reportMode(workspace, options, job) !== "summary") return full;
   const file = jobReportPath(workspace, job.id);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${full}\n`);

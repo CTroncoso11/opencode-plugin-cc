@@ -10,17 +10,20 @@ import { findJob, isActiveJob } from "./job-control.mjs";
 import { healJobs } from "./auto-heal.mjs";
 
 export const MAX_WAIT_LIMIT = 600;
+// run also starts the server and the worker inside the Bash 600 s limit.
+export const RUN_MAX_WAIT_LIMIT = 590;
 export const BLOCKING_WAIT_SECONDS = 570;
 
 /**
  * @param {string|boolean|undefined} value - the --max-wait text
  * @param {number} fallback - seconds when the option is not given
+ * @param {number} [limit] - the largest value allowed
  * @returns {number} seconds
  */
-export function parseMaxWait(value, fallback) {
+export function parseMaxWait(value, fallback, limit = MAX_WAIT_LIMIT) {
   const seconds = Number(value ?? fallback);
-  if (!Number.isInteger(seconds) || seconds < 1 || seconds > MAX_WAIT_LIMIT) {
-    throw usageError(`--max-wait must be a whole number of seconds between 1 and ${MAX_WAIT_LIMIT}.`);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > limit) {
+    throw usageError(`--max-wait must be a whole number of seconds between 1 and ${limit}.`);
   }
   return seconds;
 }

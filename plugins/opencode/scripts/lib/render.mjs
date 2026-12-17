@@ -61,28 +61,13 @@ function describeChanges(job, resultData) {
   return { summary, stat, files };
 }
 
-/**
- * The output of a finished job, or its error.
- * @param {object} job
- * @param {object} [resultData]
- * @returns {{ heading: "Output"|"Error", text: string }}
- */
-export function jobOutput(job, resultData) {
-  if (job.status === "failed" || job.status === "cancelled") {
-    return { heading: "Error", text: job.errorMessage ?? "Unknown error" };
-  }
-  const output = resultData?.rendered ?? resultData?.summary ?? job.result;
-  return { heading: "Output", text: output || "(No output captured)" };
-}
-
 const reportSections = new Map();
 
 /**
  * Add a section to the job report, or replace the section with the same id.
  * Sections print in ascending `order`, separated by a blank line; a section
- * whose render returns null or "" is left out. The optional `summary`
- * renders the section in summary reports (lib/report-summary.mjs).
- * @param {{ id: string, order: number, render: (job: object, resultData?: object) => string|null, summary?: (job: object, resultData?: object) => string|null }} section
+ * whose render returns null or "" is left out.
+ * @param {{ id: string, order: number, render: (job: object, resultData?: object) => string|null }} section
  */
 export function registerReportSection(section) {
   if (!section?.id || typeof section.render !== "function" || !Number.isFinite(section.order)) {
@@ -125,8 +110,11 @@ registerReportSection({
   id: "output",
   order: 200,
   render: (job, resultData) => {
-    const { heading, text } = jobOutput(job, resultData);
-    return [`### ${heading}`, "", text].join("\n");
+    if (job.status === "failed" || job.status === "cancelled") {
+      return ["### Error", "", job.errorMessage ?? "Unknown error"].join("\n");
+    }
+    const output = resultData?.rendered ?? resultData?.summary ?? job.result;
+    return ["### Output", "", output || "(No output captured)"].join("\n");
   },
 });
 

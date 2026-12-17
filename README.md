@@ -228,8 +228,12 @@ no CLAUDE.md. It never reads the repository or does the work itself. It writes
 the task to a temporary file and runs it with one blocking `run` call, which
 starts a tracked companion job and waits for it for up to 570 seconds (inside
 the Bash 10-minute limit). Most jobs end in that call, so the agent needs 2-3
-turns (`maxTurns: 12`). A longer job is waited for in rounds of
-`wait-and-result --max-wait 570` (at most 8 rounds). The agent returns the
+turns. A longer job is waited for in rounds of
+`wait-and-result --max-wait 570`, at most 25 rounds (`maxTurns: 28`), which is
+about 4 hours, the default job timeout. After that the agent returns that the
+job is still running, with the command to keep waiting. The companion worker is
+not a child of the `run` call, so a Bash timeout or Esc does not stop the job.
+The agent returns the
 companion's `## Job:` report verbatim. Put `--summary` in its prompt for a short
 report (see "Summary reports" below). It
 never starts a second job for the same request. Its errors are one line that
@@ -374,9 +378,12 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `run` (the same as `task --wait`) takes the `task` options, starts the task
   as a tracked background worker, prints `OpenCode task started: <task-id>` on
   stderr, and blocks until the job ends or `--max-wait` seconds pass (default
-  570, at most 600). Then it prints the report (exit 0 or 1), or one JSON line
-  with `task_id` and exit code 2; the job keeps running, and `wait-and-result`
-  picks it up. Without `--wait`, `task` runs in the foreground process.
+  570, at most 590, so the call ends inside the Bash 10-minute limit). Then it
+  prints the report (exit 0 or 1), or one JSON line with `task_id` and exit
+  code 2; the job keeps running, and `wait-and-result` picks it up. The worker
+  is started through a short-lived launcher, so it is not in the caller's
+  process tree: killing the `run` call does not stop the job. Without `--wait`,
+  `task` runs in the foreground process.
 - `review` runs OpenCode's built-in `/review` and accepts no custom instructions
   (positional or `--prompt-file`); use `task --agent plan` for that.
 - Unknown options are errors. Errors are one line on stderr.
@@ -388,6 +395,14 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   below); `--full` prints the full report whatever the setting.
 - `status --json` has a stable, versioned shape (`schemaVersion: 1`); see
   `plugins/opencode/skills/opencode-result-handling/SKILL.md`.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Job failed or was cancelled, or OpenCode returned an error |
+| 2 | Job still running (`run` or `wait-and-result` reached `--max-wait`, or `result` on an active job) |
+| 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model) |
+| 4 | Job not found, or the ID prefix is ambiguous |
 
 ### Settings
 
@@ -415,25 +430,18 @@ words. See [docs/v3-contract.md](docs/v3-contract.md) for each type.
 
 A summary report keeps Claude's context small. The companion writes the full
 report to `<state dir>/jobs/<job-id>.report.md` and prints only the `## Job:`
-header, a `Usage` line (tokens, cost, steps), the stop reason, verify result
-and worktree branch when the job has them, a `Full Report` line with the file
-path, and the first 15 lines (at most 1500 characters) of the output, with the
-count of lines left out. Errors are shown the same way. Report sections from
-other modules appear when they define a `summary` renderer.
+header, a `Full Report` line with the file path, a short line from each report
+section that defines a `summary` renderer (for example usage or verify), and the
+first 15 lines (at most 1500 characters) of the output, with the count of lines
+left out. Errors are shown the same way. A task keeps the mode it was started
+with: later `result` and `wait-and-result` calls print a summary too, unless
+they pass `--full`.
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --summary --cwd /path/to/repo --prompt-file /tmp/prompt.md
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set reportMode=summary
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" result <task-id> --full
 ```
-
-| Exit code | Meaning |
-| --- | --- |
-| 0 | Success |
-| 1 | Job failed or was cancelled, or OpenCode returned an error |
-| 2 | Job still running (`run` or `wait-and-result` reached `--max-wait`, or `result` on an active job) |
-| 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model) |
-| 4 | Job not found, or the ID prefix is ambiguous |
 
 ## V2 service and job lifecycle
 

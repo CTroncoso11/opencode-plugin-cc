@@ -11,5 +11,5 @@ Run the result command and return output verbatim. Replace `<repo>` with the abs
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" result --cwd "<repo>" $ARGUMENTS
 ```
 
-- `--summary` prints a short report and writes the full one to the file named in its `Full Report` line; `--full` overrides a `reportMode: "summary"` setting.
+- `--summary` prints a short report and writes the full one to the file named in its `Full Report` line; `--full` overrides a `reportMode: "summary"` setting. Without either flag, a task started with `--summary` prints a summary again.
 - Do not fix any issues mentioned in the result output.

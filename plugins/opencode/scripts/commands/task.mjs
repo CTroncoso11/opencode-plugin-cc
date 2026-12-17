@@ -3,15 +3,15 @@ import process from "node:process";
 import fs from "node:fs";
 
 import { readPrompt } from "../lib/args.mjs";
-import { EXIT, usageError } from "../lib/errors.mjs";
-import { commandContext, connectChecked, printJobReport, requireJob } from "../lib/cli.mjs";
+import { EXIT, CompanionError, usageError } from "../lib/errors.mjs";
+import { commandContext, commandName, connectChecked, printJobReport, requireJob } from "../lib/cli.mjs";
 import { configuredModel } from "../lib/config.mjs";
-import { spawnDetached } from "../lib/process.mjs";
+import { spawnOrphan } from "../lib/process.mjs";
 import { loadState, upsertJob, jobLogPath } from "../lib/state.mjs";
 import { isActiveJob, latestTaskSession } from "../lib/job-control.mjs";
 import { createJobRecord, getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { runTask } from "../lib/task-runner.mjs";
-import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait } from "../lib/job-wait.mjs";
+import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "../lib/job-wait.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "../..");
 const COMPANION_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "opencode-companion.mjs");
@@ -32,9 +32,13 @@ export async function run(argv) {
   if ([options["resume-last"], options["resume-job"], options.fresh].filter(Boolean).length > 1) {
     throw usageError("Use only one of --resume-last, --resume-job and --fresh.");
   }
-  if (options.background && options.wait) throw usageError("Use only one of --background and --wait.");
+  if (options.background && options.wait) {
+    throw usageError(commandName() === "run"
+      ? "run always waits; use task --background to start without waiting."
+      : "Use only one of --background and --wait.");
+  }
   if (options["max-wait"] !== undefined && !options.wait) throw usageError("--max-wait needs --wait (or the run subcommand).");
-  const maxWait = options.wait ? parseMaxWait(options["max-wait"], BLOCKING_WAIT_SECONDS) : 0;
+  const maxWait = options.wait ? parseMaxWait(options["max-wait"], BLOCKING_WAIT_SECONDS, RUN_MAX_WAIT_LIMIT) : 0;
 
   const isWrite = options.agent !== "plan";
   const agentName = options.agent ?? "build";
@@ -52,17 +56,22 @@ export async function run(argv) {
   if (options.background || options.wait) {
     const logFile = jobLogPath(workspace, job.id);
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    upsertJob(workspace, { id: job.id, status: "queued", phase: "queued", logFile });
     // The worker reads the prompt from the job record, so the prompt never
-    // passes through a command line.
-    const child = spawnDetached(process.execPath, [COMPANION_SCRIPT, "task-worker", "--job-id", job.id, "--cwd", workspace], {
-      cwd: workspace,
-      logFile,
-    });
-    // Recorded before the worker's first write, so cancel can stop a queued worker.
-    upsertJob(workspace, { id: job.id, status: "queued", phase: "queued", logFile, pid: child.pid });
-    child.once("error", (err) => {
-      upsertJob(workspace, { id: job.id, status: "failed", completedAt: new Date().toISOString(), errorMessage: `Worker did not start: ${err.message}` });
-    });
+    // passes through a command line. It is not a child of this process, so it
+    // keeps running when a blocking run call is killed.
+    let pid;
+    try {
+      pid = await spawnOrphan(process.execPath, [COMPANION_SCRIPT, "task-worker", "--job-id", job.id, "--cwd", workspace], {
+        cwd: workspace,
+        logFile,
+      });
+    } catch (err) {
+      const errorMessage = `Worker did not start: ${err.message}`;
+      upsertJob(workspace, { id: job.id, status: "failed", phase: "failed", completedAt: new Date().toISOString(), errorMessage });
+      throw new CompanionError(errorMessage, EXIT.FAILED);
+    }
+    upsertJob(workspace, { id: job.id, pid });
     if (options.wait) {
       console.error(`OpenCode task started: ${job.id}`);
       return awaitJobReport(workspace, job.id, { startedAt, deadline: startedAt + maxWait * 1000 });

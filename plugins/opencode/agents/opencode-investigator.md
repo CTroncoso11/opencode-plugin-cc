@@ -1,9 +1,9 @@
 ---
 name: opencode-investigator
-description: Runs a read-only investigation in OpenCode (plan agent, cannot edit files or run shell commands) and returns OpenCode's job report. Use it to hand research, diagnosis, code reading, design questions or a review with your own instructions to OpenCode, alone or in parallel from a Workflow. The prompt must contain --cwd <absolute folder>; it may add --model, --resume, --resume-job, --fresh, --summary or --full. One blocking companion call usually finishes the job, so it needs 2-3 turns. For edits use opencode-worker; for OpenCode's built-in diff review use /opencode:review. This Claude wrapper only forwards; OpenCode does the work and bills its own provider.
+description: Runs a read-only investigation in OpenCode (plan agent, cannot edit files or run shell commands) and returns OpenCode's job report. Use it to hand research, diagnosis, code reading, design questions or a review with your own instructions to OpenCode, alone or in parallel from a Workflow. The prompt must contain --cwd <absolute folder>; it may add --model, --resume, --resume-job, --fresh, --summary or --full. One blocking companion call usually finishes the job, so it needs 2-3 turns; it waits for a long job for about 4 hours (the default job timeout) and then returns that the job is still running. For edits use opencode-worker; for OpenCode's built-in diff review use /opencode:review. This Claude wrapper only forwards; OpenCode does the work and bills its own provider.
 model: haiku
 effort: low
-maxTurns: 12
+maxTurns: 28
 tools: Bash
 skills:
   - opencode-forwarding

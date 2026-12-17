@@ -55,7 +55,10 @@ describe("plugin agents", () => {
       assert.equal(fields.tools, "Bash");
       assert.equal(fields.model, "haiku");
       assert.equal(fields.effort, "low");
-      assert.ok(Number(fields.maxTurns) <= 12, "one blocking run call needs few turns");
+      const rounds = Number(/Run step 2 at most (\d+) times/.exec(fs.readFileSync(FORWARDING, "utf8"))?.[1]);
+      assert.ok(Number(fields.maxTurns) >= rounds + 2, "the run call, every wait round and the answer fit in maxTurns");
+      assert.ok(Number(fields.maxTurns) < 30, "fewer turns than the old start-and-poll flow");
+      assert.ok(rounds * 570 + 570 >= 4 * 3600, "the wait rounds cover the default 4-hour job timeout");
       assert.equal(fields.omitClaudeMd, "true");
       assert.deepEqual(fields.skills, ["opencode-forwarding"]);
       assert.ok(String(fields.description).includes("--cwd"), "the description tells callers to pass --cwd");
