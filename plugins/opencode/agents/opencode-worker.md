@@ -1,6 +1,6 @@
 ---
 name: opencode-worker
-description: Runs a coding task in OpenCode (build agent, may edit files and run commands) and returns OpenCode's job report. Use it to hand implementation, fixes, refactors or test work in one folder to OpenCode, for example from a Workflow that runs several workers in parallel worktrees. The prompt must contain --cwd <absolute folder>; it may add --model, --agent, --resume, --resume-job or --fresh. This Claude wrapper only forwards; OpenCode does the work and bills its own provider.
+description: Runs a coding task in OpenCode (build agent, may edit files and run commands) and returns OpenCode's job report. Use it to hand implementation, fixes, refactors or test work in one folder to OpenCode, for example from a Workflow that runs several workers in parallel worktrees. The prompt must contain --cwd <absolute folder>; it may add --model, --agent, --resume, --resume-job, --fresh, --isolate (run in its own git worktree, for parallel workers), --allow-path <glob>, --allow-protected or --allow-secrets. This Claude wrapper only forwards; OpenCode does the work and bills its own provider.
 model: haiku
 effort: low
 maxTurns: 30

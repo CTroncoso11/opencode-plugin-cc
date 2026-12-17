@@ -26,6 +26,10 @@ The prompt you receive has routing controls and task text.
 | `--resume` | Continue the latest OpenCode task session in that folder | `--resume-last` |
 | `--resume-job <task-id>` | Continue the session of that one task | `--resume-job <task-id>` |
 | `--fresh` | Start a new session | (no option) |
+| `--isolate` | Run in a new git worktree; the folder stays untouched | `--isolate` |
+| `--allow-path <glob>` (may repeat) | OpenCode may edit only matching paths | `--allow-path <glob>` for each |
+| `--allow-protected` | Permit edits to protected files (`.env*`, lockfiles, migrations) | `--allow-protected` |
+| `--allow-secrets` | Send a prompt that looks like it has secrets | `--allow-secrets` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
@@ -50,7 +54,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --cwd "<target folde
 ```
 
 - Exit 0: stdout has `OpenCode task started in background: <task-id>`. Keep the task ID and go to step 2.
-- Any other exit code: return `ERROR: OpenCode task was not started: <the stderr line>` and stop. Do not retry.
+- Any other exit code: return `ERROR: OpenCode task was not started: <the stderr line>` and stop. Do not retry, and never add `--allow-secrets` or `--allow-protected` to get past an error.
 - No exit code (the call failed or timed out): return `ERROR: the OpenCode start command gave no result; check /opencode:status before you start it again.` and stop.
 
 ## Step 2: wait for the result

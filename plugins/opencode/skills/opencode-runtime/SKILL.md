@@ -38,6 +38,20 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 - Map `--resume` to `--resume-last`. Pass `--resume-job <task-id>` unchanged; it continues that one task's session. For `--fresh`, omit both.
 - Writable work is the default (`build` agent). For read-only work, select `--agent plan` (the companion enforces read-only permissions for this selection). Resolve a conflicting explicit agent selection with the user before dispatch.
 - Foreground (`--wait`) is the default. `--background` selects a Claude background Bash waiter, not a Claude subagent.
+- Pass the safety flags the user gives unchanged: `--isolate` (run in a new git worktree on branch `opencode/<task-id>`; the repository stays untouched), `--allow-path <glob>` once per glob (edits elsewhere are denied), `--allow-protected` (permit edits to `.env*`, lockfiles, migrations and the `protectedPaths` setting, which are denied by default) and `--allow-secrets`. Never add `--allow-secrets` or `--allow-protected` yourself.
+
+## Safety
+
+- The companion checks the prompt for secrets (keys, tokens, private keys, passwords in URLs) before it creates a job. On a match it exits with 3 and names the kind and line; nothing was sent. Remove the secret from the prompt file (refer to it by name or environment variable instead) or ask the user whether to send it with `--allow-secrets`.
+- After an isolated task, the report has an `### Isolated Worktree` section with the diff. Ask the user, then run one of:
+
+  ```bash
+  sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" apply <task-id> --cwd "<repo>"
+  sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" discard <task-id> --cwd "<repo>"
+  ```
+
+  `apply` writes nothing when a file conflicts (exit 1, the files are listed); `--keep` keeps the worktree.
+- `undo <task-id> [--dry-run]` reverts a finished task's changes (or discards an isolated task's worktree). It exits with 1 and writes nothing when a file changed after the task. Run it only when the user asks.
 
 ## Dispatch once
 
@@ -90,7 +104,7 @@ Return a brief started acknowledgement with the OpenCode task ID. Let Claude's b
 | 0 | Success (job completed, command done) |
 | 1 | Job failed or was cancelled, or OpenCode returned an error |
 | 2 | Job still running (`wait-and-result` timed out, `result` on an active job) |
-| 3 | Usage error: unknown option, bad `--cwd`, unreadable `--prompt-file`, bad model |
+| 3 | Usage error: unknown option, bad `--cwd`, unreadable `--prompt-file`, bad model, a prompt that looks like it has secrets |
 | 4 | Job not found, or the ID prefix matches more than one job |
 
 Errors are one line on stderr, prefixed with `opencode-companion <subcommand>:`.

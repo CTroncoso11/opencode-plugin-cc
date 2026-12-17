@@ -210,8 +210,25 @@ in the repository. `worktree` below is `{ path, branch, base }`.
   checked first: on any conflict nothing is written and `conflicts` lists the
   files. The index is never touched.
 - `discardJobWorktree(repo, worktree)` - removes the worktree and its branch;
-  missing pieces are ignored.
+  missing pieces are ignored. Returns `{ leftover }`: the folder when another
+  process still holds it open (Windows), else `null`.
+- `snapshotPatch(repo, from, to)` - `{ files, stat, patch }` between two
+  commits or trees. `applyPatch(repo, { files, patch }, { reverse, checkOnly })`
+  - the conflict-safe apply that `applyJobWorktree` uses.
 - `jobWorktreePath(repo, jobId)`, `parseApplyConflicts(stderr)`.
+
+`lib/isolation.mjs` (safety pack) is the job-level API for other packs:
+`taskIsolation(workspace, { isolate, resumeSessionId })` returns the
+`{ id, worktree }` to spread into `createJobRecord` meta;
+`applyIsolatedJob(workspace, job, { keep })`, `discardIsolatedJob(workspace, job)`
+and `undoJob(workspace, job, { dryRun })` move or revert a job's changes. They
+release the OpenCode server's hold on the worktree folder
+(`client.releaseDirectory`) before removing it, and keep
+`job.isolation = { state: "pending"|"applied"|"discarded"|"undone", files, stat, tree, patchFile, at }`
+up to date on every job that shares the worktree. In-place task runs also save
+`job.worktreeAfter` (the snapshot `undo` reverses to `worktreeBefore`),
+`job.editRules` and, when files changed outside the edit rules,
+`job.editViolations`.
 
 `runTask` runs OpenCode in `job.worktree.path` when the job record has a
 `worktree`, so `--isolate` only needs to create the worktree and save it on the

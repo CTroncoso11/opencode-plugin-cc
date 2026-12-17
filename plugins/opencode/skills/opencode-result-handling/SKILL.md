@@ -10,6 +10,12 @@ user-invocable: false
 
 Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted). Then come the output or the error, and the diff stat when files changed. The report is not a full session trace.
 
+Safety sections appear when they apply:
+
+- `### Edit Rules`: the `--allow-path` globs, `--allow-protected`, and a warning with the files that changed outside the rules (shell commands are not limited by edit rules). Point such files out to the user.
+- `### Isolated Worktree`: branch, path, state (`pending`, `applied`, `discarded`, `undone`), the saved patch file and, while pending, the diff. A pending worktree waits for `apply <task-id>` or `discard <task-id>`; ask the user which one.
+- `### Undone`: the files that `undo` reverted.
+
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions
