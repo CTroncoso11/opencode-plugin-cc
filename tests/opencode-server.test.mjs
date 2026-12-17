@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { spawn } from "node:child_process";
 import { autoHealJob } from "../plugins/opencode/scripts/lib/auto-heal.mjs";
 import { formatModel, validateModel } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
 import { jobDataPath, loadState, updateState, upsertJob } from "../plugins/opencode/scripts/lib/state.mjs";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { serveV2 } from "./v2-fixture.mjs";
+import { runStopHook, serveV2 } from "./v2-fixture.mjs";
 
 test("prompt admission waits past tool-call completion and applies agent/model/permissions", async (t) => {
   const { client, calls, sessionID } = await serveV2(t);
@@ -83,30 +82,6 @@ test("auto-heal persists V2 final text, not reasoning, and preserves active or s
   assert.equal((await autoHealJob(workspace, job, failed)).job.status, "failed");
 });
 
-function runStopHook(baseUrl, workspace, input) {
-  const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, [script], {
-      cwd: workspace,
-      env: {
-        ...process.env,
-        OPENCODE_SERVER_URL: baseUrl,
-        OPENCODE_SERVER_PASSWORD: "fixture",
-        OPENCODE_SERVER_USERNAME: "opencode",
-        OPENCODE_COMPANION_DATA: workspace,
-        OPENCODE_COMPLETION_POLL_MS: "10",
-        OPENCODE_PROMPT_TIMEOUT_MS: "5000",
-      },
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("close", (exitCode) => resolve({ stdout, stderr, exitCode: exitCode ?? 1 }));
-    child.stdin.end(JSON.stringify({ cwd: workspace, session_id: "claude-session", ...input }));
-  });
-}
-
 test("stop gate sends the previous assistant message and blocks an unexpected answer", async (t) => {
   const workspace = createTmpDir();
   t.after(() => cleanupTmpDir(workspace));
@@ -121,7 +96,7 @@ test("stop gate sends the previous assistant message and blocks an unexpected an
   });
 
   const allowed = await serveV2(t, { text: "ALLOW: the previous turn made no edits" });
-  const allow = await runStopHook(allowed.baseUrl, workspace, { last_assistant_message: "I only reported status." });
+  const allow = await runStopHook(allowed.baseUrl, { dataDir: workspace, workspace, input: { last_assistant_message: "I only reported status." } });
   assert.equal(allow.exitCode, 0, allow.stderr);
   assert.equal(allow.stdout, "");
   const prompt = allowed.calls.find((c) => c.path.endsWith("/prompt")).body.text;
@@ -129,7 +104,7 @@ test("stop gate sends the previous assistant message and blocks an unexpected an
   assert.doesNotMatch(prompt, /session_id|claude_response/);
 
   const blocked = await serveV2(t, { text: "Final V2 output" });
-  const block = await runStopHook(blocked.baseUrl, workspace, { last_assistant_message: "Edited auth." });
+  const block = await runStopHook(blocked.baseUrl, { dataDir: workspace, workspace, input: { last_assistant_message: "Edited auth." } });
   assert.equal(block.exitCode, 0, block.stderr);
   assert.equal(JSON.parse(block.stdout).decision, "block");
 });

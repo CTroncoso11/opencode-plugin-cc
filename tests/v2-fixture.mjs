@@ -2,6 +2,7 @@
 // helper that runs the companion CLI against it.
 
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { createClient } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
@@ -141,4 +142,33 @@ export function cli(t, baseUrl, overrides = {}) {
   };
   const exec = (opts, ...args) => runCommand(process.execPath, [script, ...args], { cwd: opts.cwd ?? workspace, env, input: opts.input });
   return Object.assign((...args) => exec({}, ...args), { exec, dataDir: workspace });
+}
+
+/**
+ * Run the Stop review gate hook against a fixture server with `input` on stdin.
+ * @param {string} baseUrl
+ * @param {{ dataDir: string, workspace: string, input?: object }} options
+ */
+export function runStopHook(baseUrl, { dataDir, workspace, input = {} }) {
+  const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [script], {
+      cwd: workspace,
+      env: {
+        ...process.env,
+        OPENCODE_SERVER_URL: baseUrl,
+        OPENCODE_SERVER_PASSWORD: "fixture",
+        OPENCODE_SERVER_USERNAME: "opencode",
+        OPENCODE_COMPANION_DATA: dataDir,
+        OPENCODE_COMPLETION_POLL_MS: "10",
+        OPENCODE_PROMPT_TIMEOUT_MS: "5000",
+      },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("close", (exitCode) => resolve({ stdout, stderr, exitCode: exitCode ?? 1 }));
+    child.stdin.end(JSON.stringify({ cwd: workspace, session_id: "claude-session", ...input }));
+  });
 }

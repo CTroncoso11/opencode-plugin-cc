@@ -10,6 +10,8 @@ user-invocable: false
 
 Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted). Then come the output or the error, and the diff stat when files changed. The report is not a full session trace.
 
+A review report can add `Review Cache` (a reused review: `hit, reused <job> from <time>`, or `skipped (--no-cache)`), `Adversarial Model` and `Adversarial Session` lines, a `Focus:` or `Note:` line under `Target:` (a note explains a fallback to the working tree when no base branch is usable), and a `## Adversarial Review` part after the review. Return them verbatim too.
+
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions

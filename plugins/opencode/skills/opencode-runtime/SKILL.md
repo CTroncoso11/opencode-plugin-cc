@@ -83,6 +83,16 @@ exit 2
 
 Return a brief started acknowledgement with the OpenCode task ID. Let Claude's background Bash completion notification bring the result back; no extra Monitor or Agent is needed. On completion, return the terminal `## Job:` report verbatim. A timeout or waiter failure is not job completion; check status/result for the same ID before retrying anything.
 
+## Reviews of local changes
+
+For a review of the repository's changes, use `review` instead of `task`; it does not take a prompt file. Pass `--focus "<text>"` for one concern, `--scope staged` for staged changes only, `--base <ref>` for a branch diff, `--adversarial` for a second model that challenges the changes, and `--no-cache` to skip the cached review of the same changes:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" review --cwd "<repo>" --focus "error handling"
+```
+
+Return its `## Job:` report verbatim.
+
 ## Exit codes
 
 | Code | Meaning |

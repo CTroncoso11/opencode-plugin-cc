@@ -35,3 +35,4 @@ Output rules:
 - Present the final setup output to the user.
 - If installation was skipped, present the original setup output.
 - If OpenCode is installed but no provider is configured, guide the user to open OpenCode and run `/connect` to sign in.
+- When the user enables the review gate, mention its settings: the gate skips the OpenCode review when the working tree is unchanged since the last allowed stop, or (before any gated review) when git shows no uncommitted change; turn that off with `config --set gate.skipUnchanged=false`. Pick a cheap gate model with `config --set gate.model=<provider/model|profile>` (else `commandModels.gate`, then the default model).
