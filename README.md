@@ -161,7 +161,7 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 
 | Command | Purpose |
 | --- | --- |
-| `/opencode:review` | OpenCode's built-in `/review`; supports `--base <ref>`, `--scope`, `--model` and `--summary` |
+| `/opencode:review` | Review local changes; supports `--base <ref>`, `--scope auto\|working-tree\|branch\|staged`, `--focus "<text>"`, `--adversarial`, `--no-cache` `--model` and `--summary` |
 | `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary` and the watchdog limits below |
 | `/opencode:cost` | Spend per day, model and workspace (`--days <n>`, `--since <date>`, `--all`, `--json`) |
 | `/opencode:status` | Running/recent jobs for the current repository |
@@ -251,7 +251,8 @@ add an appropriately narrow allow rule yourself before retrying.
 Read-only task sessions additionally deny edits, shell execution, and subagents.
 They can inspect code through read/glob/grep tools, but cannot run tests or shell
 commands. `/opencode:review` is different: it runs OpenCode's built-in `/review`
-on the plan agent, and that command collects the diff with git, so the review
+(or, with `--focus` or `--scope staged`, the companion's review prompt) on the
+plan agent, and the reviewer collects the diff with git, so the review
 session allows shell and subagents while still denying edits and questions.
 The stop gate uses that same review permission set.
 This is permission enforcement, not an OS sandbox; custom tools/plugins
@@ -260,7 +261,21 @@ its restrictions; use `--fresh` when switching to writable work.
 
 Enable the optional Stop review gate with `/opencode:setup --enable-review-gate`.
 It reviews Claude's response before allowing a stop. It is disabled by default
-and may increase latency and model usage.
+and may increase latency and model usage. To keep it cheap, the gate skips the
+OpenCode review when the working tree and HEAD are the ones it last allowed,
+or, before any gated review, when git shows no uncommitted change and HEAD has
+not moved since the gate was enabled or first saw a clean tree
+(`gate.skipUnchanged`, on by default). A turn that commits its changes moves
+HEAD, so it is reviewed; a blocked stop is always reviewed again. It uses the
+`gate.model` setting when set, else `commandModels.gate`, else the plan agent's
+model. A gate model the server does not list falls back to the next one in
+that order, then to the plan agent's model, with a note on stderr, so a
+stale model never blocks every stop:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.model=deepseek/deepseek-flash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.skipUnchanged=false
+```
 
 ## Use from subagents and workflows
 
@@ -477,8 +492,19 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   is started through a short-lived launcher, so it is not in the caller's
   process tree: killing the `run` call does not stop the job. Without `--wait`,
   `task` runs in the foreground process.
-- `review` runs OpenCode's built-in `/review` and accepts no custom instructions
-  (positional or `--prompt-file`); use `task --agent plan` for that.
+- `review` runs OpenCode's built-in `/review`. `--scope staged` reviews only
+  the staged changes and `--focus "<text>"` steers the review; both use the
+  companion's review prompt. When OpenCode detects no base branch, `auto` and
+  `branch` use a local `main` or `master` branch; without a usable base branch
+  they fall back to the working tree with a note. When git shows no change in
+  the target, the review stops with `Nothing to review` and starts no OpenCode
+  session. `--adversarial` adds a second review that challenges the changes and
+  the first review, with the `adversarial` profile (else the first `escalate`
+  profile with another model, else the same model); if that second review
+  fails, the first review is kept with an `Adversarial Review: failed` line. A review of the same changes, target, model and focus is
+  reused from the review cache (the last 20 per workspace) unless `--no-cache`
+  is given. Free text (positional or `--prompt-file`) is rejected; use
+  `task --agent plan` for fully custom instructions.
 - Unknown options are errors. Errors are one line on stderr.
 - Every finished job prints the same report: status, agent, model, duration,
   OpenCode session, workspace, files changed (`git diff --stat` of what changed

@@ -6,6 +6,7 @@ import { isServerRunning, connect, serverVersion } from "../lib/opencode-server.
 import { loadState, updateState } from "../lib/state.mjs";
 import { renderSetup } from "../lib/render.mjs";
 import { compareServerVersion } from "../lib/version-check.mjs";
+import { resetGateBaseline } from "../lib/review-gate.mjs";
 
 const PROVIDER_RETRY_MS = Number(process.env.OPENCODE_SETUP_RETRY_MS) || 1_500;
 
@@ -59,6 +60,7 @@ export async function run(argv) {
     updateState(workspace, (state) => {
       state.config = { ...state.config, reviewGate };
     });
+    if (reviewGate) await resetGateBaseline(workspace);
   } else {
     reviewGate = loadState(workspace).config?.reviewGate ?? false;
   }

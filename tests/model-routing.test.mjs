@@ -331,7 +331,7 @@ updateState(process.argv[1], (state) => { state.settings.gate.model = "vendor/re
   const allowed = await gate();
   assert.equal(allowed.exitCode, 0, allowed.stderr);
   assert.equal(allowed.stdout, "");
-  assert.match(allowed.stderr, /gate model from config gate\.model is not usable \(Unknown model "vendor\/removed"/);
+  assert.match(allowed.stderr, /gate model vendor\/removed \(config gate\.model\) is not available: Unknown model "vendor\/removed"/);
   assert.deepEqual(modelSwitches(calls), [{ providerID: "cfg", id: "agent-model" }]);
 });
 

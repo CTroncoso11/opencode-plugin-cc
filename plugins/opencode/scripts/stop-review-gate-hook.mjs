@@ -11,11 +11,11 @@ import path from "node:path";
 import { resolveWorkspace } from "./lib/workspace.mjs";
 import { loadState } from "./lib/state.mjs";
 import { isActiveJob } from "./lib/job-control.mjs";
-import { isServerRunning, connect, extractResponseText, formatModel, validateModel } from "./lib/opencode-server.mjs";
-import { configuredModel } from "./lib/config.mjs";
+import { isServerRunning, connect, extractResponseText, formatModel } from "./lib/opencode-server.mjs";
 import { dailyBudget } from "./lib/limits.mjs";
 import { appendAudit } from "./lib/audit.mjs";
 import { sessionUsage } from "./lib/cost.mjs";
+import { gateSkipDecision, recordGateStop, resolveGateModel } from "./lib/review-gate.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "..");
 
@@ -82,26 +82,6 @@ async function auditGate(workspace, client, sessionId, { createdAt, response, st
   });
 }
 
-/**
- * The configured gate model, or undefined for the plan agent's model. A
- * setting the server cannot use (for example a removed profile) is skipped
- * with a note, so it never blocks every stop.
- * @param {object} client
- * @param {string} workspace
- * @returns {Promise<string|undefined>}
- */
-async function gateModel(client, workspace) {
-  const { model, source } = configuredModel(undefined, { workspace, command: "gate" });
-  if (!model) return undefined;
-  try {
-    await validateModel(client, model);
-    return model;
-  } catch (err) {
-    logNote(`The review gate model from ${source} is not usable (${err.message}); the plan agent's model reviews instead.`);
-    return undefined;
-  }
-}
-
 function emitDecision(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
@@ -117,6 +97,14 @@ async function main() {
   const note = runningTaskNote(state, input.session_id);
 
   if (!state.config?.reviewGate) {
+    logNote(note);
+    return;
+  }
+
+  const decision = await gateSkipDecision(workspace, state).catch(() => ({ skip: false, fingerprint: null }));
+  if (decision.skip) {
+    if (decision.baseline) recordGateStop(workspace, decision.fingerprint, { reviewed: false });
+    logNote(`OpenCode stop review skipped: ${decision.reason}.`);
     logNote(note);
     return;
   }
@@ -140,17 +128,20 @@ async function main() {
   let response = null;
   try {
     client = await connect({ cwd: workspace });
+    const { model, note: modelNote } = await resolveGateModel(client, workspace);
+    logNote(modelNote);
     session = await client.createSession({ title: "Stop Review Gate", readOnly: true, allowShell: true });
     response = await client.sendPrompt(session.id, buildStopReviewPrompt(input), {
       agent: "plan",
-      model: await gateModel(client, workspace),
       allowShell: true,
+      model,
     });
     const verdict = parseStopReviewOutput(extractResponseText(response));
     if (!verdict.ok) {
       emitDecision({ decision: "block", reason: note ? `${note} ${verdict.reason}` : verdict.reason });
       return;
     }
+    recordGateStop(workspace, decision.fingerprint, { model, reviewed: true });
     logNote(note);
   } catch (err) {
     const reason = `The stop-time OpenCode review failed: ${err.message}`;

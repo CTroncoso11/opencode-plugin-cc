@@ -16,6 +16,8 @@ Every finished job is also written to the workspace's audit log (`audit.jsonl` i
 
 A summary report (`--summary`, or the `reportMode: "summary"` setting) has the same `## Job:` header plus a `Full Report` line, the short lines that other report sections add (for example usage), and only the first lines of the output. The `Full Report` line names a file with the full report. Return the summary verbatim too; read that file only when the user or the next step needs the details. A task started with `--summary` keeps it for later `result` and `wait-and-result` calls; `result <id> --full` prints the full report again.
 
+A review report can add `Review Cache` (a reused review: `hit, reused <job> from <time>`, or `skipped (--no-cache)`), `Adversarial Model` and `Adversarial Session` lines, a `Focus:` or `Note:` line under `Target:` (a note explains a local `main`/`master` base or a fallback to the working tree when no base branch is usable), a `Nothing to review` body when git shows no change in the target, and a `## Adversarial Review` part (or an `Adversarial Review: failed: <reason>` line) after the review. Return them verbatim too.
+
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions
