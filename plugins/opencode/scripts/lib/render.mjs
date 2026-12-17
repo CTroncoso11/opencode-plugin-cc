@@ -1,5 +1,7 @@
 // Output rendering for the OpenCode companion.
 
+import { WAITING_STATUS, waitingInputLines } from "./inbox.mjs";
+
 /**
  * Render a status snapshot as human-readable text.
  * @param {{ running: object[], latestFinished: object|null, recent: object[] }} snapshot
@@ -11,9 +13,10 @@ export function renderStatus(snapshot) {
   if (snapshot.running.length > 0) {
     lines.push("## Running Jobs\n");
     for (const job of snapshot.running) {
-      const phase = job.breadcrumb || job.phase || "running";
+      const phase = job.status === WAITING_STATUS ? "waiting for input" : job.breadcrumb || job.phase || "running";
       lines.push(`- **${job.id}** (${job.type}) — ${phase} — ${job.elapsed ?? "just started"}`);
-      if (!job.breadcrumb && job.progressPreview) {
+      lines.push(...waitingInputLines(job));
+      if (job.status !== WAITING_STATUS && !job.breadcrumb && job.progressPreview) {
         lines.push(`  > ${job.progressPreview.split("\n").join("\n  > ")}`);
       }
     }

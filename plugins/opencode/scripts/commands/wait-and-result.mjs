@@ -6,6 +6,8 @@ import { isProcessAlive } from "../lib/process.mjs";
 import { jobLogPath } from "../lib/state.mjs";
 import { findJob, isActiveJob } from "../lib/job-control.mjs";
 import { healJobs } from "../lib/auto-heal.mjs";
+import { WAITING_STATUS } from "../lib/inbox.mjs";
+import { refreshInbox } from "../lib/inbox-state.mjs";
 
 export const schema = {
   valueOptions: ["max-wait"],
@@ -37,7 +39,13 @@ export async function run(argv) {
       current = findJob(workspace, job.id);
       nextHeal = Date.now() + 30_000;
     }
-    if (!isActiveJob(current)) return printJobReport(workspace, job.id);
+    // Without a worker nobody updates the inbox; ask the server whether the
+    // answer came from elsewhere, such as the OpenCode app.
+    if (current?.status === WAITING_STATUS && !isProcessAlive(current.pid)) {
+      await refreshInbox(workspace, current);
+      current = findJob(workspace, job.id);
+    }
+    if (!isActiveJob(current) || current.status === WAITING_STATUS) return printJobReport(workspace, job.id);
     if (Date.now() >= deadline) break;
     await delay(250);
   }

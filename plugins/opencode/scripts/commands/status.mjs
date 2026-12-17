@@ -6,7 +6,7 @@ import { getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { renderStatus } from "../lib/render.mjs";
 import { healJobs, addBreadcrumbs } from "../lib/auto-heal.mjs";
 
-const STATUS_SCHEMA_VERSION = 1;
+const STATUS_SCHEMA_VERSION = 2;
 
 export const schema = { booleanOptions: ["json", "all"] };
 

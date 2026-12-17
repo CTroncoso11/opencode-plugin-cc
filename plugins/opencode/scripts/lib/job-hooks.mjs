@@ -27,6 +27,7 @@ export class JobAbortError extends Error {
  * @property {string} sessionId
  * @property {object} options - the task request: taskText, agentName, isWrite, model, flags, ...
  * @property {string} prompt - the text that will be sent; onBeforePrompt may change it
+ * @property {object} promptOptions - extra client.sendPrompt options (allowQuestion, relayInput); onBeforePrompt may set them
  * @property {AbortSignal} signal - aborted by abort()
  * @property {string|null} stopReason
  * @property {(reason: string) => void} abort - stop the run; the job fails with this reason
@@ -72,6 +73,7 @@ export function createJobContext({ job, workspace, directory = workspace, client
   const ctx = {
     job, workspace, directory, client, sessionId, options, log,
     prompt: options.taskText,
+    promptOptions: {},
     signal: controller.signal,
     stopReason: null,
     update(fields) {

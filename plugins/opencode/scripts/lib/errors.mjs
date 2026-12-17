@@ -6,6 +6,7 @@ export const EXIT = Object.freeze({
   RUNNING: 2,
   USAGE: 3,
   NOT_FOUND: 4,
+  WAITING: 5,
 });
 
 export class CompanionError extends Error {

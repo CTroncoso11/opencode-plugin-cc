@@ -38,6 +38,7 @@ export async function runTask(workspace, jobId, request) {
       log(`Agent: ${request.agentName}, Model: ${request.model ?? "agent default"}, Write: ${request.isWrite}, Prompt: ${ctx.prompt.length} chars`);
       const startedAt = Date.now();
       const response = await client.sendPrompt(sessionId, ctx.prompt, {
+        ...ctx.promptOptions,
         agent: request.agentName,
         model: request.model ?? undefined,
         readOnly: !request.isWrite,

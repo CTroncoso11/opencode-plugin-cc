@@ -15,7 +15,7 @@ const TRICKY_PROMPT = [
 const JOB_VIEW_KEYS = [
   "id", "type", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
   "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage",
-  "logFile", "progressPreview", "breadcrumb",
+  "logFile", "progressPreview", "breadcrumb", "inbox",
 ];
 
 async function gitRepo(t) {
@@ -120,7 +120,7 @@ test("--cwd picks the workspace and status/result/wait find a job by ID from any
   const status = await run.exec({ cwd: elsewhere }, "status", jobID, "--json");
   assert.equal(status.exitCode, 0, status.stderr);
   const parsed = JSON.parse(status.stdout);
-  assert.equal(parsed.schemaVersion, 1);
+  assert.equal(parsed.schemaVersion, 2);
   assert.equal(parsed.workspaceRoot, repo);
   assert.deepEqual(Object.keys(parsed.job), JOB_VIEW_KEYS);
   assert.equal(parsed.job.status, "completed");

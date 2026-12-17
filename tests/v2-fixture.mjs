@@ -25,6 +25,8 @@ export async function serveV2(t, {
   status = [{ file: "src/app.js", additions: 3, deletions: 1, status: "modified" }],
   base = { name: "main", ref: "refs/heads/main", source: "default" },
   models = DEFAULT_MODELS, onPrompt = () => {},
+  // Pending questions and permission requests; a reply removes one.
+  waiting = { forms: [], permissions: [] },
 } = {}) {
   const sessionID = "ses_fixture";
   const now = Date.now();
@@ -89,20 +91,32 @@ export async function serveV2(t, {
     if (path === "/api/vcs/base") return json({ data: base });
     // The context route counts polls, so "idle" is only ever reported once
     // the final message is already served, whatever order requests arrive in.
+    const paused = waiting.forms.length + waiting.permissions.length > 0;
     if (path === "/api/session/active") {
-      return json({ data: active || (admitted && polls < 2) ? { [sessionID]: { type: "running" } } : {} });
+      return json({ data: active || paused || (admitted && polls < 2) ? { [sessionID]: { type: "running" } } : {} });
     }
     if (path === `/api/session/${sessionID}`) {
       return json({ data: { ...session, outcome, time: { ...session.time, idle: commandAccepted ? now + 10 : now + 3 } } });
     }
     if (path === `/api/session/${sessionID}/context`) {
       if (stall) return; // Deliberately leave this HTTP response open.
-      if (admitted) polls++;
+      if (admitted && !paused) polls++;
       return json({ data: [assistant(polls >= 2 || !admitted)] });
     }
     if (path === `/api/session/${sessionID}/inbox`) return json({ data: [] });
     if (path === `/api/session/${sessionID}/permission`) {
-      return json({ data: permission ? [{ id: "per_fixture", action: "external_directory", resources: ["/private/*"] }] : [] });
+      return json({ data: permission ? [{ id: "per_fixture", action: "external_directory", resources: ["/private/*"] }] : waiting.permissions });
+    }
+    const permissionReply = path.match(new RegExp(`^/api/session/${sessionID}/permission/([^/]+)/reply$`));
+    if (permissionReply && req.method === "POST") {
+      waiting.permissions = waiting.permissions.filter((p) => p.id !== permissionReply[1]);
+      res.writeHead(204).end(); return;
+    }
+    if (path === `/api/session/${sessionID}/form`) return json({ data: waiting.forms });
+    const form = path.match(new RegExp(`^/api/session/${sessionID}/form/([^/]+?)(/reply)?$`));
+    if (form && (req.method === "DELETE" || (req.method === "POST" && form[2]))) {
+      waiting.forms = waiting.forms.filter((f) => f.id !== form[1]);
+      res.writeHead(204).end(); return;
     }
     if (path === `/api/session/${sessionID}/interrupt`) return json({ interrupted: true });
     if (path === `/api/session/${sessionID}/message`) {
@@ -116,7 +130,7 @@ export async function serveV2(t, {
   t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const headers = { authorization };
-  return { client: createClient(baseUrl, { directory: "/workspace", headers }), baseUrl, headers, calls, sessionID, now };
+  return { client: createClient(baseUrl, { directory: "/workspace", headers }), baseUrl, headers, calls, sessionID, now, waiting };
 }
 
 /**

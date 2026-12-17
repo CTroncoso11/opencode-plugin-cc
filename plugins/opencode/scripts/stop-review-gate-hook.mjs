@@ -11,6 +11,7 @@ import path from "node:path";
 import { resolveWorkspace } from "./lib/workspace.mjs";
 import { loadState } from "./lib/state.mjs";
 import { isActiveJob } from "./lib/job-control.mjs";
+import { WAITING_STATUS } from "./lib/inbox.mjs";
 import { isServerRunning, connect, extractResponseText } from "./lib/opencode-server.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "..");
@@ -24,6 +25,9 @@ function readHookInput() {
 function runningTaskNote(state, sessionId) {
   const jobs = state.jobs ?? [];
   const running = jobs.find((job) => isActiveJob(job) && (!sessionId || job.sessionId === sessionId));
+  if (running?.status === WAITING_STATUS) {
+    return `OpenCode task ${running.id} is waiting for an answer. Check /opencode:status ${running.id} and reply with /opencode:answer ${running.id} <answer>, or use /opencode:cancel ${running.id} to stop it.`;
+  }
   return running
     ? `OpenCode task ${running.id} is still running. Check /opencode:status and use /opencode:cancel ${running.id} if you want to stop it before ending the session.`
     : null;
