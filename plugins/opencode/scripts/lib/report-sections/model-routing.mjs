@@ -15,6 +15,11 @@ registerReportSection({
     } else if (escalation?.reason) {
       lines.push(`- **Not Escalated**: ${escalation.reason}`);
     }
+    const chain = routing.chain;
+    if (chain) {
+      const usage = chain.usage ? `, $${+chain.usage.costUSD.toFixed(4)}, ${chain.usage.steps} steps` : "";
+      lines.push(`- **Chain**: ${chain.attempts} attempts${usage}`);
+    }
     return lines.length > 0 ? ["### Model Routing", "", ...lines].join("\n") : null;
   },
 });

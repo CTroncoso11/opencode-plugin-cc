@@ -12,7 +12,7 @@ export function renderStatus(snapshot) {
     lines.push("## Running Jobs\n");
     for (const job of snapshot.running) {
       const phase = job.breadcrumb || job.phase || "running";
-      lines.push(`- **${job.id}** (${job.type}) — ${phase} — ${job.elapsed ?? "just started"}`);
+      lines.push(`- **${job.id}** (${job.type}) — ${phase} — ${job.elapsed ?? "just started"}${escalationNote(job)}`);
       if (!job.breadcrumb && job.progressPreview) {
         lines.push(`  > ${job.progressPreview.split("\n").join("\n  > ")}`);
       }
@@ -23,7 +23,7 @@ export function renderStatus(snapshot) {
   if (snapshot.latestFinished) {
     lines.push("## Latest Finished\n");
     const j = snapshot.latestFinished;
-    lines.push(`- **${j.id}** (${j.type}) — ${j.status} — ${j.elapsed}`);
+    lines.push(`- **${j.id}** (${j.type}) — ${j.status} — ${j.elapsed}${escalationNote(j)}`);
     if (j.errorMessage) {
       lines.push(`  Error: ${j.errorMessage}`);
     }
@@ -33,7 +33,7 @@ export function renderStatus(snapshot) {
   if (snapshot.recent.length > 1) {
     lines.push("## Recent Jobs\n");
     for (const j of snapshot.recent.slice(1)) {
-      lines.push(`- **${j.id}** (${j.type}) — ${j.status} — ${j.elapsed}`);
+      lines.push(`- **${j.id}** (${j.type}) — ${j.status} — ${j.elapsed}${escalationNote(j)}`);
     }
     lines.push("");
   }
@@ -43,6 +43,18 @@ export function renderStatus(snapshot) {
   }
 
   return lines.join("\n");
+}
+
+/**
+ * The link of an --escalate job to the attempt before or after it.
+ * @param {object} job
+ * @returns {string}
+ */
+function escalationNote(job) {
+  const notes = [];
+  if (job.routing?.from) notes.push(`retry of ${job.routing.from}`);
+  if (job.routing?.escalation?.to) notes.push(`escalated to ${job.routing.escalation.to}`);
+  return notes.length > 0 ? ` — ${notes.join(", ")}` : "";
 }
 
 /**

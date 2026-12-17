@@ -1,6 +1,7 @@
+import { EXIT } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
 import { getConfig } from "../lib/config.mjs";
-import { connect, formatModel } from "../lib/opencode-server.mjs";
+import { connect, formatModel, listModelsSettled, MODEL_TYPES } from "../lib/opencode-server.mjs";
 import { renderRouting, routingTable } from "../lib/model-routing.mjs";
 
 export const schema = {
@@ -11,13 +12,15 @@ export const schema = {
 export async function run(argv) {
   const { options, workspace } = await commandContext(argv, schema);
   const client = await connect({ cwd: workspace });
-  const [listed, serverDefault] = await Promise.all([
-    client.listModels(),
-    client.defaultModel().catch(() => null),
-  ]);
+  const listed = await listModelsSettled(client, { types: options.all ? MODEL_TYPES : undefined });
+  const serverDefault = await client.defaultModel().catch(() => null);
   const config = getConfig(workspace);
   const defaultRef = formatModel(serverDefault);
-  const models = catalog(listed.data ?? [], { ...options, profiles: config.profiles, serverDefault: defaultRef });
+  const models = catalog(listed.data, { ...options, profiles: config.profiles, serverDefault: defaultRef });
+  const warning = listed.data.length === 0
+    ? "OpenCode listed no models. Check the providers with /opencode:setup, or run the command again if OpenCode is still loading this folder."
+    : listed.settled ? null : "The model list was still changing; it may be incomplete. Run the command again.";
+  if (warning) console.error(`opencode-companion models: ${warning}`);
 
   if (options.json) {
     console.log(JSON.stringify({
@@ -25,26 +28,30 @@ export async function run(argv) {
       serverDefault: defaultRef,
       profiles: config.profiles,
       routing: routingTable(workspace),
+      complete: listed.settled,
       models,
     }, null, 2));
-    return;
+    return listed.data.length === 0 ? EXIT.FAILED : EXIT.OK;
   }
 
   console.log("## OpenCode Models\n");
   console.log(`- Server default: ${defaultRef ?? "(unknown)"}`);
-  console.log(`- Shown: ${models.length}${options.all ? "" : " enabled chat models (--all for every model)"}`);
+  console.log(`- Shown: ${models.length}${options.all ? " models of every type" : " enabled chat models (--all for every model)"}`);
   console.log("- Prices: USD per 1M tokens (input / output / cache read)\n");
   if (models.length > 0) {
-    console.log("| Model | Name | Context | Max output | Price | Variants | Used as |");
-    console.log("| --- | --- | --- | --- | --- | --- | --- |");
+    const typed = Boolean(options.all);
+    console.log(`| Model | Name |${typed ? " Type |" : ""} Context | Max output | Price | Variants | Used as |`);
+    console.log(`| --- | --- |${typed ? " --- |" : ""} --- | --- | --- | --- | --- |`);
     for (const m of models) {
-      console.log(`| ${m.model} | ${m.name} | ${formatTokens(m.context)} | ${formatTokens(m.output)} | ${formatPrice(m.price)} | ${m.variants.join(", ") || "-"} | ${m.usedAs.join(", ") || "-"} |`);
+      const type = typed ? ` ${m.type}${m.enabled ? "" : ", disabled"}${m.status === "deprecated" ? ", deprecated" : ""} |` : "";
+      console.log(`| ${m.model} | ${m.name} |${type} ${formatTokens(m.context)} | ${formatTokens(m.output)} | ${formatPrice(m.price)} | ${m.variants.join(", ") || "-"} | ${m.usedAs.join(", ") || "-"} |`);
     }
   } else {
     console.log("No models match.");
   }
   console.log("");
   console.log(renderRouting(workspace).join("\n"));
+  return listed.data.length === 0 ? EXIT.FAILED : EXIT.OK;
 }
 
 /**
@@ -68,6 +75,7 @@ export function catalog(models, { provider, search, all, profiles = {}, serverDe
       return {
         model,
         name: m.name ?? m.id,
+        type: m.type ?? "chat",
         status: m.status ?? null,
         enabled: m.enabled !== false,
         context: m.limit?.context ?? null,

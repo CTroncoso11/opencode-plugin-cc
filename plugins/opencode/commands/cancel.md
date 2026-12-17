@@ -10,3 +10,5 @@ Run the cancel command and return output verbatim. Replace `<repo>` with the abs
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" cancel --cwd "<repo>" $ARGUMENTS
 ```
+
+- For a task started with `--escalate`, the first task ID cancels the attempt that runs now, and no further retry starts.

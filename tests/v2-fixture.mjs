@@ -92,7 +92,8 @@ export async function serveV2(t, {
     // The context route counts polls, so "idle" is only ever reported once
     // the final message is already served, whatever order requests arrive in.
     if (path === "/api/session/active") {
-      return json({ data: active || (admitted && polls < 2) ? { [sessionID]: { type: "running" } } : {} });
+      const busy = typeof active === "function" ? active(prompts) : active;
+      return json({ data: busy || (admitted && polls < 2) ? { [sessionID]: { type: "running" } } : {} });
     }
     if (path === `/api/session/${sessionID}`) {
       return json({ data: { ...session, outcome: typeof outcome === "function" ? outcome(prompts) : outcome, time: { ...session.time, idle: commandAccepted ? now + 10 : now + 3 } } });

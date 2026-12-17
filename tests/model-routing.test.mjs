@@ -5,8 +5,10 @@ import { pathToFileURL } from "node:url";
 import { describe, it, test } from "node:test";
 import { parseArgs } from "../plugins/opencode/scripts/lib/args.mjs";
 import {
-  escalationBlocker, escalationChain, escalationPrompt, nextEscalation,
+  escalationBlocker, escalationChain, escalationPrompt, nextEscalation, noEscalationReason, remainingLimits,
 } from "../plugins/opencode/scripts/lib/model-routing.mjs";
+import { listModelsSettled, validateModel } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
+import { usageError } from "../plugins/opencode/scripts/lib/errors.mjs";
 import { catalog, formatPrice, formatTokens } from "../plugins/opencode/scripts/commands/models.mjs";
 import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
@@ -43,6 +45,13 @@ describe("escalation chain", () => {
     assert.equal(nextEscalation(chain, { profile: null, model: "x/y" }, ["vendor/cheap"]).profile, "smart");
   });
 
+  it("says why no step is left", () => {
+    const reversed = escalationChain("smart,cheap", config);
+    assert.equal(nextEscalation(reversed, { profile: "cheap", model: "vendor/cheap" }), null);
+    assert.equal(noEscalationReason(reversed, { profile: "cheap", model: "vendor/cheap" }), "no untried profile after cheap in the escalate list (smart, cheap)");
+    assert.equal(noEscalationReason(reversed, { profile: null, model: "x/y" }), "every profile in the escalate list (smart, cheap) was tried");
+  });
+
   it("does not retry cancelled, unstarted or budget-stopped jobs, but retries failed verification", () => {
     const base = { status: "failed", opencodeSessionId: "ses_1" };
     assert.equal(escalationBlocker(base), null);
@@ -50,6 +59,24 @@ describe("escalation chain", () => {
     assert.match(escalationBlocker({ ...base, opencodeSessionId: null }), /never reached OpenCode/);
     assert.match(escalationBlocker({ ...base, stopReason: "stopped: budget" }), /stopped: budget/);
     assert.equal(escalationBlocker({ ...base, stopReason: "verify failed", verify: { passed: false } }), null);
+  });
+
+  it("does not retry failures another model cannot fix", () => {
+    const base = { status: "failed", opencodeSessionId: "ses_1" };
+    assert.equal(escalationBlocker(base, new Error("model overloaded")), null);
+    assert.match(escalationBlocker(base, Object.assign(new Error("secret found"), { beforePrompt: true })), /before the prompt was sent: secret found/);
+    assert.match(escalationBlocker(base, usageError("bad --file")), /request is not valid: bad --file/);
+    assert.match(escalationBlocker(base, new Error("OpenCode needs permission for edit: /etc/hosts. Configure a narrow allow rule.")), /needs a permission/);
+  });
+
+  it("gives the next attempt only what the chain has left of --max-cost and --max-steps", () => {
+    const flags = { escalate: true, "max-cost": "1", "max-steps": "30" };
+    assert.deepEqual(remainingLimits(flags, null), { flags, exhausted: null });
+    assert.deepEqual(remainingLimits(flags, { costUSD: 0.25, steps: 10 }).flags, { escalate: true, "max-cost": "0.75", "max-steps": "20" });
+    assert.match(remainingLimits(flags, { costUSD: 1.2, steps: 3 }).exhausted, /whole --max-cost \(1\.2 of 1 USD\)/);
+    assert.match(remainingLimits({ "max-steps": "5" }, { costUSD: 0, steps: 5 }).exhausted, /--max-steps/);
+    assert.deepEqual(remainingLimits({ escalate: true }, { costUSD: 9, steps: 9 }), { flags: { escalate: true }, exhausted: null });
+    assert.deepEqual(remainingLimits({ escalate: true }, { costUSD: 0.5, steps: 1 }, { "max-cost": 2 }).flags, { escalate: true, "max-cost": "1.5" });
   });
 
   it("tells the next model what failed and repeats the original task", () => {
@@ -89,12 +116,37 @@ describe("model catalog", () => {
   it("filters by provider and text, and --all keeps every model", () => {
     assert.equal(catalog(models, { all: true }).length, 5);
     assert.deepEqual(catalog(models, { all: true, provider: "q", search: "EMB" }).map((r) => r.model), ["q/emb"]);
+    assert.equal(catalog(models, { all: true, search: "emb" })[0].type, "embedding");
   });
 });
 
-async function profiled(t, fixture = {}) {
+describe("model list of a folder the server is still loading", () => {
+  const model = (providerID, id) => ({ providerID, id });
+  const answers = (...lists) => {
+    const calls = [];
+    return { calls, listModels: async (input) => { calls.push(input); return { data: lists[Math.min(calls.length - 1, lists.length - 1)] }; } };
+  };
+  const partial = [model("p", "a")];
+  const full = [model("p", "a"), model("q", "b")];
+
+  it("waits until the list stops changing", async () => {
+    const client = answers([], partial, full, full);
+    assert.deepEqual(await listModelsSettled(client, { types: ["chat", "image"] }), { data: full, settled: true });
+    assert.equal(client.calls.length, 4);
+    assert.deepEqual(client.calls[0], { types: ["chat", "image"] });
+  });
+
+  it("checks a model missing from a partial list again, and reports an unreadable list", async () => {
+    assert.equal(await validateModel(answers(partial, full, full), "q/b"), true);
+    assert.equal(await validateModel(answers(partial), "p/a"), true);
+    await assert.rejects(validateModel(answers([], full, full), "q/missing"), /Provider "q" has no model "missing"/);
+    assert.equal(await validateModel(answers([]), "q/b"), false);
+  });
+});
+
+async function profiled(t, fixture = {}, env = {}) {
   const server = await serveV2(t, fixture);
-  const run = cli(t, server.baseUrl);
+  const run = cli(t, server.baseUrl, env);
   for (const setting of ["profiles.cheap=vendor/requested", "profiles.smart=vendor/model/name#high", "escalate=cheap,smart"]) {
     const set = await run("config", "--set", setting);
     assert.equal(set.exitCode, 0, set.stderr);
@@ -153,19 +205,28 @@ test("--escalate retries a failed task with the next profile in the same session
   assert.deepEqual(modelSwitches(calls).at(-1), { providerID: "vendor", id: "model/name", variant: "high" });
   assert.equal(calls.filter((c) => c.path === "/api/session" && c.method === "POST").length, 1);
 
+  assert.match(result.stdout, /\*\*Chain\*\*: 2 attempts, \$0, 1 steps/);
+
   const status = JSON.parse((await run("status", "--json")).stdout);
   const jobs = [...status.running, ...(status.latestFinished ? [status.latestFinished] : []), ...status.recent];
   const parent = jobs.find((j) => j.status === "failed");
-  assert.ok(parent);
-  const parentReport = await run("result", parent.id);
-  assert.match(parentReport.stdout, /\*\*Escalated To\*\*: task-\S+ \(profile smart, vendor\/model\/name#high\)/);
+  const child = jobs.find((j) => j.status === "completed");
+  assert.ok(parent && child);
+  const statusText = (await run("status")).stdout;
+  assert.match(statusText, new RegExp(`${parent.id}\\*\\* \\(task\\) — failed — .* — escalated to ${child.id}`));
+  assert.match(statusText, new RegExp(`${child.id}\\*\\* \\(task\\) — completed — .* — retry of ${parent.id}`));
+  const followed = await run("result", parent.id);
+  assert.equal(followed.exitCode, 0, followed.stderr);
+  assert.match(followed.stdout, new RegExp(`## Job: ${child.id}`));
+  const parentStatus = await run("status", parent.id);
+  assert.match(parentStatus.stdout, /escalated to task-/);
 });
 
 test("--escalate stops when the list ends, and wait-and-result follows a background chain", async (t) => {
   const { run } = await profiled(t, { outcome: "failed" });
   const result = await run("task", "--model", "cheap", "--escalate", "Fix the bug");
   assert.equal(result.exitCode, 1);
-  assert.match(result.stdout, /\*\*Not Escalated\*\*: no profile left in the escalate list/);
+  assert.match(result.stdout, /\*\*Not Escalated\*\*: no untried profile after smart in the escalate list \(cheap, smart\)/);
 
   const started = await run("task", "--background", "--model", "cheap", "--escalate=smart", "Fix it");
   assert.equal(started.exitCode, 0, started.stderr);
@@ -184,6 +245,40 @@ test("--escalate needs a list of profiles", async (t) => {
   const unknown = await run("task", "--escalate=nope", "Fix");
   assert.equal(unknown.exitCode, 3);
   assert.match(unknown.stderr, /"nope", which is not a profile/);
+  const spaced = await run("task", "--escalate", "cheap,vendor/model#high", "Fix");
+  assert.equal(spaced.exitCode, 3);
+  assert.match(spaced.stderr, /only as --escalate=cheap,vendor\/model#high/);
+});
+
+test("--model with an unknown profile lists the profiles", async (t) => {
+  const { run } = await profiled(t);
+  for (const command of ["task", "review"]) {
+    const bad = await run(command, "--model", "nope", ...(command === "task" ? ["Fix"] : []));
+    assert.equal(bad.exitCode, 3);
+    assert.match(bad.stderr, /Unknown model or profile "nope" \(--model\)\. .* Profiles: cheap, smart\./);
+  }
+});
+
+test("cancel with the first task ID stops the running retry of an --escalate chain", async (t) => {
+  const { run } = await profiled(t, { outcome: (n) => (n === 1 ? "failed" : "succeeded"), active: (n) => n >= 2 }, { OPENCODE_PROMPT_TIMEOUT_MS: "60000" });
+  const started = await run("task", "--background", "--model", "cheap", "--escalate", "Fix it");
+  assert.equal(started.exitCode, 0, started.stderr);
+  const rootID = started.stdout.match(/background: (\S+)/)[1];
+  const waited = await run("wait-and-result", rootID, "--max-wait", "3");
+  assert.equal(waited.exitCode, 2, waited.stdout);
+  const retryID = JSON.parse(waited.stdout).task_id;
+  assert.notEqual(retryID, rootID);
+  const pending = await run("result", rootID);
+  assert.equal(pending.exitCode, 2);
+  assert.match(pending.stderr, new RegExp(`Job ${retryID} \\(retry of ${rootID}\\) is still running`));
+
+  const cancelled = await run("cancel", rootID);
+  assert.equal(cancelled.exitCode, 0, cancelled.stderr);
+  assert.match(cancelled.stdout, new RegExp(`Cancelled job: ${retryID}`));
+  const report = await run("result", rootID);
+  assert.match(report.stdout, new RegExp(`## Job: ${retryID}[\\s\\S]*\\*\\*Status\\*\\*: cancelled`));
+  const again = await run("cancel", rootID);
+  assert.match(again.stdout, new RegExp(`Job ${retryID} \\(the last attempt of ${rootID}\\) is already cancelled`));
 });
 
 test("models lists the server's models with the profiles that use them", async (t) => {
@@ -198,19 +293,51 @@ test("models lists the server's models with the profiles that use them", async (
   assert.match(text.stdout, /### Model routing/);
 });
 
-test("the stop review gate uses the gate's command model", async (t) => {
-  const { run, baseUrl, calls } = await profiled(t, { text: "ALLOW: fine" });
+async function runGate(t, run, baseUrl, settings) {
   const workspace = createTmpDir("opencode-gate");
   t.after(() => cleanupTmpDir(workspace));
-  assert.equal((await run("config", "--cwd", workspace, "--scope", "workspace", "--set", "commandModels.gate=cheap")).exitCode, 0);
-  const env = { ...process.env, OPENCODE_SERVER_URL: baseUrl, OPENCODE_SERVER_PASSWORD: "fixture", OPENCODE_COMPANION_DATA: run.dataDir, OPENCODE_COMPLETION_POLL_MS: "10" };
+  for (const setting of settings) {
+    const set = await run("config", "--cwd", workspace, "--scope", "workspace", "--set", setting);
+    assert.equal(set.exitCode, 0, set.stderr);
+  }
+  const env = { ...process.env, OPENCODE_SERVER_URL: baseUrl, OPENCODE_SERVER_PASSWORD: "fixture", OPENCODE_COMPANION_DATA: run.dataDir, OPENCODE_COMPLETION_POLL_MS: "10", OPENCODE_PLUGIN_MODEL: "env/model" };
   const enable = `import { updateState } from ${JSON.stringify(pathToFileURL(path.resolve("plugins/opencode/scripts/lib/state.mjs")).href)};
 updateState(process.argv[1], (state) => { state.config = { reviewGate: true }; });`;
   await runCommand(process.execPath, ["--input-type=module", "-e", enable, workspace], { env });
-  const gate = await runCommand(process.execPath, [path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs")], {
+  return { workspace, env, gate: () => runCommand(process.execPath, [path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs")], {
     cwd: workspace, env, input: JSON.stringify({ cwd: workspace, last_assistant_message: "Done." }),
-  });
-  assert.equal(gate.exitCode, 0, gate.stderr);
-  assert.equal(gate.stdout, "");
-  assert.deepEqual(modelSwitches(calls), [{ providerID: "vendor", id: "requested" }]);
+  }) };
+}
+
+test("the stop review gate uses gate.model, then commandModels.gate, and never the task default", async (t) => {
+  const { run, baseUrl, calls } = await profiled(t, { text: "ALLOW: fine" });
+  const { gate } = await runGate(t, run, baseUrl, ["commandModels.gate=cheap", "gate.model=smart", "defaultModel=cheap"]);
+  const allowed = await gate();
+  assert.equal(allowed.exitCode, 0, allowed.stderr);
+  assert.equal(allowed.stdout, "");
+  assert.deepEqual(modelSwitches(calls), [{ providerID: "vendor", id: "model/name", variant: "high" }]);
+
+  const plain = await runGate(t, run, baseUrl, ["defaultModel=cheap"]);
+  assert.equal((await plain.gate()).exitCode, 0);
+  assert.deepEqual(modelSwitches(calls).at(-1), { providerID: "cfg", id: "agent-model" }, "without a gate model the plan agent's model reviews");
+});
+
+test("a gate model the server cannot use does not block the stop", async (t) => {
+  const { run, baseUrl, calls } = await profiled(t, { text: "ALLOW: fine" });
+  const { gate, workspace, env } = await runGate(t, run, baseUrl, ["gate.model=vendor/requested"]);
+  const drop = `import { updateState } from ${JSON.stringify(pathToFileURL(path.resolve("plugins/opencode/scripts/lib/state.mjs")).href)};
+updateState(process.argv[1], (state) => { state.settings.gate.model = "vendor/removed"; });`;
+  await runCommand(process.execPath, ["--input-type=module", "-e", drop, workspace], { env });
+  const allowed = await gate();
+  assert.equal(allowed.exitCode, 0, allowed.stderr);
+  assert.equal(allowed.stdout, "");
+  assert.match(allowed.stderr, /gate model from config gate\.model is not usable \(Unknown model "vendor\/removed"/);
+  assert.deepEqual(modelSwitches(calls), [{ providerID: "cfg", id: "agent-model" }]);
+});
+
+test("models --all asks the server for every model type", async (t) => {
+  const { run, calls } = await profiled(t);
+  assert.equal((await run("models", "--all", "--json")).exitCode, 0);
+  const typed = calls.filter((c) => c.path === "/api/model").map((c) => c.query.getAll("types").join(",") || c.query.get("types"));
+  assert.ok(typed.some((types) => types && types.includes("embedding") && types.includes("chat")), JSON.stringify(typed));
 });

@@ -177,9 +177,13 @@ OpenCode session.
 ### Model profiles and escalation
 
 Profiles give short names to models, so `--model cheap` or a setting can name a
-profile instead of a full model id. Each command (`task`, `review`, `gate` for
-the stop review gate, `verify` for verification retries) can have its own
-default in `commandModels`:
+profile instead of a full model id. An unknown name fails with exit code 3 and
+lists the profiles. Each command (`task`, `review`, `gate` for the stop review
+gate, `verify` for verification retries) can have its own default in
+`commandModels`. The stop review gate reads `gate.model` first, then
+`commandModels.gate`; without either it uses the plan agent's model (not
+`defaultModel` or `OPENCODE_PLUGIN_MODEL`). A gate model that OpenCode does not
+know is skipped with a note, so it never blocks a stop.
 
 ```bash
 companion config --set profiles.cheap=deepseek/deepseek-flash
@@ -197,10 +201,20 @@ one repository only.
 list (or the list in `--escalate=cheap,smart`). The retry is a new job that
 resumes the same OpenCode session, tells the model what failed (including a
 failed `--verify` output) and repeats the original task. It continues until a
-run succeeds or the list ends. A cancelled job, a job stopped by a budget or
-limit, and a run that never reached OpenCode are not retried. The report's
-`### Model Routing` section links the attempts, and `wait-and-result` on the
-first job ID waits for the last attempt.
+run succeeds or no profile is left after the current one. A cancelled job, a
+job stopped by a budget or limit, a run that never reached OpenCode or failed
+before its prompt was sent, an invalid request and a missing OpenCode
+permission are not retried. `--max-cost` and `--max-steps` (or
+`budgets.perJobUSD` and `limits.maxSteps`) count for the whole chain: each
+retry gets only what is left. Pass the list with `=`
+(`--escalate=cheap,smart`); `--escalate cheap,smart` is rejected because the
+list would start the task text.
+
+The first job ID stands for the whole chain: `wait-and-result` waits for the
+last attempt, `result` prints the last attempt's report, and `cancel` stops the
+attempt that runs now. The report's `### Model Routing` section links the
+attempts and gives the chain's attempts, cost and steps; `status` marks a
+failed attempt with `escalated to <job>` and a retry with `retry of <job>`.
 
 Claude prepares the delegation prompt with the context needed for the request,
 referencing existing artifacts by path or URL and including conversation-only

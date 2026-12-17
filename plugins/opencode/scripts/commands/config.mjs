@@ -33,7 +33,8 @@ export async function run(argv) {
   const checkModel = async (ref) => {
     const { model } = resolveProfile(ref, visibleProfiles());
     parseModel(model);
-    if (await isServerRunning()) await validateModel(await connect({ start: false, cwd: workspace }), model);
+    const checked = await isServerRunning() && await validateModel(await connect({ start: false, cwd: workspace }), model);
+    if (!checked) console.error(`opencode-companion config: could not read the OpenCode model list; "${model}" is saved without a check.`);
   };
   if (options["set-model"] !== undefined) {
     const ref = String(options["set-model"]);

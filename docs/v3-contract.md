@@ -169,12 +169,14 @@ API:
   `commandModels[command]`, `defaultModel`, then the agent's model
   (`model` undefined). Each step may be a profile name. `source` is
   `"--model"`, `"OPENCODE_PLUGIN_MODEL"`, `"config commandModels.<command>"`,
-  `"config"` or `"agent default"`.
+  `"config"` or `"agent default"`. The `gate` command reads only `gate.model`
+  (`"config gate.model"`), then `commandModels.gate`, then the agent's model.
 
 `lib/model-routing.mjs` builds on it: `routeModel(explicit, workspace, command)`
 returns `{ model, routing }` for a job record, and `routingTable(workspace)`
 lists the model of every command. Use `routeModel(undefined, workspace,
-"verify")` for the model of `--verify` retries. `runRoutedTask` wraps `runTask`
+"verify")` for the model of `--verify` retries; it rejects a bare name that is
+not a profile and lists the profiles. `runRoutedTask` wraps `runTask`
 for `task` and its worker and handles `--escalate`.
 
 The 2.x `model` key in `config.json` is read as `defaultModel` and moved there
@@ -225,7 +227,9 @@ in the repository. `worktree` below is `{ path, branch, base }`.
 
 `runTask` runs OpenCode in `job.worktree.path` when the job record has a
 `worktree`, so `--isolate` only needs to create the worktree and save it on the
-job before the run starts.
+job before the run starts. A request with `worktreeBefore` counts changed files
+from that snapshot instead of taking a new one (an `--escalate` retry counts
+from its first attempt).
 
 ## lib/render.mjs: report sections
 
@@ -257,7 +261,9 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 `runTask` calls them for every `task` run (foreground and background):
 
 1. connect, snapshot, create or resume the session, then build `ctx`;
-2. `onBeforePrompt(ctx)` - may change `ctx.prompt` or call `ctx.abort`;
+2. `onBeforePrompt(ctx)` - may change `ctx.prompt` or call `ctx.abort`; an
+   error it throws gets `error.beforePrompt = true` (`--escalate` does not
+   retry it);
 3. the prompt is sent; `onProgress(ctx, snapshot)` runs after every poll that is
    not final (about every `OPENCODE_COMPLETION_POLL_MS`, 5 s by default).
    `snapshot` is `{ terminal, outcome, message, text, finish, error, lastUpdatedAt }`;
@@ -305,7 +311,7 @@ records without the fields.
 | `parentJobId` | string or null | `followup`, `fanout`, `best-of`, escalation |
 | `recipe` | string or null | `--recipe` |
 | `files` | list of paths | `--file` |
-| `routing` | `{ profile, source, from?, root?, escalation? }` or absent | `lib/model-routing.mjs` (task, review, `--escalate`) |
+| `routing` | `{ profile, source, from?, root?, escalation?, chain? }` or absent; `chain: { attempts, usage }` on the last attempt of an escalated task | `lib/model-routing.mjs` (task, review, `--escalate`) |
 
 `status --json` (`toJobView`) has a fixed key list that a test checks. Adding a
 key there is a schema change: bump `STATUS_SCHEMA_VERSION` in

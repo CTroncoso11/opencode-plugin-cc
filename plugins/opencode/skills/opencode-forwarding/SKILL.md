@@ -64,7 +64,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 4
 
 - Exit 0: the job completed. Go to "Return".
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
-- With `--escalate`, a failed attempt hands over to a new job that retries it with the next profile. `wait-and-result` follows that new job by itself and prints the report of the last attempt; keep calling it with the first task ID.
+- With `--escalate`, a failed attempt hands over to a new job that retries it with the next profile. `wait-and-result`, `result` and `cancel` follow that new job by themselves; keep using the first task ID. Forward the list only as `--escalate=<profiles>`, with `=`.
 - Exit 2, or the call timed out: the job is still running. Run the same call again with the same task ID.
 - Any other result (exit 3 or 4, or exit 1 without a report): return `ERROR: waiting for OpenCode task <task-id> failed: <the stderr line>` and stop.
 
