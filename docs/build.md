@@ -37,8 +37,7 @@ built-ins and of other chunks (`./...`) only.
 | Task | Needs |
 | --- | --- |
 | Build | Bun 1.4 or later |
-| Run the bundles (`dist/`) | Node 22 or later, or Bun 1.4 or later |
-| Run the sources | Node 22.6 or later, or Bun 1.4 or later (sources import `.ts` files) |
+| Run the bundles (`dist/`) or the sources | Node 22.6 or later, or Bun 1.4 or later (sources import `.ts` files; `run.sh` checks one minimum for both) |
 | Typecheck, lint, tests | Node 22.13 or later (ESLint 10), Bun for the build step |
 
 ## Commands
@@ -90,8 +89,9 @@ No. `plugins/opencode/dist/` is in `.gitignore` on `main`.
   to the sources (with `npm ci` for `@opencode/client`).
 
 Releases carry the bundles. Pushing a tag `v<version>` starts
-`.github/workflows/release.yml`: it runs `npm run check`, checks that the tag
-matches `plugins/opencode/.claude-plugin/plugin.json`, packs the marketplace
+`.github/workflows/release.yml`: it runs `npm run check`, checks with
+`scripts/check-versions.mjs` that the tag matches the version in every manifest
+and lockfile (`tests/versions.test.mjs` already fails when they drift), packs the marketplace
 manifest and the plugin folder with its `dist/` into
 `opencode-plugin-cc-v<version>.tar.gz`, and attaches it to a GitHub release. An
 unpacked release is a local marketplace (`/plugin marketplace add <folder>`) that
@@ -199,8 +199,9 @@ Leaves first, so each module only imports modules that are typed already:
 5. The entry points last: `src/opencode-companion.ts`,
    `src/stop-review-gate-hook.ts`, `src/session-lifecycle-hook.ts`. The build
    picks them up by name. Keep `scripts/<entry>.mjs` as a one-line
-   `import "../src/<entry>.ts";` so the source fallback in `run.sh` still works,
-   and pass `process.execArgv` when the companion starts a worker from source.
+   `import "../src/<entry>.ts";` so the source fallback in `run.sh` still works.
+   The companion already passes `process.execArgv` to the background worker,
+   so a worker started from source gets `--experimental-strip-types` too.
 
 ### Rules
 

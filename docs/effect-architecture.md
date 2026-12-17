@@ -27,13 +27,16 @@ TypeScript settings and the lint rules this design relies on.
 ## Layout
 
 ```
+plugins/opencode/src/lib/
+  errors.ts            exit codes and CompanionError, shared with JavaScript
+  jobs.ts              pure job helpers (match, sort, enrich, phase, duration), shared with JavaScript; no Effect import
 plugins/opencode/src/core/
   main.ts              subcommand table and runCoreCommand(name, argv), called by the companion
   runtime.ts           runs a program: Layers, logging, signals, exit code
   errors.ts            tagged errors, exit code mapping, fromLegacy, outcomeOf
   cli.ts               option definitions (Schema) and commandInput(): parse argv, resolve workspace
   layers.ts            CompanionLive: the live Layer of every service
-  domain/job.ts        job and state Schemas, and pure job logic (enrich, view, snapshot, phase)
+  domain/job.ts        job and state Schemas, the status view and snapshot; re-exports src/lib/jobs.ts
   services/*.ts        one Context service per file: tag, interface, live Layer
   commands/*.ts        one Effect program per subcommand: (argv) => Effect<ExitCode, CompanionFailure, Services>
 tests/core/
@@ -116,7 +119,8 @@ class StateStore extends Context.Service<StateStore, {
 decodes every response with `@opencode/protocol` Schemas and needs
 `effect/http`. Measured on this machine, a bundle that only imports it is
 454 KiB and starts in about 440 ms under Node (a bare script: 70 ms); the
-Effect core plus Schema of this slice is 87 KiB and costs about 20 ms. So:
+Effect chunk of this slice (Effect core, Schema and the slice code) is about
+100 KiB and costs about 20 ms. So:
 
 - `status`, `setup`, `result`, `cancel`, `config`, hooks: the `OpenCode`
   Layer wraps the promise client and decodes the few fields it needs.
@@ -145,7 +149,11 @@ a tag without an exit code does not compile.
 - A bug is a defect (`Effect.die`, or an exception thrown in `Effect.sync`).
   It exits 1 with its message; it is never caught by `catchTag`.
 - `fromLegacy(error)` turns a `CompanionError` thrown by JavaScript into the
-  tag of the same exit code. Every wrapper of a JavaScript module uses it.
+  tag of the same exit code. The wrappers of JavaScript functions that throw
+  `CompanionError` use it (`Workspace`, and `parseArgs` in `cli.ts`). The other
+  wrappers map every thrown error to their own tag: `StateStore` to
+  `StateError`, `OpenCode` to `OpenCodeError`, `JobHealer` to
+  `CommandFailedError`.
 - `outcomeOf(exit)` turns the program's `Exit` into `{ exitCode, message }`.
   `runtime.ts` prints the message as `opencode-companion <cmd>: <one line>`,
   the format the JavaScript companion uses.
@@ -158,6 +166,9 @@ a tag without an exit code does not compile.
    level `Warn`, `OPENCODE_COMPANION_LOG_LEVEL=Debug` to see more).
 2. Forks the program with `Effect.runFork`.
 3. Turns `SIGINT` and `SIGTERM` into fiber interruption, so finalizers run.
+   Then it raises the same signal again, so the process ends by the signal as
+   a JavaScript subcommand does (exit status 130 or 143 in a POSIX shell, no
+   stderr line). A second Ctrl-C during the finalizers ends the process at once.
 4. Maps the `Exit` to an exit code and the stderr line.
 
 The companion keeps its dispatch table and sends `setup` and `status` to
@@ -284,14 +295,15 @@ stream error (connection lost) does not fail the job; the polling side wins.
 | Boundary | Schema | Policy |
 | --- | --- | --- |
 | argv | `defineOptions({ json: Flag, model: Value })` | `parseArgs` checks names; Schema types the values; failure is `UsageError` |
-| `state.json` | `StoredJob`, `WorkspaceConfig` in `domain/job.ts` | lenient: a job that does not decode is left out, a missing file is empty |
+| `state.json` | `StoredJob`, `WorkspaceConfig` in `domain/job.ts` | lenient, as the JavaScript commands read it: a field that does not decode is left out (it shows as `null`), a record without a string `id` is left out, a missing file is empty. `filesChanged` keeps its extra keys (`StructWithRest`), so `status --json` passes it through |
 | writes to `state.json` | planned: `Schema.StructWithRest(StoredJob, [Schema.Record(Schema.String, Schema.Unknown)])` | unknown keys (written by a newer or older companion) are kept |
 | HTTP results | small Structs per call (`ProviderList`) | only the fields the command uses |
 | v3 settings | one Struct per setting group, with defaults | invalid user settings are a `UsageError` that names the key |
 | hook input | Struct of the Claude Code hook payload | invalid input: the hook does nothing and exits 0 |
 
 Effect Schema 4 strips unknown keys on decode (`onExcessProperty` is `ignore`
-or `error`); that is why writes need the rest record.
+or `error`); that is why writes, and every value passed through to output,
+need the rest record.
 
 Output shapes (`JobView`, the `status --json` document) are TypeScript
 interfaces with a fixed key order: they are the public contract
@@ -361,18 +373,21 @@ so single runs vary by 20 to 30 ms; the minimum is the steadier figure.
 
 | Runtime | Command | JavaScript median | Effect median | Δ median | JavaScript min | Effect min | Δ min | From source (median) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Node 24.24.0 | status | 120 | 128 | +8 | 105 | 119 | +14 | 583 |
-| Node 24.24.0 | setup | 332 | 282 | -50 | 317 | 270 | -47 | 717 |
-| Node 24.24.0 | Stop hook | 111 | 112 | +1 | 107 | 107 | +0 | 162 |
-| Bun 1.4.3 | status | 109 | 123 | +14 | 98 | 106 | +8 | 283 |
-| Bun 1.4.3 | setup | 259 | 253 | -6 | 250 | 244 | -6 | 396 |
-| Bun 1.4.3 | Stop hook | 101 | 101 | +0 | 95 | 93 | -2 | 104 |
+| Node 24.24.0 | status | 107 | 118 | +11 | 103 | 115 | +12 | 532 |
+| Node 24.24.0 | setup | 317 | 266 | -51 | 308 | 260 | -48 | 681 |
+| Node 24.24.0 | Stop hook | 165 | 170 | +5 | 103 | 106 | +3 | 241 |
+| Bun 1.4.3 | status | 110 | 122 | +12 | 101 | 109 | +8 | 281 |
+| Bun 1.4.3 | setup | 260 | 256 | -4 | 247 | 243 | -4 | 397 |
+| Bun 1.4.3 | Stop hook | 152 | 154 | +2 | 92 | 93 | +1 | 160 |
 
 "JavaScript" is the bundle of `feat/ts-infra`, "Effect" the bundle of this
 branch. The Stop hook does not load Effect and is the control: its difference
-is noise. `status` stays within the 20 ms budget on both runtimes; `setup` is
-faster than before because it reads the version and probes the service at the
-same time.
+is noise. `status` costs 8 to 12 ms on the minimum and 11 to 12 ms on the
+median here; a review rerun with 20 runs measured +17 ms median and +12 ms
+minimum under Node 24. So `status` stays within the 20 ms budget, with less
+margin than the single table suggests: treat about +12 ms as the cost and
+anything near +20 ms as a regression to look at. `setup` is faster than
+before because it reads the version and probes the service at the same time.
 
 ### Where the time goes
 
@@ -439,15 +454,18 @@ After v3 lands, migrate leaves first. Each step is one pull request with
       the previous commit: no more than 20 ms added to any command.
 - [ ] Delete the JavaScript twins listed below once their last caller moved.
 
-### Twins to delete
+### Shared helpers and twins
 
-The slice re-implements, typed, a few JavaScript helpers that other
-JavaScript subcommands still use. Delete each JavaScript side when its last
-caller is migrated:
+Pure helpers that both sides need live once in `src/lib/` as TypeScript with
+no Effect import, and the JavaScript modules re-export them: `src/lib/jobs.ts`
+(`isActiveJob`, `sortNewestFirst`, `matchJobReference`, `enrichJob`,
+`inferPhase`, `formatDuration`) is used by `job-control.mjs` and by
+`domain/job.ts`. The JavaScript subcommands and hooks load it without Effect.
 
-| TypeScript (`src/core/domain/job.ts`) | JavaScript |
+Two helpers still have a JavaScript twin, because they read files or the
+service directly. Delete each JavaScript side when its last caller is migrated:
+
+| TypeScript | JavaScript |
 | --- | --- |
-| `enrichJob`, `inferPhase`, `formatDuration` | `job-control.mjs` `enrichJob` and its private helpers |
-| `toJobView`, `buildSnapshot`, `sortNewestFirst`, `matchJobReference`, `isActiveJob` | `job-control.mjs` functions of the same names (`buildStatusSnapshot`) |
 | `breadcrumbOf` and `withBreadcrumbs` in `commands/status.ts` | `addBreadcrumbs` (in the v3 `auto-heal.mjs`) |
-| `locateJob` in `commands/status.ts` | `job-control.mjs` `locateJob` |
+| `locateJob` in `commands/status.ts` (on `StateStore`) | `job-control.mjs` `locateJob` (used by `result` and `cancel`) |

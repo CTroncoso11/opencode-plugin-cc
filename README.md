@@ -150,7 +150,8 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
    `plugins/opencode/package.json` (and their lockfiles).
 2. Run `npm run check`, `npm run test:bun` and `claude plugin validate .`.
 3. Push to `main`, then push the tag `v<version>`. The release workflow checks
-   that the tag matches the plugin version, builds the bundles and attaches the
+   (`node scripts/check-versions.mjs v<version>`) that the tag and every
+   version above agree, builds the bundles and attaches the
    compiled plugin to a GitHub release. Users run the update steps above.
    See [docs/build.md](docs/build.md).
 
@@ -344,9 +345,9 @@ time; use one worktree per writer.
 
 Claude Code calls the companion through one launcher, `scripts/run.sh`. It runs
 the bundled `dist/<entry>.mjs` (the source file when `dist/` was not built) with
-Bun when `bun` 1.4 or later is on PATH, else with Node 22 or later
+Bun when `bun` 1.4 or later is on PATH, else with Node 22.6 or later
 (`OPENCODE_COMPANION_RUNTIME=node|bun` forces one). The hooks use the same
-launcher. Background workers start with the same runtime and file as the companion.
+launcher. Background workers start with the same runtime, flags and file as the companion.
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --cwd /path/to/repo --prompt-file /tmp/prompt.md
