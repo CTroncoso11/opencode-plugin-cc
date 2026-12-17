@@ -133,12 +133,12 @@ describe("files changed outside git", () => {
     assert.deepEqual(toolChangedFiles(messages, dir), ["a.txt", "src/b.js", "c.md", "d.md"]);
 
     const server = await serveV2(t, { diff: [] });
-    assert.deepEqual(await sessionDiffChanges(server.client, server.sessionID), { files: [], stat: null });
+    assert.deepEqual(await sessionDiffChanges(server.client, server.sessionID), { files: [], stat: null, lines: 0, source: "tools" });
   });
 
   it("reads changed files from session.diff over the job's turns and reports them", async (t) => {
     const server = await serveV2(t, { diff: [{ file: "notes.txt", additions: 2, deletions: 0, status: "added" }] });
-    assert.deepEqual(await sessionDiffChanges(server.client, server.sessionID), { files: [], stat: null }, "no turn yet, no diff");
+    assert.deepEqual(await sessionDiffChanges(server.client, server.sessionID), { files: [], stat: null, lines: 0, source: "tools" }, "no turn yet, no diff");
     assert.equal(await sessionDiffChanges({ getMessagePage: async () => { throw new Error("down"); } }, "s"), null);
 
     const run = cli(t, server.baseUrl);

@@ -1,12 +1,35 @@
-// Changed files from OpenCode itself, for folders outside git: the session
-// diff, or else the files the session's write tools touched.
+// What a job changed: git snapshots in a repository; outside git, OpenCode's
+// session diff, or else the files and lines the session's write tools touched.
 
 import path from "node:path";
+import { worktreeChanges } from "./git.mjs";
 import { sessionMessages } from "./usage.mjs";
 
 const PATH_TOOLS = new Set(["write", "edit", "multiedit"]);
 const PATCH_TOOLS = new Set(["patch", "apply_patch"]);
 const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm;
+
+/**
+ * @typedef {{ files: string[], stat: string|null, lines: number, source: "git"|"session"|"tools" }} JobChanges
+ */
+
+const countLines = (text) => (typeof text === "string" && text ? text.replace(/\r?\n$/, "").split(/\r?\n/).length : 0);
+
+/**
+ * Added plus removed lines of a unified diff.
+ * @param {string} patch
+ * @returns {number}
+ */
+export function patchLines(patch) {
+  let inHunk = false;
+  let count = 0;
+  for (const line of String(patch).split(/\r?\n/)) {
+    if (/^(Index: |diff |=+$|\*\*\* )/.test(line)) inHunk = false;
+    else if (line.startsWith("@@")) inHunk = true;
+    else if (inHunk && /^[+-]/.test(line)) count++;
+  }
+  return count;
+}
 
 /**
  * Format per-file line counts like `git diff --stat`.
@@ -32,30 +55,60 @@ function relativeTo(directory, file) {
 }
 
 /**
- * Files that completed write, edit and patch tool calls changed, in order.
+ * The files and line counts one completed write, edit or patch tool call changed.
+ * @param {object} part - a V2 tool part
+ * @returns {[string, number][]}
+ */
+function toolPartChanges(part) {
+  const name = part.name ?? part.tool;
+  const input = part.state.input ?? {};
+  const patched = part.state.metadata?.files;
+  if (Array.isArray(patched) && patched.length > 0) {
+    return patched.map((entry) => [entry.file ?? entry.path, entry.patch ? patchLines(entry.patch) : 0]);
+  }
+  if (PATH_TOOLS.has(name)) {
+    const file = input.path ?? input.filePath ?? input.file_path;
+    return [[file, countLines(input.content) + countLines(input.oldString) + countLines(input.newString)]];
+  }
+  const patch = String(input.patch ?? input.patchText ?? input.input ?? "");
+  const files = [...patch.matchAll(PATCH_FILE)].map((match) => match[1].trim());
+  return files.map((file, index) => [file, index === 0 ? patchLines(patch) : 0]);
+}
+
+/**
+ * Files (in the order they were first changed) and lines that completed
+ * write, edit and patch tool calls changed. Shell commands are not seen.
  * @param {object[]} messages - V2 session messages
  * @param {string} [directory] - absolute paths inside it become relative
- * @returns {string[]}
+ * @returns {{ files: string[], stat: null, lines: number }}
  */
-export function toolChangedFiles(messages, directory) {
-  const files = new Set();
+export function toolChanges(messages, directory) {
+  const perFile = new Map();
   const ordered = [...messages].sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0));
   for (const message of ordered) {
     if (message.type !== "assistant" || !Array.isArray(message.content)) continue;
     for (const part of message.content) {
       if (part?.type !== "tool" || part.state?.status !== "completed") continue;
       const name = part.name ?? part.tool;
-      const input = part.state.input ?? {};
-      if (PATH_TOOLS.has(name)) {
-        const file = input.path ?? input.filePath ?? input.file_path;
-        if (typeof file === "string" && file) files.add(relativeTo(directory, file));
-      } else if (PATCH_TOOLS.has(name)) {
-        const patch = String(input.patch ?? input.patchText ?? input.input ?? "");
-        for (const match of patch.matchAll(PATCH_FILE)) files.add(relativeTo(directory, match[1].trim()));
+      if (!PATH_TOOLS.has(name) && !PATCH_TOOLS.has(name)) continue;
+      for (const [file, lines] of toolPartChanges(part)) {
+        if (typeof file !== "string" || !file) continue;
+        const key = relativeTo(directory, file);
+        perFile.set(key, (perFile.get(key) ?? 0) + lines);
       }
     }
   }
-  return [...files];
+  return { files: [...perFile.keys()], stat: null, lines: [...perFile.values()].reduce((sum, n) => sum + n, 0) };
+}
+
+/**
+ * Files that completed write, edit and patch tool calls changed, in order.
+ * @param {object[]} messages - V2 session messages
+ * @param {string} [directory]
+ * @returns {string[]}
+ */
+export function toolChangedFiles(messages, directory) {
+  return toolChanges(messages, directory).files;
 }
 
 /**
@@ -78,7 +131,7 @@ export function turnRange(messages) {
  * @param {{ getSessionDiff: Function, getMessagePage: Function }} client
  * @param {string} sessionId
  * @param {{ directory?: string, sinceMs?: number, messages?: object[] }} [options] - `messages` (the window's messages) saves a second read
- * @returns {Promise<{ files: string[], stat: string|null }|null>} null when the server cannot tell
+ * @returns {Promise<JobChanges|null>} null when the server cannot tell
  */
 export async function sessionDiffChanges(client, sessionId, { directory, sinceMs = 0, messages } = {}) {
   let window = messages;
@@ -93,10 +146,32 @@ export async function sessionDiffChanges(client, sessionId, { directory, sinceMs
   if (range) {
     try {
       const entries = (await client.getSessionDiff(sessionId, range) ?? []).filter((e) => e?.file);
-      if (entries.length) return { files: entries.map((e) => e.file), stat: formatDiffStat(entries) };
+      if (entries.length) {
+        return {
+          files: entries.map((e) => e.file),
+          stat: formatDiffStat(entries),
+          lines: entries.reduce((sum, e) => sum + (e.additions ?? 0) + (e.deletions ?? 0), 0),
+          source: "session",
+        };
+      }
     } catch {
       // Fall back to the tool calls.
     }
   }
-  return { files: toolChangedFiles(window, directory), stat: null };
+  return { ...toolChanges(window, directory), source: "tools" };
+}
+
+/**
+ * Files and lines a job changed. With a snapshot from snapshotWorktree the
+ * answer comes from git; outside git from sessionDiffChanges.
+ * @param {{ directory: string, before?: string|null, client?: object, sessionId?: string, sinceMs?: number, messages?: object[] }} where
+ * @returns {Promise<JobChanges|null>} null when it cannot be known
+ */
+export async function jobChanges({ directory, before, client, sessionId, sinceMs = 0, messages }) {
+  if (before) {
+    const changes = await worktreeChanges(directory, before);
+    return changes ? { ...changes, source: "git" } : null;
+  }
+  if (!client || !sessionId) return null;
+  return sessionDiffChanges(client, sessionId, { directory, sinceMs, messages });
 }

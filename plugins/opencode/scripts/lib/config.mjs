@@ -7,6 +7,8 @@ import { loadPluginConfig, updatePluginConfig, loadState, updateState } from "./
 
 export const MODEL_ENV = "OPENCODE_PLUGIN_MODEL";
 export const GLOBAL_SCOPE = "global";
+/** Node timers cannot wait longer than 2^31-1 ms (about 24.8 days). */
+export const MAX_TIMEOUT_MS = 24 * 86_400_000;
 
 const NAME = /^[A-Za-z0-9][\w.-]*$/;
 
@@ -26,7 +28,7 @@ export const CONFIG_SCHEMA = {
     commandModels: { type: "object", keys: { task: model, review: model, gate: model, verify: model } },
     escalate: { type: "array", of: name },
     budgets: { type: "object", keys: { dailyUSD: usd, perJobUSD: usd } },
-    limits: { type: "object", keys: { maxFiles: count, maxLines: count, maxSteps: count, timeoutMs: count } },
+    limits: { type: "object", keys: { maxFiles: count, maxLines: count, maxSteps: count, timeoutMs: { type: "count", max: MAX_TIMEOUT_MS } } },
     protectedPaths: { type: "array", of: text },
     gate: { type: "object", keys: { model, skipUnchanged: bool } },
     reportMode: { type: "enum", values: ["full", "summary"] },
@@ -201,7 +203,9 @@ function validateValue(spec, value, at, checkModel) {
       if (typeof value !== "boolean") fail("true or false");
       return;
     case "count":
-      if (!Number.isInteger(value) || value < 0) fail("a whole number of 0 or more");
+      if (!Number.isInteger(value) || value < 0 || value > (spec.max ?? Infinity)) {
+        fail(spec.max === undefined ? "a whole number of 0 or more" : `a whole number from 0 to ${spec.max}`);
+      }
       return;
     case "usd":
       if (typeof value !== "number" || !Number.isFinite(value) || value < 0) fail("an amount in USD of 0 or more");

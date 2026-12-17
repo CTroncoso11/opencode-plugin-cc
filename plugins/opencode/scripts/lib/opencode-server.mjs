@@ -181,6 +181,8 @@ export function createClient(baseUrl, opts = {}) {
     vcsStatus: async () => (await native.vcs.status({ location }, requestOptions())).data ?? [],
     listJobs: (sessionID) => native.experimental.job.list({ sessionID, descendants: true }, { signal: AbortSignal.timeout(10_000) }),
     subscribeEvents: (options = {}) => native.event.subscribe(options),
+    sessionStats: (input = {}) => native.experimental.session.stats(input, requestOptions()),
+    listProjects: () => native.project.list({}, requestOptions()),
 
     // Only an idle SESSION completes a job. A completed assistant tool-call
     // message is an intermediate step, not a terminal result in V2.
@@ -240,10 +242,11 @@ export function createClient(baseUrl, opts = {}) {
       return client.waitForSession(sessionID, startedAt);
     },
 
-    // `signal` stops the wait early; `onProgress` sees every non-terminal poll.
-    // Session events wake the loop at once; polling stays as the fallback.
-    waitForSession: async (sessionID, startedAt, { signal: stop, onProgress } = {}) => {
-      const timeout = AbortSignal.timeout(PROMPT_TIMEOUT_MS);
+    // `signal` stops the wait early; `onProgress` sees every non-terminal poll;
+    // `timeoutMs` replaces the default completion timeout. Session events wake
+    // the loop at once; polling stays as the fallback.
+    waitForSession: async (sessionID, startedAt, { signal: stop, onProgress, timeoutMs } = {}) => {
+      const timeout = AbortSignal.timeout(timeoutMs || PROMPT_TIMEOUT_MS);
       const signal = stop ? AbortSignal.any([timeout, stop]) : timeout;
       const events = watchSession(client, sessionID, { signal });
       try {

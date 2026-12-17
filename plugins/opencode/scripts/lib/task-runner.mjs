@@ -31,30 +31,33 @@ export async function runTask(workspace, jobId, request) {
     upsertJob(workspace, { id: jobId, opencodeSessionId: sessionId });
 
     const ctx = createJobContext({ job: findJob(workspace, jobId), workspace, directory, client, sessionId, options: request, log });
+    const sinceMs = request.resumeSessionId ? Date.now() : 0;
+    const outcomeOf = (response) => ({ client, sessionId, response, before, request, directory, sinceMs });
     let afterRunStarted = false;
     try {
       await runJobHooks("onBeforePrompt", ctx);
       report("investigating", "Sending task to OpenCode...");
       log(`Agent: ${request.agentName}, Model: ${request.model ?? "agent default"}, Write: ${request.isWrite}, Prompt: ${ctx.prompt.length} chars`);
-      const startedAt = Date.now();
       const response = await client.sendPrompt(sessionId, ctx.prompt, {
         agent: request.agentName,
         model: request.model ?? undefined,
         readOnly: !request.isWrite,
         signal: ctx.signal,
+        timeoutMs: ctx.timeoutMs,
         onProgress: listJobHooks("onProgress").length > 0 ? (snapshot) => runJobHooks("onProgress", ctx, snapshot) : undefined,
       });
 
       report("finalizing", "Collecting results...");
-      await recordOutcome(workspace, jobId, {
-        client, sessionId, response, before, request, directory, sinceMs: request.resumeSessionId ? startedAt : 0,
-      });
+      await recordOutcome(workspace, jobId, outcomeOf(response));
       const outcome = { ok: true, text: extractResponseText(response), response };
       afterRunStarted = true;
       await runJobHooks("onAfterRun", ctx, outcome);
       return { rendered: outcome.text, summary: outcome.text.slice(0, 500) };
     } catch (error) {
-      if (!afterRunStarted) await runJobHooks("onAfterRun", ctx, { ok: false, error }).catch(() => {});
+      if (!afterRunStarted) {
+        await recordOutcome(workspace, jobId, outcomeOf(null)).catch(() => {});
+        await runJobHooks("onAfterRun", ctx, { ok: false, error }).catch(() => {});
+      }
       throw error;
     }
   });

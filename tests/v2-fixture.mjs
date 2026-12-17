@@ -24,7 +24,9 @@ export async function serveV2(t, {
   outcome = "succeeded", permission = false, active = false, stall = false, text = "Final V2 output",
   status = [{ file: "src/app.js", additions: 3, deletions: 1, status: "modified" }],
   base = { name: "main", ref: "refs/heads/main", source: "default" },
-  models = DEFAULT_MODELS, onPrompt = () => {}, events = false, jobs = null, version = "2.0.26", providers = null, providerFailures = 0, diff = [{ file: "src/fixed.js", additions: 1, deletions: 0 }],
+  models = DEFAULT_MODELS, onPrompt = () => {}, events = false, jobs = null, version = "2.0.26", providers = null, providerFailures = 0,
+  messages = null, stats = null, projects = [],
+  diff = [{ file: "src/fixed.js", additions: 1, deletions: 0 }],
 } = {}) {
   const sessionID = "ses_fixture";
   const now = Date.now();
@@ -95,6 +97,10 @@ export async function serveV2(t, {
       return;
     }
     if (path === "/api/vcs/status") return json({ data: status });
+    if (path === "/api/project") return json(projects);
+    if (path === "/api/experimental/session/stats") {
+      return stats ? json({ data: stats(Object.fromEntries(url.searchParams)) }) : json({ error: "unavailable" }, 500);
+    }
     if (path === "/api/vcs/base") return json({ data: base });
     // The context route counts polls, so "idle" is only ever reported once
     // the final message is already served, whatever order requests arrive in.
@@ -117,7 +123,7 @@ export async function serveV2(t, {
     if (path === `/api/session/${sessionID}/message`) {
       if (url.searchParams.has("cursor") && url.searchParams.has("order")) return json({ error: "Cursor cannot be combined with order" }, 400);
       const user = { id: "msg_user", type: "user", time: { created: now }, text: "prompt" };
-      return json({ data: admitted ? [assistant(true), user] : [assistant(true)], cursor: { next: null, previous: null } });
+      return json({ data: messages ?? (admitted ? [assistant(true), user] : [assistant(true)]), cursor: { next: null, previous: null } });
     }
     if (path === `/api/session/${sessionID}/diff`) return json({ data: diff });
     if (path === "/api/experimental/job" && jobs) return json({ data: jobs });
@@ -154,6 +160,7 @@ export function cli(t, baseUrl, overrides = {}) {
     OPENCODE_COMPANION_DATA: workspace,
     OPENCODE_COMPLETION_POLL_MS: "10",
     OPENCODE_PROMPT_TIMEOUT_MS: "5000",
+    OPENCODE_SETTLE_TIMEOUT_MS: "100",
     OPENCODE_COMPANION_SESSION_ID: "cli-fixture",
     ...overrides,
   };

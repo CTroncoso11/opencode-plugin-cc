@@ -46,21 +46,23 @@ export async function snapshotWorktree(cwd) {
 }
 
 /**
- * Compare two worktree snapshots.
+ * Compare two worktree snapshots. `lines` counts added plus removed lines.
  * @param {string} cwd
  * @param {string} before
  * @param {string} after
- * @returns {Promise<{ files: string[], stat: string }|null>}
+ * @returns {Promise<{ files: string[], stat: string, lines: number }|null>}
  */
 export async function diffSnapshots(cwd, before, after) {
-  const [names, stat] = await Promise.all([
-    runCommand("git", ["diff", "--name-only", "--no-renames", before, after], { cwd }),
+  const [numstat, stat] = await Promise.all([
+    runCommand("git", ["diff", "--numstat", "--no-renames", before, after], { cwd }),
     runCommand("git", ["diff", "--stat", "--no-renames", before, after], { cwd }),
   ]);
-  if (names.exitCode !== 0 || stat.exitCode !== 0) return null;
+  if (numstat.exitCode !== 0 || stat.exitCode !== 0) return null;
+  const rows = numstat.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.split("\t"));
   return {
-    files: names.stdout.split(/\r?\n/).filter(Boolean),
+    files: rows.map((row) => row.slice(2).join("\t")),
     stat: stat.stdout.replace(/\s+$/, ""),
+    lines: rows.reduce((sum, [added, removed]) => sum + (Number(added) || 0) + (Number(removed) || 0), 0),
   };
 }
 
@@ -68,7 +70,7 @@ export async function diffSnapshots(cwd, before, after) {
  * Files changed in the worktree since a snapshot taken with snapshotWorktree.
  * @param {string} cwd
  * @param {string|null|undefined} before
- * @returns {Promise<{ files: string[], stat: string }|null>} null when unknown
+ * @returns {Promise<{ files: string[], stat: string, lines: number }|null>} null when unknown
  */
 export async function worktreeChanges(cwd, before) {
   if (!before) return null;

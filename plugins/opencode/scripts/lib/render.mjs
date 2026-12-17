@@ -1,5 +1,6 @@
 // Output rendering for the OpenCode companion.
 
+import { statusLabel } from "./job-control.mjs";
 import { describeBackgroundJobs, describeProgress, hasRunningBackgroundJobs } from "./progress.mjs";
 
 function backgroundJobLines(jobs) {
@@ -32,7 +33,7 @@ export function renderStatus(snapshot) {
   if (snapshot.latestFinished) {
     lines.push("## Latest Finished\n");
     const j = snapshot.latestFinished;
-    lines.push(`- **${j.id}** (${j.type}) — ${j.status} — ${j.elapsed}`);
+    lines.push(`- **${j.id}** (${j.type}) — ${statusLabel(j)} — ${j.elapsed}`);
     if (j.errorMessage) {
       lines.push(`  Error: ${j.errorMessage}`);
     }
@@ -43,7 +44,7 @@ export function renderStatus(snapshot) {
   if (snapshot.recent.length > 1) {
     lines.push("## Recent Jobs\n");
     for (const j of snapshot.recent.slice(1)) {
-      lines.push(`- **${j.id}** (${j.type}) — ${j.status} — ${j.elapsed}`);
+      lines.push(`- **${j.id}** (${j.type}) — ${statusLabel(j)} — ${j.elapsed}`);
     }
     lines.push("");
   }
@@ -106,7 +107,7 @@ registerReportSection({
     `## Job: ${job.id}`,
     "",
     `- **Type**: ${job.type ?? "unknown"}`,
-    `- **Status**: ${job.status}`,
+    `- **Status**: ${statusLabel(job)}`,
     `- **Agent**: ${job.agent ?? "unknown"}`,
     `- **Model**: ${job.model ?? "agent default"}`,
     `- **Duration**: ${job.elapsed ?? "unknown"}`,

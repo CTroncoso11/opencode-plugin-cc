@@ -20,14 +20,15 @@
 
 import { writeJson } from "./fs.mjs";
 import { upsertJob, jobDataPath } from "./state.mjs";
-import { connect, createClient, formatModel } from "./opencode-server.mjs";
+import { connect, createClient } from "./opencode-server.mjs";
 import { isActiveJob } from "./job-control.mjs";
-import { worktreeChanges } from "./git.mjs";
-import { sessionDiffChanges } from "./session-diff.mjs";
 import { describeActivity } from "./progress.mjs";
+import { recordAudit } from "./audit.mjs";
+import { recordJobOutcome } from "./tracked-jobs.mjs";
 
 /**
- * Query V2 session completion without starting an unavailable service.
+ * Query V2 session completion without starting an unavailable service. A
+ * reachable result carries the connected `client`.
  * @param {string} sessionId
  * @param {number} startedAtMs - epoch ms; only treat completions >= this as ours
  * @param {object} [opts]
@@ -110,7 +111,9 @@ export async function autoHealJob(workspace, job, opts = {}) {
   if (probe.terminal && probe.outcome !== "succeeded") {
     const errorMessage = probe.error || `OpenCode session ${probe.outcome || "failed"}`;
     if (dryRun) return { job, action: "would-fail", details: { errorMessage } };
+    await recordJobOutcome(workspace, job, probe.client);
     upsertJob(workspace, { id: job.id, status: "failed", errorMessage, completedAt: new Date(probe.completed).toISOString(), healed: true });
+    recordAudit(workspace, job.id);
     return { job: { ...job, status: "failed", errorMessage, healed: true }, action: "healed-failed", details: { errorMessage } };
   }
 
@@ -143,20 +146,17 @@ export async function autoHealJob(workspace, job, opts = {}) {
       process.stderr.write(`auto-heal: failed to write data file for ${job.id}: ${err.message}\n`);
     }
 
+    await recordJobOutcome(workspace, job, probe.client, probe.message);
     upsertJob(workspace, {
       id: job.id,
-      filesChanged: job.worktreeBefore
-        ? await worktreeChanges(job.worktree?.path ?? workspace, job.worktreeBefore)
-        : await sessionDiffChanges(probe.client, job.opencodeSessionId, { directory: job.worktree?.path ?? workspace, sinceMs: startedAtMs }),
       status: "completed",
       completedAt: completedIso,
       phase: "completed",
       result: summary || job.result || null,
       healed: true,
       finish: probe.finish,
-      model: formatModel(probe.message?.model) ?? job.model ?? null,
-      agent: probe.message?.agent ?? job.agent ?? null,
     });
+    recordAudit(workspace, job.id);
     return {
       job: { ...job, status: "completed", completedAt: completedIso, result: summary, healed: true, finish: probe.finish },
       action: "healed-completed",

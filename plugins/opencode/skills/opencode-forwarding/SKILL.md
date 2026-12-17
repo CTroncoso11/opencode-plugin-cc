@@ -26,6 +26,7 @@ The prompt you receive has routing controls and task text.
 | `--resume` | Continue the latest OpenCode task session in that folder | `--resume-last` |
 | `--resume-job <task-id>` | Continue the session of that one task | `--resume-job <task-id>` |
 | `--fresh` | Start a new session | (no option) |
+| `--max-cost <usd>`, `--max-steps <n>`, `--max-files <n>`, `--max-lines <n>`, `--timeout <duration>` | Watchdog limits for this run | the same option, value unchanged |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:

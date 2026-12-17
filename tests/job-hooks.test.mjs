@@ -12,7 +12,7 @@ let serveV2;
 
 const ENV_KEYS = [
   "OPENCODE_COMPANION_DATA", "OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME",
-  "OPENCODE_COMPLETION_POLL_MS", "OPENCODE_PROMPT_TIMEOUT_MS",
+  "OPENCODE_COMPLETION_POLL_MS", "OPENCODE_PROMPT_TIMEOUT_MS", "OPENCODE_SETTLE_TIMEOUT_MS",
 ];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 
@@ -23,6 +23,7 @@ before(async () => {
   process.env.OPENCODE_SERVER_PASSWORD = "fixture";
   process.env.OPENCODE_SERVER_USERNAME = "opencode";
   process.env.OPENCODE_COMPLETION_POLL_MS = "10";
+  process.env.OPENCODE_SETTLE_TIMEOUT_MS = "100";
   process.env.OPENCODE_PROMPT_TIMEOUT_MS = "5000";
   // Read when lib/opencode-server.mjs loads, so every import below is dynamic.
   ({ serveV2 } = await import("./v2-fixture.mjs"));

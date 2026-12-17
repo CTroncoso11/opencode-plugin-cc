@@ -21,6 +21,29 @@ export function isFinishedJob(job) {
   return FINISHED_STATUSES.has(job?.status);
 }
 
+const WATCHDOG_KINDS = ["budget", "size", "timeout"];
+
+/**
+ * The watchdog that stopped a job, from its stop reason ("budget: ...").
+ * @param {string|null|undefined} reason
+ * @returns {"budget"|"size"|"timeout"|null}
+ */
+export function watchdogStopKind(reason) {
+  if (typeof reason !== "string") return null;
+  return WATCHDOG_KINDS.find((kind) => reason.startsWith(`${kind}:`)) ?? null;
+}
+
+/**
+ * A job's status for people: a job a watchdog stopped reads
+ * "failed (stopped: budget)".
+ * @param {object} job
+ * @returns {string}
+ */
+export function statusLabel(job) {
+  const kind = job?.status === "failed" ? watchdogStopKind(job.stopReason) : null;
+  return kind ? `${job.status} (stopped: ${kind})` : job?.status;
+}
+
 /**
  * Sort jobs newest first by updatedAt.
  * @param {object[]} jobs
@@ -230,7 +253,7 @@ export function resolveCancelableJob(jobs, ref) {
  * @param {number} ms
  * @returns {string}
  */
-function formatDuration(ms) {
+export function formatDuration(ms) {
   if (ms < 1000) return `${ms}ms`;
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s}s`;

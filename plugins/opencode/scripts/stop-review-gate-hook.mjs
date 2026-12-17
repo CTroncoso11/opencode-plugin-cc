@@ -11,7 +11,10 @@ import path from "node:path";
 import { resolveWorkspace } from "./lib/workspace.mjs";
 import { loadState } from "./lib/state.mjs";
 import { isActiveJob } from "./lib/job-control.mjs";
-import { isServerRunning, connect, extractResponseText } from "./lib/opencode-server.mjs";
+import { isServerRunning, connect, extractResponseText, formatModel } from "./lib/opencode-server.mjs";
+import { dailyBudget } from "./lib/limits.mjs";
+import { appendAudit } from "./lib/audit.mjs";
+import { sessionUsage } from "./lib/cost.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "..");
 
@@ -56,6 +59,28 @@ function parseStopReviewOutput(raw) {
   };
 }
 
+/**
+ * Put the gate's spend in the audit log, so `cost` and the daily budget count it.
+ * @param {string} workspace
+ * @param {object} client
+ * @param {string} sessionId
+ * @param {{ createdAt: string, response: object|null, status: string }} run
+ */
+async function auditGate(workspace, client, sessionId, { createdAt, response, status }) {
+  const model = formatModel(response?.model);
+  appendAudit(workspace, {
+    type: "gate",
+    title: "Stop review gate",
+    model,
+    agent: response?.agent ?? "plan",
+    status,
+    usage: await sessionUsage(client, sessionId, 0, model),
+    createdAt,
+    completedAt: new Date().toISOString(),
+    opencodeSessionId: sessionId,
+  });
+}
+
 function emitDecision(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
@@ -81,10 +106,21 @@ async function main() {
     return;
   }
 
+  const { reason: budgetStop } = dailyBudget(workspace);
+  if (budgetStop) {
+    logNote(`The stop-time OpenCode review was skipped: ${budgetStop}`);
+    logNote(note);
+    return;
+  }
+
+  const createdAt = new Date().toISOString();
+  let client = null;
+  let session = null;
+  let response = null;
   try {
-    const client = await connect({ cwd: workspace });
-    const session = await client.createSession({ title: "Stop Review Gate", readOnly: true, allowShell: true });
-    const response = await client.sendPrompt(session.id, buildStopReviewPrompt(input), {
+    client = await connect({ cwd: workspace });
+    session = await client.createSession({ title: "Stop Review Gate", readOnly: true, allowShell: true });
+    response = await client.sendPrompt(session.id, buildStopReviewPrompt(input), {
       agent: "plan",
       allowShell: true,
     });
@@ -97,6 +133,8 @@ async function main() {
   } catch (err) {
     const reason = `The stop-time OpenCode review failed: ${err.message}`;
     emitDecision({ decision: "block", reason: note ? `${note} ${reason}` : reason });
+  } finally {
+    if (session) await auditGate(workspace, client, session.id, { createdAt, response, status: response ? "completed" : "failed" });
   }
 }
 
