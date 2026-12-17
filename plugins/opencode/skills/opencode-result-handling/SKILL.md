@@ -10,6 +10,11 @@ user-invocable: false
 
 Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted). Then come the output or the error, and the diff stat when files changed. The report is not a full session trace.
 
+Extra sections appear when they apply:
+
+- `### Verify` (`--verify`): the command, `passed`, `passed on attempt <n>` or `failed (<n> attempts)`, and on failure the last 40 output lines. A failed verify also fails the job; the `### Error` section then starts with `Verify failed after <n> attempt(s)`.
+- `### Plan awaiting approval` (`--plan-first`): the output is a plan and nothing was changed. Ask the user, then approve with `approve <job-id>` or revise with `task --resume-job <job-id> --plan-first` (see the `opencode-runtime` skill). Once approved the section reads `### Plan` and names the job that builds it.
+
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions

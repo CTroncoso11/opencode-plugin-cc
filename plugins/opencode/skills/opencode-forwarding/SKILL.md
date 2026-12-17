@@ -26,11 +26,16 @@ The prompt you receive has routing controls and task text.
 | `--resume` | Continue the latest OpenCode task session in that folder | `--resume-last` |
 | `--resume-job <task-id>` | Continue the session of that one task | `--resume-job <task-id>` |
 | `--fresh` | Start a new session | (no option) |
+| `--plan-first` | Plan with the read-only plan agent; the report returns the plan for approval | `--plan-first` |
+| `--verify "<cmd>"` | Run this command after OpenCode finishes; the job fails when it fails | `--verify "<cmd>"` |
+| `--verify-retries <n>` | Send a verify failure back to OpenCode up to n times | `--verify-retries <n>` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
   `ERROR: <your agent name> needs the target folder: put --cwd <absolute path> in the prompt.`
 - Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the `commandModels` setting, the saved default (`config --set-model`) or the OpenCode agent's model. A `--model` the user gives may be a provider/model or a profile name; pass it unchanged.
+- Keep the `--verify` command exactly as given, in double quotes; if it contains a double quote, put it in single quotes instead.
+- You never approve a plan. A `### Plan awaiting approval` report is returned like any other report; the caller approves it.
 - If the task text is empty after you remove the controls, return `ERROR: <your agent name> got no task text.`
 
 ## Step 1: start the job

@@ -83,6 +83,30 @@ exit 2
 
 Return a brief started acknowledgement with the OpenCode task ID. Let Claude's background Bash completion notification bring the result back; no extra Monitor or Agent is needed. On completion, return the terminal `## Job:` report verbatim. A timeout or waiter failure is not job completion; check status/result for the same ID before retrying anything.
 
+## Plan first, then approve
+
+`--plan-first` runs the task with OpenCode's read-only `plan` agent and a planning prompt. The job completes with the plan as its output, and the report ends with `### Plan awaiting approval`. Nothing was changed.
+
+1. Return the report verbatim, then use `AskUserQuestion` once: `Approve`, `Revise` (the user gives feedback) or `Drop`.
+2. `Approve`: continue the same OpenCode session with the `build` agent. Notes are optional words after the job ID (or `--prompt-file`):
+
+   ```bash
+   sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" approve <plan-job-id> --background [notes]
+   ```
+
+   Then wait for the new task ID as above. The approval inherits the plan job's flags (`--verify`, `--verify-retries`, `--model`, limits, an isolated worktree); `approve` may override `--model`, `--verify` and `--verify-retries`. `task --resume-job <plan-job-id> --approve [notes]` does the same for a plan that did not run in an isolated worktree.
+3. `Revise`: `task --resume-job <plan-job-id> --plan-first --prompt-file <feedback file>` writes a new plan in the same session.
+
+A plan is approved once; `approve` refuses a second approval unless the first build failed or was cancelled.
+
+## Verify and retries
+
+`--verify "<cmd>"` runs a shell command in the job's folder (its isolated worktree when it has one) after OpenCode finishes: `sh -c` (Git Bash on Windows), else the platform shell, with `CI=1`, for at most 15 minutes (`OPENCODE_VERIFY_TIMEOUT_MS`). `--verify-retries <n>` (0-10, default 0) sends a failing command's output back to the same session, up to `n` times, and runs the command again. The fix-up turns use `commandModels.verify` when it is set, else the task's model. The job fails when the command still fails; the report has a `### Verify` section with the command, the result and, on failure, the last output lines. Verify is skipped for a `--plan-first` plan and runs for its approval.
+
+## Cross-review
+
+With the `crossReview` setting on (`config --set crossReview=true`, or `--scope workspace`), the plugin's hooks tell Claude once per job to review the diff of a finished OpenCode write job that changed files: after a companion call or an OpenCode subagent returns (PostToolUse), or else when Claude is about to stop. Review that diff against the request and report findings to the user; do not fix anything unless the user asks.
+
 ## Exit codes
 
 | Code | Meaning |

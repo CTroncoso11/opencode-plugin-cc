@@ -156,7 +156,8 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | Command | Purpose |
 | --- | --- |
 | `/opencode:review` | OpenCode's built-in `/review`; supports `--base <ref>`, `--scope` and `--model` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background` |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--plan-first`, `--verify "<cmd>"`, `--verify-retries <n>` |
+| `/opencode:ship-task` | Claude plans, OpenCode builds in an isolated worktree with `--verify`, a different model reviews, then you apply or discard |
 | `/opencode:status` | Running/recent jobs for the current repository |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
@@ -209,6 +210,35 @@ its restrictions; use `--fresh` when switching to writable work.
 Enable the optional Stop review gate with `/opencode:setup --enable-review-gate`.
 It reviews Claude's response before allowing a stop. It is disabled by default
 and may increase latency and model usage.
+
+### Plan first, verify, ship-task and cross-review
+
+- **Plan first.** `task --plan-first` runs the task with the read-only `plan`
+  agent and returns a plan; nothing is changed and the report ends with
+  `### Plan awaiting approval`. `approve <job-id> [notes]` (or
+  `task --resume-job <job-id> --approve [notes]`) continues the same OpenCode
+  session with the `build` agent. The approval inherits the plan job's flags
+  (verify, model, limits, isolated worktree). Revise a plan with
+  `task --resume-job <job-id> --plan-first "<feedback>"`.
+- **Verify.** `--verify "<cmd>"` runs a shell command in the job's folder after
+  OpenCode finishes (`sh -c`, Git Bash on Windows; `CI=1`; 15 minutes at most,
+  `OPENCODE_VERIFY_TIMEOUT_MS`). `--verify-retries <n>` (0-10) sends a failing
+  command's output back to the same session and runs it again, up to `n` times;
+  the fix-up turns use `commandModels.verify` when it is set. The job fails when
+  the command still fails. The report shows a `### Verify` section.
+- **Ship a task.** `/opencode:ship-task <what to build>`: Claude reads the code
+  and writes a plan, OpenCode builds it with `task --isolate --verify` in a job
+  worktree, OpenCode's `/review` checks the worktree with a different model
+  (`--review-model`, else `commandModels.review`, else a `review` profile),
+  Claude shows the report, review and diff, and you choose `apply`, `discard`
+  or keep the worktree for later.
+- **Cross-review.** With `config --set crossReview=true` (or
+  `--scope workspace`), the plugin's hooks tell Claude once per job to review
+  the diff of a finished OpenCode write job that changed files: a PostToolUse
+  hook after a companion call or an OpenCode subagent returns, and a Stop hook
+  when Claude would otherwise end its turn first. Jobs of the last 24 hours
+  count; plan jobs and jobs without changes are skipped. Claude reviews and
+  reports; it does not fix anything unless you ask.
 
 ## Use from subagents and workflows
 
@@ -363,6 +393,10 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `task --resume-last` continues the newest task session in the workspace;
   `task --resume-job <task-id>` continues the session of that one task (it must
   have finished and belong to the same workspace).
+- `task --plan-first` returns a plan; `approve <task-id> [notes]` builds it in
+  the same session (`--background`, `--model`, `--verify`, `--verify-retries`).
+- `task --verify "<cmd>" [--verify-retries <n>]` checks the result with a shell
+  command and sends failures back to OpenCode.
 - `review` runs OpenCode's built-in `/review` and accepts no custom instructions
   (positional or `--prompt-file`); use `task --agent plan` for that.
 - Unknown options are errors. Errors are one line on stderr.
@@ -438,6 +472,7 @@ MSYS_NO_PATHCONV=1 opencode api get /api/session/<session-id>/message
 | `OPENCODE_REQUEST_TIMEOUT_MS` | `1800000` | HTTP request timeout |
 | `OPENCODE_PROMPT_TIMEOUT_MS` | `14400000` | Session completion timeout; interrupts the session on expiry |
 | `OPENCODE_COMPLETION_POLL_MS` | `5000` | Session completion poll interval |
+| `OPENCODE_VERIFY_TIMEOUT_MS` | `900000` | Longest run of one `--verify` command |
 | `OPENCODE_COMPANION_DATA` | Self-derived | Override plugin data directory |
 
 `companion config --json` prints resolved settings, including the default model
