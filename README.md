@@ -156,7 +156,8 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | Command | Purpose |
 | --- | --- |
 | `/opencode:review` | OpenCode's built-in `/review`; supports `--base <ref>`, `--scope` and `--model` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background` |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background` and the watchdog limits below |
+| `/opencode:cost` | Spend per day, model and workspace (`--days <n>`, `--since <date>`, `--all`, `--json`) |
 | `/opencode:status` | Running/recent jobs for the current repository |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
@@ -329,6 +330,36 @@ job starts (exit code 3), and the report shows the model OpenCode really used.
   Claude tokens.
 - OpenCode bills its own provider (for example DeepSeek) for the real work.
 - A job that runs a long time costs one short Haiku turn per 8-minute wait round.
+- Every job report has a `### Usage` section: cost in USD, input, output,
+  reasoning and cache tokens, steps, and the cache hit rate with the estimated
+  saving from cache reads (from the model's prices on the server).
+- `/opencode:cost` shows the spend per day, model and workspace. It reads the
+  plugin's audit log and the OpenCode server's session statistics, which also
+  count sessions that the plugin did not start.
+
+### Limits and budgets
+
+`task` takes watchdog limits. A task that passes one is interrupted and fails
+with a stop reason (`budget: ...`, `size: ...` or `timeout: ...`), shown in the
+report's `### Limits` section.
+
+| Flag | Setting default | Stops the task when |
+| --- | --- | --- |
+| `--max-cost <usd>` | `budgets.perJobUSD` | the job's cost passes the amount |
+| `--max-steps <n>` | `limits.maxSteps` | the job has more assistant steps |
+| `--max-files <n>` | `limits.maxFiles` | more files changed |
+| `--max-lines <n>` | `limits.maxLines` | more lines changed (added plus removed) |
+| `--timeout <duration>` | `limits.timeoutMs` | the run takes longer (`90s`, `10m`, `1h30m`; a plain number is seconds); replaces the 4-hour default |
+| (setting only) | `budgets.dailyUSD` | today's spend of finished plugin jobs, in all workspaces, plus this job passes the budget; a task does not start when the budget is already used |
+
+A setting of 0 means no limit. The watchdog checks cost, steps and changed files
+every `OPENCODE_WATCHDOG_INTERVAL_MS` (10 s). A limit passed after the last check
+does not stop the job; the report lists it as passed after the run.
+
+Every finished job (task or review, completed, failed or cancelled) adds one
+JSON line to the workspace's audit log, `audit.jsonl` in the workspace's state
+directory: job id, type, title, workspace, model, agent, outcome, stop reason,
+cost, tokens, steps, changed files, duration, parent job and OpenCode session.
 
 ### Parallel jobs
 
@@ -438,6 +469,7 @@ MSYS_NO_PATHCONV=1 opencode api get /api/session/<session-id>/message
 | `OPENCODE_REQUEST_TIMEOUT_MS` | `1800000` | HTTP request timeout |
 | `OPENCODE_PROMPT_TIMEOUT_MS` | `14400000` | Session completion timeout; interrupts the session on expiry |
 | `OPENCODE_COMPLETION_POLL_MS` | `5000` | Session completion poll interval |
+| `OPENCODE_WATCHDOG_INTERVAL_MS` | `10000` | Minimum time between watchdog checks of cost, steps and changed files |
 | `OPENCODE_COMPANION_DATA` | Self-derived | Override plugin data directory |
 
 `companion config --json` prints resolved settings, including the default model

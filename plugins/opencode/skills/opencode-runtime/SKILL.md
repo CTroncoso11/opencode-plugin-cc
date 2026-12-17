@@ -38,6 +38,7 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 - Map `--resume` to `--resume-last`. Pass `--resume-job <task-id>` unchanged; it continues that one task's session. For `--fresh`, omit both.
 - Writable work is the default (`build` agent). For read-only work, select `--agent plan` (the companion enforces read-only permissions for this selection). Resolve a conflicting explicit agent selection with the user before dispatch.
 - Foreground (`--wait`) is the default. `--background` selects a Claude background Bash waiter, not a Claude subagent.
+- Pass the watchdog flags unchanged when the user gives them: `--max-cost <usd>`, `--max-steps <n>`, `--max-files <n>`, `--max-lines <n>` and `--timeout <duration>` (`90s`, `10m`, `1h30m`; a plain number is seconds). The settings `budgets.perJobUSD`, `budgets.dailyUSD` and `limits.*` give defaults (`config --set budgets.dailyUSD=5`). A task that passes a limit is stopped and fails with a stop reason that starts with `budget:`, `size:` or `timeout:`. A size or cost limit passed between two checks is listed in the report as passed after the run.
 
 ## Dispatch once
 

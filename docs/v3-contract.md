@@ -176,6 +176,23 @@ CLI (`config` subcommand): `--set <key>=<value>`, `--unset <key>`,
 `settings` (merged) and `overrides: { global, workspace }`. The text output
 lists the stored values of each scope.
 
+## lib/audit.mjs and lib/cost.mjs
+
+- `recordAudit(workspace, jobId)` appends a finished job to
+  `<state root>/audit.jsonl` once (the job gets `auditedAt`); it never throws.
+  `runTrackedJob`, `cancel` and auto-heal call it.
+- `readAudit({ workspace?, sinceMs?, untilMs? })` reads one workspace's log, or
+  every workspace's without `workspace`; `spentSince(ms)` sums `costUSD` of all
+  workspaces; `startOfDay()` is local midnight.
+- `sessionUsage(client, sessionID, sinceMs, model)` is `usageForSession` plus
+  `cacheSavingsUSD` (null when prices are unknown); `recordOutcome` uses it.
+- `formatUSD`, `formatCount`, `modelPrice`, `serverSpend` (per-day
+  `client.sessionStats`), `workspaceProjects` (`client.listProjects`).
+- `lib/limits.mjs`: `parseDuration`, `resolveLimits(flags, config)`,
+  `measureChanges`, `limitBreaches`. Watchdog stop reasons start with
+  `budget:`, `size:` or `timeout:`; limits passed after the last check are saved
+  as `job.limitWarnings`.
+
 ## lib/usage.mjs
 
 - `usageForSession(client, sessionID, sinceMs = 0)` returns
@@ -273,6 +290,7 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 | `abort(reason)` | stops the run: saves `job.stopReason`, interrupts the session, and the job fails with `reason` as its error. The first reason wins. |
 | `update(fields)` | saves fields on the job record |
 | `log(message)` | appends to the job log |
+| `timeoutMs` | unset; a hook may set it in `onBeforePrompt` to replace the session completion timeout (`OPENCODE_PROMPT_TIMEOUT_MS`) |
 
 A hook that throws fails the job with that error. Hooks for side effects that
 must never fail a job (notify, audit) must catch their own errors.

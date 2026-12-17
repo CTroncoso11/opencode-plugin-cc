@@ -10,6 +10,10 @@ user-invocable: false
 
 Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted). Then come the output or the error, and the diff stat when files changed. The report is not a full session trace.
 
+After the output come `### Usage` (cost in USD, input, output, reasoning and cache tokens, steps, and the cache hit rate with the estimated saving from cache reads) and, when limits were set or passed, `### Limits`. A job stopped by a watchdog failed; its error and the `Stopped` line start with `budget:`, `size:` or `timeout:`. Do not retry such a job without the user's consent, because a retry spends more.
+
+Every finished job is also written to the workspace's audit log (`audit.jsonl` in the state dir). `/opencode:cost` (`cost` subcommand) shows the spend per day, model and workspace from that log and from the OpenCode server.
+
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions

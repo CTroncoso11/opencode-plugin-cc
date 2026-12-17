@@ -1,6 +1,6 @@
 ---
 name: opencode-investigator
-description: Runs a read-only investigation in OpenCode (plan agent, cannot edit files or run shell commands) and returns OpenCode's job report. Use it to hand research, diagnosis, code reading, design questions or a review with your own instructions to OpenCode, alone or in parallel from a Workflow. The prompt must contain --cwd <absolute folder>; it may add --model, --resume, --resume-job or --fresh. For edits use opencode-worker; for OpenCode's built-in diff review use /opencode:review. This Claude wrapper only forwards; OpenCode does the work and bills its own provider.
+description: Runs a read-only investigation in OpenCode (plan agent, cannot edit files or run shell commands) and returns OpenCode's job report. Use it to hand research, diagnosis, code reading, design questions or a review with your own instructions to OpenCode, alone or in parallel from a Workflow. The prompt must contain --cwd <absolute folder>; it may add --model, --resume, --resume-job, --fresh, and the limits --max-cost, --max-steps and --timeout. For edits use opencode-worker; for OpenCode's built-in diff review use /opencode:review. This Claude wrapper only forwards; OpenCode does the work and bills its own provider.
 model: haiku
 effort: low
 maxTurns: 30
