@@ -1,7 +1,9 @@
-// Live progress for status and the session's background jobs.
+// Live progress for status, the session's background jobs, and a light prune
+// of old jobs after each task run.
 
 import { registerJobHook } from "../job-hooks.mjs";
 import { collectProgress, fetchBackgroundJobs, mergeBackgroundJobs } from "../progress.mjs";
+import { autoPrune } from "../prune.mjs";
 
 const PROGRESS_INTERVAL_MS = Number(process.env.OPENCODE_PROGRESS_INTERVAL_MS) || 2_000;
 
@@ -51,5 +53,6 @@ registerJobHook({
     } catch {
       // Background jobs are informational only.
     }
+    autoPrune(ctx.workspace);
   },
 });

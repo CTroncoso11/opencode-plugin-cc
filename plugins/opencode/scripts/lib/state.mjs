@@ -247,22 +247,36 @@ export function upsertJob(workspacePath, job) {
     } else {
       state.jobs.push({ ...job, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
     }
-    state.jobs = pruneJobs(state.jobs);
+    state.jobs = pruneJobs(state.jobs, jobLimit(state));
   });
 }
 
 /**
- * Keep at most MAX_JOBS jobs, dropping the oldest finished ones first. Active
- * jobs are always kept, however many parallel workers run.
+ * How many jobs a workspace keeps: `retention.maxJobs` from the workspace
+ * overrides, then the global settings, else MAX_JOBS. 0 means no limit.
+ * @param {{ settings?: { retention?: { maxJobs?: number } } }} state
+ * @returns {number}
+ */
+export function jobLimit(state) {
+  const limit = state.settings?.retention?.maxJobs ?? loadPluginConfig().retention?.maxJobs ?? MAX_JOBS;
+  if (!Number.isInteger(limit) || limit < 0) return MAX_JOBS;
+  return limit === 0 ? Infinity : limit;
+}
+
+/**
+ * Keep at most `limit` jobs, dropping the oldest finished ones first. Active
+ * jobs (and any job `pinned` accepts) are always kept, however many there are.
  * @param {object[]} jobs
+ * @param {number} [limit]
+ * @param {(job: object) => boolean} [pinned]
  * @returns {object[]}
  */
-function pruneJobs(jobs) {
-  if (jobs.length <= MAX_JOBS) return jobs;
+export function pruneJobs(jobs, limit = MAX_JOBS, pinned = (job) => ACTIVE_STATUSES.has(job.status)) {
+  if (jobs.length <= limit) return jobs;
   const time = (job) => new Date(job.updatedAt).getTime() || 0;
-  const finished = jobs.filter((job) => !ACTIVE_STATUSES.has(job.status)).sort((a, b) => time(b) - time(a));
-  const keep = new Set(finished.slice(0, Math.max(0, MAX_JOBS - (jobs.length - finished.length))));
-  return jobs.filter((job) => ACTIVE_STATUSES.has(job.status) || keep.has(job));
+  const removable = jobs.filter((job) => !pinned(job)).sort((a, b) => time(b) - time(a));
+  const keep = new Set(removable.slice(0, Math.max(0, limit - (jobs.length - removable.length))));
+  return jobs.filter((job) => pinned(job) || keep.has(job));
 }
 
 /**
