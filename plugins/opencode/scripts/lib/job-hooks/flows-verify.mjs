@@ -9,7 +9,7 @@ import { findJob, locateJob, matchJobReference } from "../job-control.mjs";
 import { loadState } from "../state.mjs";
 import { recordOutcome } from "../tracked-jobs.mjs";
 import { listJobHooks, registerJobHook, runJobHooks } from "../job-hooks.mjs";
-import { approvalPrompt, assertApprovablePlan, DEFAULT_APPROVAL_NOTE, markPlanApproved, planPrompt } from "../plan-first.mjs";
+import { approvalPrompt, assertApprovablePlan, DEFAULT_APPROVAL_NOTE, liftPlanRestrictions, markPlanApproved, planPrompt } from "../plan-first.mjs";
 import { describeVerifyFailure, runVerifyCommand, validateVerifyOptions, verifyRetryPrompt } from "../verify.mjs";
 
 function validatePlanOptions(options, positional) {
@@ -41,7 +41,7 @@ const isPlanPhase = (ctx) => !!ctx.options.flags?.["plan-first"];
 
 registerJobHook({
   id: "plan-first",
-  onBeforePrompt(ctx) {
+  async onBeforePrompt(ctx) {
     const flags = ctx.options.flags ?? {};
     if (flags["plan-first"]) {
       ctx.options.agentName = "plan";
@@ -54,6 +54,7 @@ registerJobHook({
         ? findJob(ctx.workspace, ctx.job.parentJobId)
         : matchJobReference(loadState(ctx.workspace).jobs ?? [], String(flags["resume-job"] ?? "")).job;
       ctx.prompt = approvalPrompt(ctx.prompt);
+      await liftPlanRestrictions(ctx.client, ctx.sessionId);
       if (plan) {
         markPlanApproved(ctx.workspace, plan.id, ctx.job.id);
         if (!ctx.job.parentJobId) ctx.update({ parentJobId: plan.id });

@@ -52,8 +52,8 @@ after(() => {
   cleanupTmpDir(workspace);
 });
 
-async function runFixtureTask(t, { flags = {}, meta = {}, fixture = {}, resumeSessionId = null } = {}) {
-  const server = await serveV2(t, fixture);
+async function runFixtureTask(t, { flags = {}, meta = {}, fixture = {}, resumeSessionId = null, server: reuse } = {}) {
+  const server = reuse ?? await serveV2(t, fixture);
   process.env.OPENCODE_SERVER_URL = server.baseUrl;
   const request = { taskText: "Do it", agentName: "build", isWrite: true, resumeSessionId, model: null, flags };
   const job = lib.createJobRecord(workspace, "task", { request, ...meta });
@@ -170,15 +170,22 @@ describe("--plan-first and approval", () => {
     assert.throws(() => lib.assertApprovablePlan(job, workspace), /not a --plan-first task/);
   });
 
-  it("a writable run lifts the read-only denies a plan run left on the session", async (t) => {
-    const { client, calls, sessionID } = await serveV2(t);
-    await client.prepareSession(sessionID, { agent: "plan" });
+  it("an approval lifts the plan run's read-only denies and keeps the session's other rules", async (t) => {
+    const server = await serveV2(t);
+    const { job: plan, calls } = await runFixtureTask(t, { server, flags: { "plan-first": true } });
     assert.ok(denies(permissionPatches(calls).at(-1), "edit"));
-    await client.prepareSession(sessionID, { agent: "build" });
-    const rules = permissionPatches(calls).at(-1);
-    for (const action of ["edit", "shell", "subagent"]) assert.equal(denies(rules, action), false, action);
-    assert.ok(denies(rules, "question"));
-    assert.ok(rules.some((r) => r.resource === "secrets/*"), "the session's own rules stay");
+    const planPatches = permissionPatches(calls).length;
+    const { error } = await runFixtureTask(t, {
+      server, flags: { approve: true, "resume-job": plan.id }, resumeSessionId: plan.opencodeSessionId, meta: { parentJobId: plan.id },
+    });
+    assert.equal(error, null);
+    const patches = permissionPatches(calls).slice(planPatches);
+    assert.ok(patches.length >= 2);
+    for (const rules of patches) {
+      for (const action of ["edit", "shell", "subagent"]) assert.equal(denies(rules, action), false, action);
+      assert.ok(rules.some((r) => r.resource === "secrets/*"), "the session's own rules stay");
+    }
+    assert.ok(denies(patches.at(-1), "question"));
   });
 
   it("approval prompts carry the reviewer's notes", () => {

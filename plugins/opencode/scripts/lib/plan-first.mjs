@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { usageError } from "./errors.mjs";
 import { findJob, isActiveJob } from "./job-control.mjs";
 import { upsertJob } from "./state.mjs";
+import { READ_ONLY_ACTIONS } from "./opencode-server.mjs";
 
 export const DEFAULT_APPROVAL_NOTE = "Go ahead.";
 
@@ -91,4 +92,16 @@ export function markPlanApproved(workspace, planJobId, builderJobId) {
     id: planJobId,
     planApproval: { status: "approved", approvedBy: builderJobId, approvedAt: new Date().toISOString() },
   });
+}
+
+/**
+ * Remove the read-only denies the plan run left on the session, so the build
+ * run of an approval may edit. Other rules stay.
+ * @param {{ getSession: Function, setSessionPermissions: Function }} client
+ * @param {string} sessionId
+ */
+export async function liftPlanRestrictions(client, sessionId) {
+  const rules = (await client.getSession(sessionId)).permissions ?? [];
+  const kept = rules.filter((rule) => !(rule.effect === "deny" && rule.resource === "*" && READ_ONLY_ACTIONS.includes(rule.action)));
+  if (kept.length !== rules.length) await client.setSessionPermissions(sessionId, kept);
 }

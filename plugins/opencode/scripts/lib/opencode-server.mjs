@@ -110,13 +110,16 @@ export function extractResponseText(message) {
     .join("\n");
 }
 
+/** Actions a read-only session denies on every resource. */
+export const READ_ONLY_ACTIONS = Object.freeze(["edit", "shell", "subagent"]);
+
 function headlessPermissions(readOnly, allow = []) {
   const rules = [{ action: "question", resource: "*", effect: "deny" }];
   if (readOnly) {
     // A plan agent denies edits, but its shell permission can still mutate the
     // tree. Task sessions deny shell and subagents too. Review sessions opt
     // back in: OpenCode's built-in /review runs git and may call Explore.
-    for (const action of ["edit", "shell", "subagent"]) {
+    for (const action of READ_ONLY_ACTIONS) {
       if (!allow.includes(action)) rules.push({ action, resource: "*", effect: "deny" });
     }
   }
@@ -155,6 +158,7 @@ export function createClient(baseUrl, opts = {}) {
       permissions: headlessPermissions(readOnly, allowedActions({ allowShell, allowSubagent })),
     }, requestOptions()),
     getSession: (sessionID) => native.session.get({ sessionID }, requestOptions()),
+    setSessionPermissions: (sessionID, permissions) => native.session.update({ sessionID, permissions }, requestOptions()),
     abortSession: (sessionID) => native.session.interrupt({ sessionID, resume: false }, { signal: AbortSignal.timeout(10_000) }),
     getSessionDiff: (sessionID) => native.session.diff({ sessionID }, requestOptions()),
     // A cursor carries its page order; the server rejects a cursor with an order.
@@ -197,16 +201,12 @@ export function createClient(baseUrl, opts = {}) {
       const model = options.model ? parseModel(options.model) : await agentModel(options.agent);
       if (model) await native.session.switchModel({ sessionID, model }, requestOptions());
       const session = await client.getSession(sessionID);
-      const readOnly = options.readOnly || options.agent === "plan";
-      const headless = headlessPermissions(readOnly, allowedActions(options));
-      // A writable run lifts the read-only denies an earlier plan run left on the session.
-      const lifted = readOnly ? [] : headlessPermissions(true);
-      const same = (rule) => (restriction) => restriction.action === rule.action && restriction.resource === rule.resource;
+      const headless = headlessPermissions(options.readOnly || options.agent === "plan", allowedActions(options));
       await native.session.update({
         sessionID,
         permissions: [
           ...(session.permissions ?? []).filter((rule) =>
-            !headless.some(same(rule)) && !(rule.effect === "deny" && lifted.some(same(rule)))),
+            !headless.some((restriction) => restriction.action === rule.action && restriction.resource === rule.resource)),
           ...headless,
         ],
       }, requestOptions());
