@@ -96,6 +96,18 @@ export function workspaceOption(options) {
   return /** @type {string|undefined} */ (options.cwd ?? options.workspace);
 }
 
+let stdinText;
+
+/**
+ * Standard input, read once: a validator and the subcommand may both read
+ * the prompt.
+ * @returns {string}
+ */
+function readStdinOnce() {
+  stdinText ??= fs.readFileSync(0, "utf8");
+  return stdinText;
+}
+
 /**
  * Read the prompt from --prompt-file (a path, or "-" for stdin) or from the
  * positional words. A leading byte order mark and outer whitespace are removed.
@@ -113,7 +125,7 @@ export function readPrompt(options, positional, io = {}) {
   let text;
   try {
     text = file === "-"
-      ? (io.readStdin ?? (() => fs.readFileSync(0, "utf8")))()
+      ? (io.readStdin ?? readStdinOnce)()
       : fs.readFileSync(path.resolve(String(file)), "utf8");
   } catch (err) {
     throw usageError(`Cannot read prompt file ${file}: ${err.code ?? err.message}`);
