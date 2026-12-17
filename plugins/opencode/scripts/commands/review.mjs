@@ -30,7 +30,7 @@ export async function run(argv) {
   if (!REVIEW_SCOPES.has(scope)) {
     throw usageError(`Unsupported review scope "${scope}". Use one of: auto, working-tree, branch, or pass --base <ref>.`);
   }
-  const { model } = configuredModel(options.model);
+  const { model } = configuredModel(options.model, { workspace, command: "review" });
   const client = await connectChecked(workspace, model);
   const request = { agentName: REVIEW_PROMPT.agent, model: model ?? null };
   const job = createJobRecord(workspace, "review", { base: options.base, agent: request.agentName, model: request.model });

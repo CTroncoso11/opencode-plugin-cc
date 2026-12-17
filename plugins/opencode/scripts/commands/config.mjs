@@ -2,32 +2,48 @@ import process from "node:process";
 
 import { usageError } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
-import { configuredModel, MODEL_ENV } from "../lib/config.mjs";
+import {
+  configuredModel, getConfig, getScopeConfig, parseConfigValue, resolveProfile, setConfigValue,
+  GLOBAL_SCOPE, MODEL_ENV,
+} from "../lib/config.mjs";
 import { isServerRunning, discoverServer, connect, parseModel, validateModel } from "../lib/opencode-server.mjs";
-import { stateRoot, updatePluginConfig } from "../lib/state.mjs";
+import { stateRoot } from "../lib/state.mjs";
+
+const SCOPES = new Set(["global", "workspace"]);
 
 export const schema = {
-  valueOptions: ["set-model"],
+  valueOptions: ["set-model", "set", "unset", "scope"],
   booleanOptions: ["json", "unset-model"],
 };
 
 export async function run(argv) {
   const { options, workspace } = await commandContext(argv, schema);
 
+  const changes = ["set-model", "unset-model", "set", "unset"].filter((key) => options[key] !== undefined);
   if (options["set-model"] !== undefined && options["unset-model"]) {
     throw usageError("Use either --set-model or --unset-model, not both.");
   }
+  if (changes.length > 1) throw usageError(`Use one of --${changes.join(", --")} at a time.`);
+  const scopeName = options.scope ?? "global";
+  if (!SCOPES.has(scopeName)) throw usageError(`Unsupported --scope "${scopeName}". Use global or workspace.`);
+  const scope = scopeName === "workspace" ? workspace : GLOBAL_SCOPE;
+
   if (options["set-model"] !== undefined) {
-    const model = String(options["set-model"]);
+    const ref = String(options["set-model"]);
+    const { model } = resolveProfile(ref, getConfig(scope === GLOBAL_SCOPE ? undefined : workspace).profiles);
     parseModel(model);
     if (await isServerRunning()) await validateModel(await connect({ start: false, cwd: workspace }), model);
-    updatePluginConfig((config) => {
-      config.model = model;
-    });
+    setConfigValue(scope, "defaultModel", ref);
   } else if (options["unset-model"]) {
-    updatePluginConfig((config) => {
-      delete config.model;
-    });
+    setConfigValue(scope, "defaultModel", undefined);
+  } else if (options.set !== undefined) {
+    const raw = String(options.set);
+    const eq = raw.indexOf("=");
+    if (eq < 1) throw usageError("--set needs <setting>=<value>, for example --set budgets.dailyUSD=5.");
+    const key = raw.slice(0, eq);
+    setConfigValue(scope, key, parseConfigValue(key, raw.slice(eq + 1)));
+  } else if (options.unset !== undefined) {
+    setConfigValue(scope, String(options.unset), undefined);
   }
 
   const envSpec = [
@@ -50,7 +66,7 @@ export async function run(argv) {
     };
   });
 
-  const defaultModel = configuredModel(undefined);
+  const defaultModel = configuredModel(undefined, { workspace });
   const endpoint = await discoverServer().catch(() => undefined);
   const serverUrl = endpoint?.url || "(not discovered)";
   const serverReachable = await isServerRunning();
@@ -62,6 +78,8 @@ export async function run(argv) {
     defaultModel: { value: defaultModel.model ?? null, source: defaultModel.source },
     permissions: "session-scoped; global config unchanged",
     server: { url: serverUrl, reachable: serverReachable },
+    settings: getConfig(workspace),
+    overrides: { global: getScopeConfig(GLOBAL_SCOPE), workspace: getScopeConfig(workspace) },
   };
 
   if (options.json) {
@@ -78,5 +96,10 @@ export async function run(argv) {
   console.log("\n### Environment variables\n");
   for (const r of envRows) {
     console.log(`- ${r.name} = ${r.value} [${r.source}] — ${r.description}`);
+  }
+  for (const [label, values] of [["Global settings", out.overrides.global], ["Workspace settings", out.overrides.workspace]]) {
+    if (Object.keys(values).length === 0) continue;
+    console.log(`\n### ${label}\n`);
+    for (const [key, value] of Object.entries(values)) console.log(`- ${key} = ${JSON.stringify(value)}`);
   }
 }

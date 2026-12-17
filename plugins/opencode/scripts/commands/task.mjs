@@ -33,7 +33,7 @@ export async function run(argv) {
 
   const isWrite = options.agent !== "plan";
   const agentName = options.agent ?? "build";
-  const { model } = configuredModel(options.model);
+  const { model } = configuredModel(options.model, { workspace, command: "task" });
   const resumeSessionId = options["resume-job"]
     ? resumableSession(options["resume-job"], workspace)
     : options["resume-last"]
