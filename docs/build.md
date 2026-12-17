@@ -11,8 +11,9 @@ module graph to resolve at start-up.
 | --- | --- |
 | `plugins/opencode/src/` | TypeScript sources (strict, no `any`) |
 | `plugins/opencode/scripts/` | JavaScript sources not migrated yet, and the launcher `run.sh` |
-| `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point. Not committed. |
+| `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point, and `THIRD_PARTY_LICENSES.txt`. Not committed. |
 | `scripts/build.ts` | Bundles the entry points with `Bun.build` |
+| `scripts/third-party.mjs`, `scripts/licenses/` | Lists the packages in the source maps and writes their licenses; `licenses/` holds the texts of packages that publish none |
 | `scripts/bench-startup.mjs` | Cold-start benchmark |
 | `scripts/version.mjs`, `scripts/release-dry-run.mjs`, `scripts/publish-release.sh`, `scripts/zip.mjs` | Release tooling, see [release.md](release.md) |
 | `tsconfig.json` | Type checking of the plugin (Node types only) |

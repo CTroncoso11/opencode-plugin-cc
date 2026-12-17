@@ -4,6 +4,9 @@
 //
 //   node scripts/release-dry-run.mjs [--out <dir>] [--node <path>]... [--skip-build]
 //
+// <out> defaults to <tmp>/opencode-plugin-cc-release. It must be outside the
+// repository, with no node_modules above it, and new, empty or an earlier output.
+//
 // <out>/tree/                                 contents of the `release` branch (a marketplace)
 // <out>/opencode-plugin-cc-v<version>.zip     the same tree, zipped
 // <out>/SHA256SUMS                            checksum of the zip
@@ -17,6 +20,7 @@ import { builtinModules } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { LICENSES_FILE, unlicensedPackages } from "./third-party.mjs";
 import { isRecord, syncVersions } from "./version.mjs";
 import { createZip, readZip } from "./zip.mjs";
 
@@ -25,6 +29,7 @@ const PLUGIN_PREFIX = "plugins/opencode/";
 const ROOT_FILES = ["LICENSE", "NOTICE", "README.md", "CHANGELOG.md"];
 const RELEASE_BRANCH = "release";
 const COMPANION = "opencode-companion.mjs";
+const OUT_MARKER = ".opencode-release-dry-run";
 const BUILTINS = new Set(builtinModules);
 
 /** @typedef {import("./zip.mjs").ZipEntry} ZipEntry */
@@ -233,7 +238,7 @@ function validateTree(dir, version) {
     }
     const label = `plugin "${entry.name}"`;
     if (!entry.source.startsWith("./") || entry.source.split("/").includes("..")) errors.push(`${label}: source must be "./..." inside the marketplace.`);
-    if (entry.version !== undefined && entry.version !== version) errors.push(`${label}: marketplace entry version ${JSON.stringify(entry.version)} is not ${version}.`);
+    if (entry.version !== undefined) errors.push(`${label}: set the version in plugin.json only; Claude Code ignores the marketplace entry version.`);
     const pluginDir = path.join(dir, entry.source);
     const manifest = readRecord(path.join(pluginDir, ".claude-plugin", "plugin.json"), errors);
     if (!manifest) continue;
@@ -262,10 +267,47 @@ function validateTree(dir, version) {
         if (!fs.existsSync(path.join(pluginDir, "dist", entryPoint))) errors.push(`${label}: run.sh ${match[1]} needs dist/${entryPoint}, which is missing.`);
       }
     }
-    if (fs.existsSync(path.join(pluginDir, "dist"))) validateBundles(pluginDir, errors);
-    else errors.push(`${label}: dist/ is missing.`);
+    if (fs.existsSync(path.join(pluginDir, "dist"))) {
+      validateBundles(pluginDir, errors);
+      for (const name of unlicensedPackages(path.join(pluginDir, "dist"))) errors.push(`${label}: dist/${LICENSES_FILE} does not cover the bundled package ${name}.`);
+    } else errors.push(`${label}: dist/ is missing.`);
   }
   return [...new Set(errors)];
+}
+
+/**
+ * @param {string} dir
+ */
+function assertNoNodeModulesAbove(dir) {
+  for (let parent = dir; ; parent = path.dirname(parent)) {
+    if (fs.existsSync(path.join(parent, "node_modules"))) {
+      throw new Error(`${parent} has node_modules, so the smoke test could resolve packages outside the release. Pass --out <dir> in a folder with no node_modules above it.`);
+    }
+    if (path.dirname(parent) === parent) break;
+  }
+}
+
+/**
+ * @param {string} parent
+ * @param {string} child
+ */
+function contains(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+/**
+ * Check `out` before anything is built or deleted.
+ * @param {string} out
+ */
+function prepareOut(out) {
+  if (contains(ROOT, out) || contains(out, ROOT)) {
+    throw new Error(`--out ${out} must be outside the repository ${ROOT}.`);
+  }
+  assertNoNodeModulesAbove(out);
+  if (fs.existsSync(out) && fs.readdirSync(out).length > 0 && !fs.existsSync(path.join(out, OUT_MARKER))) {
+    throw new Error(`--out ${out} is not empty and is not the output of an earlier dry run; choose a new or empty folder.`);
+  }
 }
 
 /**
@@ -275,10 +317,7 @@ function validateTree(dir, version) {
  * @param {Runtime[]} runtimes
  */
 function smokeTest(dir, runtimes) {
-  for (let parent = dir; ; parent = path.dirname(parent)) {
-    if (fs.existsSync(path.join(parent, "node_modules"))) throw new Error(`${parent} has node_modules, so the smoke test could resolve packages outside the release.`);
-    if (path.dirname(parent) === parent) break;
-  }
+  assertNoNodeModulesAbove(dir);
   const pluginRoot = posix(path.join(dir, "plugins", "opencode"));
   const launcher = `${pluginRoot}/scripts/run.sh`;
   const commands = hookCommands(pluginRoot, []);
@@ -339,13 +378,13 @@ function runtimesFor(nodes) {
 function main() {
   const { values } = parseArgs({
     options: {
-      out: { type: "string", default: path.join(ROOT, ".release") },
+      out: { type: "string", default: path.join(os.tmpdir(), "opencode-plugin-cc-release") },
       node: { type: "string", multiple: true, default: [process.execPath] },
       "skip-build": { type: "boolean", default: false },
     },
   });
   const out = path.resolve(values.out);
-  if (!path.relative(out, ROOT).startsWith("..")) throw new Error(`--out ${out} must not contain the repository.`);
+  prepareOut(out);
 
   const { version, drift } = syncVersions({ check: true });
   if (drift.length > 0) throw new Error(`Version fields differ from package.json (${version}): ${drift.map((entry) => `${entry.file} ${entry.jsonpath}`).join(", ")}. Run "npm run version:sync".`);
@@ -358,6 +397,7 @@ function main() {
   const sourceSha = runOk("git", ["rev-parse", "HEAD"]).trim();
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, OUT_MARKER), "");
 
   console.log(`Release ${version} from ${sourceSha} into ${out}`);
   const entries = releaseEntries();

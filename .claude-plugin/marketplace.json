@@ -11,7 +11,6 @@
     {
       "name": "opencode",
       "description": "Use OpenCode V2 from Claude Code to review code or delegate tasks.",
-      "version": "2.2.0",
       "author": {
         "name": "Cristian Troncoso",
         "url": "https://github.com/CTroncoso11"

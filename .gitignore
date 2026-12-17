@@ -4,4 +4,3 @@ node_modules/
 .generated/
 /tmp/
 plugins/opencode/dist/
-/.release/

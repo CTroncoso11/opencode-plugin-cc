@@ -1,9 +1,11 @@
 // Bundle every plugin entry point into plugins/opencode/dist/<name>.mjs.
-// Each bundle carries all of its dependencies, so dist/ needs no node_modules.
+// Each bundle carries all of its dependencies, so dist/ needs no node_modules;
+// dist/THIRD_PARTY_LICENSES.txt holds the licenses of the bundled packages.
 
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
+import { LICENSES_FILE, writeThirdPartyLicenses } from "./third-party.mjs";
 
 const PLUGIN = path.resolve(import.meta.dir, "../plugins/opencode");
 const OUT_DIR = path.join(PLUGIN, "dist");
@@ -52,4 +54,10 @@ for (const output of result.outputs.filter((artifact) => artifact.kind === "entr
   }
   console.log(`${path.relative(process.cwd(), output.path)}  ${(output.size / 1024).toFixed(1)} KiB`);
 }
+const unlicensed = writeThirdPartyLicenses(OUT_DIR);
+if (unlicensed.length > 0) {
+  console.error(`No license text for ${unlicensed.join(", ")}. Add it to scripts/licenses/<host>-<owner>-<repo>.txt.`);
+  failed = true;
+}
+console.log(path.relative(process.cwd(), path.join(OUT_DIR, LICENSES_FILE)));
 if (failed) process.exit(1);

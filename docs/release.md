@@ -26,6 +26,7 @@ plugins/opencode/.claude-plugin/plugin.json
 plugins/opencode/{agents,commands,hooks,prompts,skills}/
 plugins/opencode/scripts/run.sh      the only script; it runs dist/<entry>.mjs
 plugins/opencode/dist/*.mjs(.map)    one bundle per entry point
+plugins/opencode/dist/THIRD_PARTY_LICENSES.txt   licenses of the bundled packages
 ```
 
 Why this design:
@@ -71,8 +72,12 @@ The root `package.json` holds the version. These copies follow it:
 | `package-lock.json` | `version`, `packages[""].version`, `packages["plugins/opencode"].version` |
 | `plugins/opencode/package.json` | `version` |
 | `plugins/opencode/.claude-plugin/plugin.json` | `version` (the one Claude Code uses) |
-| `.claude-plugin/marketplace.json` | `version`, `plugins[0].version` |
+| `.claude-plugin/marketplace.json` | `version` (of the marketplace) |
 | `.release-please-manifest.json` | `"."` |
+
+The plugin entry in `marketplace.json` has no `version`. Claude Code uses the
+`plugin.json` value when both are set, and its docs say to set it in one place.
+The dry run fails when the entry has one.
 
 ```bash
 npm run version:check   # fails when a copy differs (part of npm run check and CI)
@@ -115,8 +120,13 @@ exists, and the upload replaces existing assets.
 
 ```bash
 npm ci
+npm run release:dry-run                       # writes to <tmp>/opencode-plugin-cc-release
 npm run release:dry-run -- --out ../scratch/release/out
 ```
+
+`--out` must be outside the repository, with no `node_modules` folder above it,
+and either new, empty, or the output of an earlier dry run (which holds the
+marker file `.opencode-release-dry-run`). The dry run deletes and rewrites it.
 
 The dry run runs the same script CI runs and writes what CI would publish:
 
@@ -131,7 +141,8 @@ It also checks that the version fields agree, that `plugin.json` and
 `marketplace.json` are valid and agree, that every `${CLAUDE_PLUGIN_ROOT}/...`
 path and every `run.sh <entry>` in commands, skills, agents and hooks exists in
 the tree, that hooks start through `run.sh` and that `scripts/` holds nothing
-else (so `run.sh` can only run `dist/`), that the bundles import only Node.js
+else (so `run.sh` can only run `dist/`), that `dist/THIRD_PARTY_LICENSES.txt`
+covers every package in the source maps, that the bundles import only Node.js
 built-ins, and that no `node_modules` folder is in the tree or above it. When
 `claude` is on `PATH`, it runs `claude plugin validate` on the marketplace and
 the plugin.
