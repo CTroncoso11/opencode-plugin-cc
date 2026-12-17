@@ -21,7 +21,10 @@
     "pretest:bun": "npm run build",
     "test:bun": "bun test --timeout 60000 tests/",
     "bench": "npm run build && node scripts/bench-startup.mjs",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "version:sync": "node scripts/version.mjs",
+    "version:check": "node scripts/version.mjs --check",
+    "release:dry-run": "node scripts/release-dry-run.mjs",
+    "check": "npm run version:check && npm run typecheck && npm run lint && npm test"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",

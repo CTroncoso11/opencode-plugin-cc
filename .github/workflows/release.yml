@@ -1,32 +1,80 @@
 name: Release
+
 on:
   push:
-    tags: ["v*"]
-permissions:
-  contents: write
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  release:
+  release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - id: release
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
         with:
-          node-version: 24
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      OPENCODE_COMPLETION_POLL_MS: "10"
+      TAG: ${{ needs.release-please.outputs.tag }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
           cache: npm
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.3
       - run: npm ci --ignore-scripts
-      - run: npm run check
-        env:
-          OPENCODE_COMPLETION_POLL_MS: "10"
-      - name: Check the tag against the plugin version
+      - name: Check that the tag matches package.json
         run: |
-          version=$(node -p 'require("./plugins/opencode/.claude-plugin/plugin.json").version')
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match plugin version $version." >&2; exit 1; }
-      - name: Package the compiled plugin
-        run: tar -czf "opencode-plugin-cc-$GITHUB_REF_NAME.tar.gz" --exclude=node_modules .claude-plugin plugins LICENSE NOTICE README.md
-      - name: Publish the GitHub release
-        run: gh release create "$GITHUB_REF_NAME" "opencode-plugin-cc-$GITHUB_REF_NAME.tar.gz" --title "$GITHUB_REF_NAME" --generate-notes
+          version=$(node -p 'require("./package.json").version')
+          [ "$version" = "$VERSION" ] || { echo "package.json is $version, release-please released $VERSION." >&2; exit 1; }
+      - run: npm run check
+      - run: npm run test:bun
+      - name: Build, test and package the release
+        run: |
+          echo "OUT=$RUNNER_TEMP/release" >> "$GITHUB_ENV"
+          node scripts/release-dry-run.mjs --skip-build --out "$RUNNER_TEMP/release"
+      - name: Test the zip with an independent extractor
+        run: |
+          unzip -tq "$OUT/opencode-plugin-cc-v$VERSION.zip"
+          (cd "$OUT" && sha256sum -c SHA256SUMS)
+      - name: Publish the release branch and the opencode--v tag
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          sh scripts/publish-release.sh "$OUT/tree" "$VERSION" "$(git rev-parse HEAD)" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+      - name: Attach the zip and checksums to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" "$OUT/opencode-plugin-cc-v$VERSION.zip" "$OUT/SHA256SUMS" --clobber
+          gh release edit "$TAG" --title "v$VERSION"
