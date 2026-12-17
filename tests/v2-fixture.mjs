@@ -2,9 +2,8 @@
 // helper that runs the companion CLI against it.
 
 import { createServer } from "node:http";
-import path from "node:path";
 import { createClient } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
-import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { createTmpDir, cleanupTmpDir, entryPoint } from "./helpers.mjs";
 import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 
 const model = (providerID, id, variants = []) => ({ id, modelID: id, providerID, variants: variants.map((v) => ({ id: v })) });
@@ -126,7 +125,7 @@ export async function serveV2(t, {
 export function cli(t, baseUrl, overrides = {}) {
   const workspace = createTmpDir();
   t.after(() => cleanupTmpDir(workspace));
-  const script = path.resolve("plugins/opencode/scripts/opencode-companion.mjs");
+  const script = entryPoint("opencode-companion.mjs");
   const env = {
     ...process.env,
     OPENCODE_SERVER_URL: baseUrl,

@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import { autoHealJob } from "../plugins/opencode/scripts/lib/auto-heal.mjs";
 import { formatModel, validateModel } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
 import { jobDataPath, loadState, updateState, upsertJob } from "../plugins/opencode/scripts/lib/state.mjs";
-import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { createTmpDir, cleanupTmpDir, entryPoint } from "./helpers.mjs";
 import { serveV2 } from "./v2-fixture.mjs";
 
 test("prompt admission waits past tool-call completion and applies agent/model/permissions", async (t) => {
@@ -84,7 +83,7 @@ test("auto-heal persists V2 final text, not reasoning, and preserves active or s
 });
 
 function runStopHook(baseUrl, workspace, input) {
-  const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
+  const script = entryPoint("stop-review-gate-hook.mjs");
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [script], {
       cwd: workspace,

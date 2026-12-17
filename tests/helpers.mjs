@@ -5,6 +5,19 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
+ * Path of a plugin entry point as it ships: the bundle in dist/. With
+ * OPENCODE_COMPANION_FROM_SOURCE=1 the unbundled source runs instead.
+ * @param {string} name - entry point file name, such as "opencode-companion.mjs"
+ * @returns {string}
+ */
+export function entryPoint(name) {
+  if (process.env.OPENCODE_COMPANION_FROM_SOURCE === "1") return path.resolve("plugins/opencode/scripts", name);
+  const bundle = path.resolve("plugins/opencode/dist", name);
+  if (!fs.existsSync(bundle)) throw new Error(`${bundle} is missing. Run "npm run build" first.`);
+  return bundle;
+}
+
+/**
  * Create a temporary directory for test isolation.
  * @param {string} prefix
  * @returns {string}

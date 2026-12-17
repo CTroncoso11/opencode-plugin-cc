@@ -36,8 +36,8 @@ import { renderStatus, renderResult, renderNativeReview, renderSetup } from "./l
 import { readJson } from "./lib/fs.mjs";
 import { autoHealJobs, healableJobs, getSessionLastActivity } from "./lib/auto-heal.mjs";
 
-const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "..");
-const COMPANION_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "opencode-companion.mjs");
+// The running file: the bundle in dist/, or this source file in development.
+const COMPANION_SCRIPT = import.meta.filename;
 const STATUS_SCHEMA_VERSION = 1;
 const MODEL_ENV = "OPENCODE_PLUGIN_MODEL";
 

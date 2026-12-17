@@ -26,7 +26,7 @@ Do not add it to OpenCode's `plugins` configuration.
 - [Claude Code](https://claude.com/claude-code)
 - [OpenCode V2](https://opencode.ai/v2/docs/) in your PATH
 - A configured AI provider in OpenCode (open OpenCode and use `/connect`)
-- Node.js **22 or later** (always needed by the installer and npm), or Bun **1.4 or later**
+- Node.js **22.6 or later** (always needed by the installer and npm), or Bun **1.4 or later**
   to run the companion; plus npm, Git and a POSIX `sh` (Git Bash on Windows)
 
 If you already have V2, keep your existing installation and configuration.
@@ -148,8 +148,11 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 1. Raise `version` in `.claude-plugin/marketplace.json` (marketplace and plugin
    entry), `plugins/opencode/.claude-plugin/plugin.json`, `package.json` and
    `plugins/opencode/package.json` (and their lockfiles).
-2. Run `npm test`, `npm run test:bun` and `claude plugin validate .`.
-3. Push to `main`. Users run the update steps above.
+2. Run `npm run check`, `npm run test:bun` and `claude plugin validate .`.
+3. Push to `main`, then push the tag `v<version>`. The release workflow checks
+   that the tag matches the plugin version, builds the bundles and attaches the
+   compiled plugin to a GitHub release. Users run the update steps above.
+   See [docs/build.md](docs/build.md).
 
 ## Commands
 
@@ -340,9 +343,10 @@ time; use one worktree per writer.
 ## Companion CLI
 
 Claude Code calls the companion through one launcher, `scripts/run.sh`. It runs
-the companion with Bun when `bun` 1.4 or later is on PATH, else with Node 22 or
-later (`OPENCODE_COMPANION_RUNTIME=node|bun` forces one). The hooks use the
-same launcher. Background workers start with the same runtime as the companion.
+the bundled `dist/<entry>.mjs` (the source file when `dist/` was not built) with
+Bun when `bun` 1.4 or later is on PATH, else with Node 22 or later
+(`OPENCODE_COMPANION_RUNTIME=node|bun` forces one). The hooks use the same
+launcher. Background workers start with the same runtime and file as the companion.
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --cwd /path/to/repo --prompt-file /tmp/prompt.md
@@ -441,9 +445,11 @@ configuration discovery. Existing supported V1 configuration remains compatible.
 
 ## Development
 
+Build, typecheck, lint and the TypeScript migration plan: [docs/build.md](docs/build.md).
+
 ```bash
 npm ci
-npm test            # Node's test runner
+npm run check       # typecheck, lint, build, then the Node test suite
 npm run test:bun    # the same suite under Bun (bun test)
 sh plugins/opencode/scripts/run.sh setup --json
 sh plugins/opencode/scripts/run.sh doctor --json

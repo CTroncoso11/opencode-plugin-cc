@@ -29,8 +29,8 @@ error() { echo -e "${RED}[opencode-plugin]${NC} $1"; exit 1; }
 
 # --- Pre-checks ---
 [ -d "$CLAUDE_DIR" ] || error "Claude Code directory not found at $CLAUDE_DIR. Is Claude Code installed?"
-command -v node >/dev/null || error "Node.js 22 or later is required."
-node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' || error "Node.js 22 or later is required."
+command -v node >/dev/null || error "Node.js 22.6 or later is required."
+node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 6) ? 0 : 1)' || error "Node.js 22.6 or later is required."
 command -v npm >/dev/null || error "npm is required to install the V2 client."
 
 mkdir -p "$MARKETPLACES_DIR"
