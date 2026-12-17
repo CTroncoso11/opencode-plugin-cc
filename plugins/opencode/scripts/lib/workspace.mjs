@@ -1,3 +1,4 @@
+// @ts-check
 // Workspace detection for the OpenCode companion.
 
 import fs from "node:fs";

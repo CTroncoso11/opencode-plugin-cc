@@ -1,3 +1,4 @@
+// @ts-check
 // A small cross-process lock for read-modify-write updates of the companion's
 // JSON files. Several companions (parallel workers, status calls, hooks) may
 // update the same state.json at once; without the lock, one update would
@@ -7,12 +8,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { ensureDir, sleepSync } from "./fs.mjs";
 import { isProcessAlive } from "./process.mjs";
+import { errorCode } from "./errors.mjs";
 
 const ACQUIRE_TIMEOUT_MS = 30_000;
 // A holder only reads and writes one small JSON file, so a lock this old
 // belongs to a process that died or hung inside the critical section.
 const STALE_DEAD_HOLDER_MS = 2_000;
 const STALE_ANY_HOLDER_MS = 20_000;
+const LOCK_HELD_CODES = new Set(["EEXIST", "EPERM", "EACCES"]);
 
 /**
  * @param {string} lockPath
@@ -61,7 +64,7 @@ export function withFileLock(lockPath, fn) {
       fd = fs.openSync(lockPath, "wx");
       break;
     } catch (err) {
-      if (err?.code !== "EEXIST" && err?.code !== "EPERM" && err?.code !== "EACCES") throw err;
+      if (!LOCK_HELD_CODES.has(errorCode(err) ?? "")) throw err;
     }
     const holder = inspectLock(lockPath);
     if (holder && isStale(holder)) {
