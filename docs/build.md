@@ -14,6 +14,7 @@ module graph to resolve at start-up.
 | `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point. Not committed. |
 | `scripts/build.ts` | Bundles the entry points with `Bun.build` |
 | `scripts/bench-startup.mjs` | Cold-start benchmark |
+| `scripts/version.mjs`, `scripts/release-dry-run.mjs`, `scripts/publish-release.sh`, `scripts/zip.mjs` | Release tooling, see [release.md](release.md) |
 | `tsconfig.json` | Type checking of the plugin (Node types only) |
 | `scripts/tsconfig.json` | Type checking of the build tooling (Bun types) |
 | `eslint.config.mjs` | Lint rules that forbid `any` |
@@ -41,8 +42,9 @@ npm run typecheck   # tsc --noEmit for the plugin and for the build tooling
 npm run lint        # ESLint; fails on any `any`. Never run it with --fix.
 npm test            # build, then the node:test suite
 npm run test:bun    # build, then the same suite under bun test
-npm run check       # typecheck + lint + build + test
+npm run check       # version check + typecheck + lint + build + test
 npm run bench       # build, then the cold-start benchmark
+npm run release:dry-run -- --out <dir>   # build, check and package a release locally
 ```
 
 `npm test` and `npm run test:bun` build first (`pretest` scripts), so the tests
@@ -77,13 +79,9 @@ No. `plugins/opencode/dist/` is in `.gitignore` on `main`.
 - The main checkout keeps working without a build, because `run.sh` falls back
   to the sources (with `npm ci` for `@opencode/client`).
 
-Releases carry the bundles. Pushing a tag `v<version>` starts
-`.github/workflows/release.yml`: it runs `npm run check`, checks that the tag
-matches `plugins/opencode/.claude-plugin/plugin.json`, packs the marketplace
-manifest and the plugin folder with its `dist/` into
-`opencode-plugin-cc-v<version>.tar.gz`, and attaches it to a GitHub release. An
-unpacked release is a local marketplace (`/plugin marketplace add <folder>`) that
-needs no `npm ci`.
+Releases carry the bundles. CI builds them from a tagged source commit and
+publishes the built tree on the `release` branch, tagged `opencode--v<version>`,
+with a zip and `SHA256SUMS` on the GitHub Release. See [release.md](release.md).
 
 ## Type checking
 
