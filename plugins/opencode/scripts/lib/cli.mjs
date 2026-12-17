@@ -1,6 +1,6 @@
 // Plumbing shared by the companion subcommands.
 
-import { parseArgs, workspaceOption } from "./args.mjs";
+import { commandSchema, parseArgs, workspaceOption } from "./args.mjs";
 import { EXIT, CompanionError, oneLine } from "./errors.mjs";
 import { resolveWorkspace } from "./workspace.mjs";
 import { connect, parseModel, validateModel } from "./opencode-server.mjs";
@@ -25,12 +25,15 @@ export function commandName() {
 }
 
 /**
- * Parse a subcommand's arguments and resolve its workspace.
+ * Parse a subcommand's arguments, including options added with
+ * extendOptions, and resolve its workspace.
  * @param {string[]} argv
- * @param {{ valueOptions?: string[], booleanOptions?: string[] }} schema
+ * @param {{ valueOptions?: string[], booleanOptions?: string[], validators?: Function[] }} schema
  */
 export async function commandContext(argv, schema) {
-  const { options, positional } = parseArgs(argv, schema);
+  const full = commandSchema(currentCommand, schema);
+  const { options, positional } = parseArgs(argv, full);
+  for (const validate of full.validators) validate(options, positional);
   const workspace = await resolveWorkspace(workspaceOption(options));
   return { options, positional, workspace };
 }

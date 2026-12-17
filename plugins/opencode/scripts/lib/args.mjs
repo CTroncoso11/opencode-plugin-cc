@@ -7,6 +7,38 @@ import { usageError } from "./errors.mjs";
 /** Options every subcommand accepts. */
 export const GLOBAL_VALUE_OPTIONS = ["cwd", "workspace"];
 
+const optionExtensions = new Map();
+
+/**
+ * Add options to a subcommand from another module, so a pack does not edit
+ * the subcommand's own schema. `validate(options, positional)` runs after
+ * parsing and may throw a usage error.
+ * @param {string} command
+ * @param {{ valueOptions?: string[], booleanOptions?: string[], validate?: (options: Record<string, string|boolean>, positional: string[]) => void }} extension
+ */
+export function extendOptions(command, { valueOptions = [], booleanOptions = [], validate } = {}) {
+  const current = optionExtensions.get(command) ?? { valueOptions: [], booleanOptions: [], validators: [] };
+  current.valueOptions.push(...valueOptions);
+  current.booleanOptions.push(...booleanOptions);
+  if (validate) current.validators.push(validate);
+  optionExtensions.set(command, current);
+}
+
+/**
+ * A subcommand's schema with the options other modules added to it.
+ * @param {string} command
+ * @param {{ valueOptions?: string[], booleanOptions?: string[], validators?: Function[] }} schema
+ * @returns {{ valueOptions: string[], booleanOptions: string[], validators: Function[] }}
+ */
+export function commandSchema(command, schema = {}) {
+  const extension = optionExtensions.get(command);
+  return {
+    valueOptions: [...(schema.valueOptions ?? []), ...(extension?.valueOptions ?? [])],
+    booleanOptions: [...(schema.booleanOptions ?? []), ...(extension?.booleanOptions ?? [])],
+    validators: [...(schema.validators ?? []), ...(extension?.validators ?? [])],
+  };
+}
+
 /**
  * Parse CLI arguments into options and positional args.
  * Accepts `--key value` and `--key=value`; everything after `--` is positional.

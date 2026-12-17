@@ -14,7 +14,7 @@ import process from "node:process";
 
 import { EXIT, CompanionError, usageError, oneLine } from "./lib/errors.mjs";
 import { setCommandName } from "./lib/cli.mjs";
-import { COMMANDS } from "./commands/index.mjs";
+import { COMMANDS, loadExtensions } from "./commands/index.mjs";
 
 const [subcommand, ...subcommandArgv] = process.argv.slice(2);
 
@@ -24,6 +24,7 @@ async function main() {
     throw usageError(`Unknown subcommand "${subcommand ?? ""}". Available: ${Object.keys(COMMANDS).join(", ")}.`);
   }
   setCommandName(subcommand);
+  await loadExtensions();
   return (await command.run(subcommandArgv)) ?? EXIT.OK;
 }
 

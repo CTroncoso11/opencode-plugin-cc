@@ -2,7 +2,8 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { parseArgs, readPrompt, workspaceOption } from "../plugins/opencode/scripts/lib/args.mjs";
+import { parseArgs, readPrompt, workspaceOption, extendOptions, commandSchema } from "../plugins/opencode/scripts/lib/args.mjs";
+import { commandContext, setCommandName } from "../plugins/opencode/scripts/lib/cli.mjs";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 
 describe("parseArgs", () => {
@@ -79,5 +80,27 @@ describe("readPrompt", () => {
   it("refuses a file plus positional text, and unreadable files", () => {
     assert.throws(() => readPrompt({ "prompt-file": "-" }, ["x"]), (err) => err.exitCode === 3);
     assert.throws(() => readPrompt({ "prompt-file": path.join(dir, "missing") }, []), /Cannot read prompt file .*ENOENT/);
+  });
+});
+
+describe("extendOptions", () => {
+  it("adds options and validators to one subcommand only", async () => {
+    extendOptions("ext-test", {
+      valueOptions: ["max-cost"],
+      booleanOptions: ["notify"],
+      validate: (options) => {
+        if (options["max-cost"] !== undefined && !(Number(options["max-cost"]) > 0)) throw new Error("--max-cost must be positive");
+      },
+    });
+    const schema = { valueOptions: ["model"], booleanOptions: ["json"] };
+    assert.deepEqual(commandSchema("ext-test", schema).valueOptions, ["model", "max-cost"]);
+    assert.deepEqual(commandSchema("other", schema).valueOptions, ["model"]);
+
+    setCommandName("ext-test");
+    const { options } = await commandContext(["--max-cost", "0.5", "--notify", "--model", "a/b"], schema);
+    assert.deepEqual(options, { "max-cost": "0.5", notify: true, model: "a/b" });
+    await assert.rejects(commandContext(["--max-cost", "-1"], schema), /must be positive/);
+    setCommandName("other");
+    await assert.rejects(commandContext(["--max-cost", "1"], schema), /Unknown option --max-cost/);
   });
 });

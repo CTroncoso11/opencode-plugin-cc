@@ -2,6 +2,14 @@
 // Add a new subcommand as a new file plus one line below, in alphabetical
 // order inside the v3 block.
 
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+// Every module in these folders is loaded before a subcommand runs, so a
+// pack adds report sections, job hooks or options without editing this file.
+const EXTENSION_DIRS = ["../lib/report-sections", "../lib/job-hooks"];
+
 export const COMMANDS = {
   setup: await import("./setup.mjs"),
   review: await import("./review.mjs"),
@@ -17,3 +25,18 @@ export const COMMANDS = {
   config: await import("./config.mjs"),
   // v3 commands (alphabetical)
 };
+
+/**
+ * Load the extension modules, in file-name order.
+ */
+export async function loadExtensions() {
+  for (const dir of EXTENSION_DIRS.map((relative) => path.resolve(import.meta.dirname, relative))) {
+    let names;
+    try {
+      names = fs.readdirSync(dir).filter((name) => name.endsWith(".mjs")).sort();
+    } catch {
+      continue;
+    }
+    for (const name of names) await import(pathToFileURL(path.join(dir, name)).href);
+  }
+}
