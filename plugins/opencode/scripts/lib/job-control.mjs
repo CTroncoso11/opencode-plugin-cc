@@ -144,6 +144,16 @@ export function buildStatusSnapshot(jobs, workspacePath, opts = {}) {
 }
 
 /**
+ * The stored record of one job in a workspace.
+ * @param {string} workspace
+ * @param {string} id
+ * @returns {object|null}
+ */
+export function findJob(workspace, id) {
+  return loadState(workspace).jobs?.find((j) => j.id === id) ?? null;
+}
+
+/**
  * Find a single job by ID or prefix match.
  * @param {object[]} jobs
  * @param {string} ref

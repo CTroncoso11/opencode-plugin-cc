@@ -234,3 +234,32 @@ export async function autoHealJobs(workspace, jobs, opts = {}) {
   }
   return { jobs: out, actions };
 }
+
+/**
+ * Reconcile jobs whose worker may have exited after the server finished.
+ * @param {string} workspace
+ * @param {object[]} jobs
+ */
+export async function healJobs(workspace, jobs) {
+  const stuck = healableJobs(jobs);
+  if (stuck.length > 0) await autoHealJobs(workspace, stuck);
+}
+
+/**
+ * Describe what each running job is doing now, from its OpenCode session.
+ * @param {object[]} jobs - enriched jobs; `breadcrumb` is set in place
+ * @param {string} workspace
+ */
+export async function addBreadcrumbs(jobs, workspace) {
+  await Promise.all(jobs.map(async (job) => {
+    if (!job.opencodeSessionId) return;
+    const act = await getSessionLastActivity(job.opencodeSessionId, { cwd: workspace });
+    if (!act) return;
+    const age = act.ageSec != null ? ` (${act.ageSec}s ago)` : "";
+    if (act.kind === "tool") {
+      job.breadcrumb = `running — ${act.tool}${act.command ? `: ${act.command}` : ""}${age}`;
+    } else if (act.kind === "text") {
+      job.breadcrumb = `running — "${act.text}"${age}`;
+    }
+  }));
+}

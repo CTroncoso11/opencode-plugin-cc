@@ -3,6 +3,8 @@
 import path from "node:path";
 import { ensureDir, appendLine, writeJson } from "./fs.mjs";
 import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath } from "./state.mjs";
+import { worktreeChanges } from "./git.mjs";
+import { formatModel } from "./opencode-server.mjs";
 
 const SESSION_ID_ENV = "OPENCODE_COMPANION_SESSION_ID";
 
@@ -91,4 +93,29 @@ export async function runTrackedJob(workspacePath, job, runner) {
     log(`[failed] Job ${job.id} failed: ${err.message}`);
     throw err;
   }
+}
+
+/**
+ * Store what the job really used and changed, once OpenCode has answered.
+ * Outside git, OpenCode's own session diff gives the changed file names.
+ * @param {string} workspace
+ * @param {string} jobId
+ * @param {{ client: object, sessionId: string, response: object, before: string|null, request: { model?: string|null, agentName?: string } }} outcome
+ */
+export async function recordOutcome(workspace, jobId, { client, sessionId, response, before, request }) {
+  let filesChanged = await worktreeChanges(workspace, before);
+  if (!filesChanged && !before) {
+    try {
+      const diff = await client.getSessionDiff(sessionId);
+      filesChanged = { files: (diff ?? []).map((f) => f.file).filter(Boolean), stat: null };
+    } catch {
+      filesChanged = null;
+    }
+  }
+  upsertJob(workspace, {
+    id: jobId,
+    model: formatModel(response?.model) ?? request.model ?? null,
+    agent: response?.agent ?? request.agentName,
+    filesChanged,
+  });
 }
