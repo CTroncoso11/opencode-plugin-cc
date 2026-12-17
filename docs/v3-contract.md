@@ -277,6 +277,30 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 A hook that throws fails the job with that error. Hooks for side effects that
 must never fail a job (notify, audit) must catch their own errors.
 
+## Parent jobs and background processes
+
+Shared helpers for jobs that start other jobs (fanout, best-of, queue, and any
+later flow):
+
+- `lib/task-launch.mjs`: `startTaskWorker(workspace, jobId)` starts the detached
+  `task-worker` of a task job (what `task --background` uses);
+  `spawnJobProcess(workspace, jobId, subcommand)` runs
+  `<subcommand> --job-id <id> --cwd <workspace>` detached and marks the job queued.
+- `lib/job-wait.mjs`: `jobPoller(workspace)` reads a job and reconciles a dead
+  worker (heals a finished session; fails a job whose worker died before it had
+  a session); `runJobs(workspace, ids, { start, concurrency, onSettled, shouldStop })`
+  starts pending jobs and waits for all of them.
+- `lib/job-cancel.mjs`: `cancelJob(workspace, job, reason?)` interrupts the
+  session, stops the worker and cancels the active jobs whose `parentJobId` is
+  this job, recursively.
+- `lib/parallel.mjs`: child creation in worktrees, `--verify` fallback,
+  diff inspection, conflict-safe sequential apply, and the parent snapshot
+  `job.parallel = { kind, base, children: [...] }` that the
+  `flows-parallel` report section (order 260) renders.
+- `discardJobWorktree` asks a running OpenCode server to release the worktree
+  directory (`debug.location.evict`) before removing it; on Windows the server
+  otherwise keeps it locked.
+
 ## Job record fields
 
 `createJobRecord` starts every new job with these fields

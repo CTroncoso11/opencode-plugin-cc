@@ -83,6 +83,16 @@ exit 2
 
 Return a brief started acknowledgement with the OpenCode task ID. Let Claude's background Bash completion notification bring the result back; no extra Monitor or Agent is needed. On completion, return the terminal `## Job:` report verbatim. A timeout or waiter failure is not job completion; check status/result for the same ID before retrying anything.
 
+## Parallel work: fanout, best-of and queue
+
+These run several task jobs under one parent job. Each child is a normal task job (`parentJobId` names the parent); `status`, `result`, `wait-and-result` and `cancel` work on the parent and on each child. Cancelling a parent also cancels its active children. All task flags (`--model`, `--agent`, `--verify` and the other task options) apply to every child. Fanout and best-of need a git repository: each child runs in its own worktree from `HEAD` (or `--base <ref>`); uncommitted changes are not in the worktrees.
+
+- `fanout --tasks-file <file> [--apply] [--concurrency <n>]` runs independent tasks in parallel. The file is a JSON list of prompts or of `{ prompt, title?, model?, agent? }` objects, or plain text with tasks separated by a line `---`. `--task <text>` (repeatable) also works for short tests. The report lists each task and the files more than one task changed. `--apply` applies the completed tasks one after the other when all are done; a task with a conflict writes nothing and keeps its worktree, and a task whose `--verify` failed is skipped. Afterwards: `fanout diff <fanout-id> [n]`, `fanout apply <fanout-id> [n ...]`, `fanout discard <fanout-id> [n ...]`.
+- `best-of --models <a,b[,c]> --prompt-file <file> [--verify "<cmd>"]` runs one task on 2 to 5 models or profiles and compares them: changed files and lines, verify result, cost, tokens and duration. Show the user the table (and `best-of diff <best-of-id> <n>` when they want to see a diff), then `best-of pick <best-of-id> <n>` applies that candidate and removes every candidate worktree; `best-of discard <best-of-id>` removes them all. Never pick without the user's choice.
+- `queue add --prompt-file <file> [--title <text>] [task flags]` adds a task to the workspace queue; `queue list [--json]`, `queue remove <item-id>`, `queue clear [--all]`. `queue run` starts a detached runner that runs the queued tasks one after another in the workspace (not in worktrees) and also takes tasks added while it runs; `--wait` runs it in the foreground, `--stop-on-failure` stops at the first failed task. Wait for the runner with `wait-and-result <queue-id>`.
+
+`fanout` and `best-of` wait in the foreground by default (use a Bash timeout of 600000 ms); add `--background` for long work and wait on the printed parent ID with `wait-and-result` as for a task. Return the parent's `## Job:` report verbatim.
+
 ## Exit codes
 
 | Code | Meaning |

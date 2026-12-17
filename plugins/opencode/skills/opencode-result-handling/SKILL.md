@@ -12,6 +12,10 @@ Return the companion's terminal report verbatim. It starts with `## Job: <id>` a
 
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
+## Parent Jobs
+
+A `fanout`, `best-of` or `queue` report has no OpenCode session of its own. After the output it shows a table of its child task jobs: status, changes (`<n> file(s), +<added> -<removed>`), verify result, cost, and for best-of also tokens and duration. The last column says what happened to each child's changes: `in worktree` (not applied yet), `applied`, `picked`, `discarded`, `conflict: <files>` or `no changes`. Return it verbatim; the commands under "Next:" are for the user to choose, not for Claude to run unasked.
+
 ## Resuming Sessions
 
 `task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available. `task --resume-job <task-id>` reuses the session of that one finished task in the same workspace; use it when several jobs run in parallel.
@@ -37,7 +41,7 @@ Every `Job` has all of these keys; unknown values are `null`:
 
 | Key | Meaning |
 | --- | --- |
-| `id`, `type` | Job ID and `task` or `review` |
+| `id`, `type` | Job ID and `task`, `review`, or a parent job: `fanout`, `best-of`, `queue` |
 | `status` | `pending`, `queued`, `running`, `completed`, `failed`, `cancelled` |
 | `phase` | Last progress phase, such as `starting`, `investigating`, `finalizing` |
 | `agent`, `model` | Agent and `provider/model#variant` used (requested model until OpenCode answers) |
