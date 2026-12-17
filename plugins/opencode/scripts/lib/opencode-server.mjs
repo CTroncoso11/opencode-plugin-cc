@@ -2,9 +2,9 @@
 // the released client owns endpoint names, envelopes and event decoding.
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import { setTimeout as delay } from "node:timers/promises";
 import { usageError } from "./errors.mjs";
 import { opencodeServiceCommand } from "./process.mjs";
+import { watchSession } from "./session-events.mjs";
 
 const REQUEST_TIMEOUT_MS = Number(process.env.OPENCODE_REQUEST_TIMEOUT_MS) || 1_800_000;
 const PROMPT_TIMEOUT_MS = Number(process.env.OPENCODE_PROMPT_TIMEOUT_MS) || 14_400_000;
@@ -167,6 +167,8 @@ export function createClient(baseUrl, opts = {}) {
     listModels: () => native.model.list({ location }, { signal: AbortSignal.timeout(10_000) }),
     vcsBase: async () => (await native.vcs.base({ location }, requestOptions())).data,
     vcsStatus: async () => (await native.vcs.status({ location }, requestOptions())).data ?? [],
+    listJobs: (sessionID) => native.experimental.job.list({ sessionID, descendants: true }, { signal: AbortSignal.timeout(10_000) }),
+    subscribeEvents: (options = {}) => native.event.subscribe(options),
 
     // Only an idle SESSION completes a job. A completed assistant tool-call
     // message is an intermediate step, not a terminal result in V2.
@@ -227,9 +229,11 @@ export function createClient(baseUrl, opts = {}) {
     },
 
     // `signal` stops the wait early; `onProgress` sees every non-terminal poll.
+    // Session events wake the loop at once; polling stays as the fallback.
     waitForSession: async (sessionID, startedAt, { signal: stop, onProgress } = {}) => {
       const timeout = AbortSignal.timeout(PROMPT_TIMEOUT_MS);
       const signal = stop ? AbortSignal.any([timeout, stop]) : timeout;
+      const events = watchSession(client, sessionID, { signal });
       try {
         while (true) {
           signal.throwIfAborted();
@@ -245,11 +249,13 @@ export function createClient(baseUrl, opts = {}) {
           if (pending.length) {
             throw new Error(`OpenCode needs permission for ${pending[0].action}: ${pending[0].resources.join(", ")}. Configure a narrow allow rule and retry; no global permissions were changed.`);
           }
-          await delay(POLL_MS, undefined, { signal });
+          await events.next(POLL_MS, signal);
         }
       } catch (error) {
         await client.abortSession(sessionID).catch(() => {});
         throw stop?.aborted ? stop.reason : error;
+      } finally {
+        events.close();
       }
     },
 
