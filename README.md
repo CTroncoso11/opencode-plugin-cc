@@ -210,10 +210,15 @@ its restrictions; use `--fresh` when switching to writable work.
 Enable the optional Stop review gate with `/opencode:setup --enable-review-gate`.
 It reviews Claude's response before allowing a stop. It is disabled by default
 and may increase latency and model usage. To keep it cheap, the gate skips the
-OpenCode review when the working tree is the one it last allowed, or, before any
-gated review, when git shows no uncommitted change (`gate.skipUnchanged`, on by
-default; a blocked stop is always reviewed again). It uses the `gate.model`
-setting when set, else `commandModels.gate` and the usual model order:
+OpenCode review when the working tree and HEAD are the ones it last allowed,
+or, before any gated review, when git shows no uncommitted change and HEAD has
+not moved since the gate was enabled or first saw a clean tree
+(`gate.skipUnchanged`, on by default). A turn that commits its changes moves
+HEAD, so it is reviewed; a blocked stop is always reviewed again. It uses the
+`gate.model` setting when set, else `commandModels.gate` and the usual model
+order. A gate model the server does not list falls back to the next one in
+that order, then to the OpenCode default model, with a note on stderr, so a
+stale model never blocks every stop:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.model=deepseek/deepseek-flash
@@ -375,11 +380,14 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   have finished and belong to the same workspace).
 - `review` runs OpenCode's built-in `/review`. `--scope staged` reviews only
   the staged changes and `--focus "<text>"` steers the review; both use the
-  companion's review prompt. Without a usable base branch, `auto` and `branch`
-  fall back to the working tree with a note. `--adversarial` adds a second
-  review that challenges the changes and the first review, with the
-  `adversarial` profile (else the first `escalate` profile with another model,
-  else the same model). A review of the same changes, target, model and focus is
+  companion's review prompt. When OpenCode detects no base branch, `auto` and
+  `branch` use a local `main` or `master` branch; without a usable base branch
+  they fall back to the working tree with a note. When git shows no change in
+  the target, the review stops with `Nothing to review` and starts no OpenCode
+  session. `--adversarial` adds a second review that challenges the changes and
+  the first review, with the `adversarial` profile (else the first `escalate`
+  profile with another model, else the same model); if that second review
+  fails, the first review is kept with an `Adversarial Review: failed` line. A review of the same changes, target, model and focus is
   reused from the review cache (the last 20 per workspace) unless `--no-cache`
   is given. Free text (positional or `--prompt-file`) is rejected; use
   `task --agent plan` for fully custom instructions.

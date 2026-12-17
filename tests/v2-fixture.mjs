@@ -75,8 +75,9 @@ export async function serveV2(t, {
     }
     if (path === `/api/session/${sessionID}/prompt`) {
       if (!body.text || body.parts || body.agent || body.model) return json({ error: "invalid prompt" }, 400);
+      const rejection = await onPrompt(body.text);
+      if (rejection) return json({ error: rejection.error }, rejection.status ?? 500);
       admitted = true;
-      await onPrompt(body.text);
       return json({ data: { id: "msg_user", sessionID, time: { created: now }, type: "user", payload: { text: body.text }, delivery: body.delivery ?? "steer" } });
     }
     if (path === `/api/session/${sessionID}/command` && req.method === "POST") {

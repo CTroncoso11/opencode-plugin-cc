@@ -3,6 +3,7 @@ import { resolveOpencodeBinary, getOpencodeVersion } from "../lib/process.mjs";
 import { isServerRunning, connect } from "../lib/opencode-server.mjs";
 import { loadState, updateState } from "../lib/state.mjs";
 import { renderSetup } from "../lib/render.mjs";
+import { resetGateBaseline } from "../lib/review-gate.mjs";
 
 export const schema = {
   booleanOptions: ["json", "enable-review-gate", "disable-review-gate"],
@@ -37,6 +38,7 @@ export async function run(argv) {
     updateState(workspace, (state) => {
       state.config = { ...state.config, reviewGate };
     });
+    if (reviewGate) await resetGateBaseline(workspace);
   } else {
     reviewGate = loadState(workspace).config?.reviewGate ?? false;
   }

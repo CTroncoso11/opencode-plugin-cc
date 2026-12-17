@@ -12,7 +12,7 @@ import { resolveWorkspace } from "./lib/workspace.mjs";
 import { loadState } from "./lib/state.mjs";
 import { isActiveJob } from "./lib/job-control.mjs";
 import { isServerRunning, connect, extractResponseText } from "./lib/opencode-server.mjs";
-import { gateModel, gateSkipDecision, recordGateAllow } from "./lib/review-gate.mjs";
+import { gateSkipDecision, recordGateStop, resolveGateModel } from "./lib/review-gate.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "..");
 
@@ -76,8 +76,9 @@ async function main() {
     return;
   }
 
-  const decision = await gateSkipDecision(workspace, state).catch(() => ({ skip: false, tree: null }));
+  const decision = await gateSkipDecision(workspace, state).catch(() => ({ skip: false, fingerprint: null }));
   if (decision.skip) {
+    if (decision.baseline) recordGateStop(workspace, decision.fingerprint, { reviewed: false });
     logNote(`OpenCode stop review skipped: ${decision.reason}.`);
     logNote(note);
     return;
@@ -90,8 +91,9 @@ async function main() {
   }
 
   try {
-    const { model } = gateModel(workspace);
     const client = await connect({ cwd: workspace });
+    const { model, note: modelNote } = await resolveGateModel(client, workspace);
+    logNote(modelNote);
     const session = await client.createSession({ title: "Stop Review Gate", readOnly: true, allowShell: true });
     const response = await client.sendPrompt(session.id, buildStopReviewPrompt(input), {
       agent: "plan",
@@ -103,7 +105,7 @@ async function main() {
       emitDecision({ decision: "block", reason: note ? `${note} ${verdict.reason}` : verdict.reason });
       return;
     }
-    recordGateAllow(workspace, decision.tree, model);
+    recordGateStop(workspace, decision.fingerprint, { model, reviewed: true });
     logNote(note);
   } catch (err) {
     const reason = `The stop-time OpenCode review failed: ${err.message}`;

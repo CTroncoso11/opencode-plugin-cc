@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readJson, writeJson } from "./fs.mjs";
 import { snapshotWorktree } from "./git.mjs";
-import { currentBranch, hasUncommittedChanges, resolveRev, stagedTree } from "./git-state.mjs";
+import { currentBranch, hasUncommittedChanges, mergeBase, resolveRev, stagedTree } from "./git-state.mjs";
 import { getConfig } from "./config.mjs";
 import { stateRoot } from "./state.mjs";
 import { renderNativeReview } from "./render.mjs";
@@ -16,6 +16,7 @@ export const REVIEW_SCOPES = ["auto", "working-tree", "branch", "staged"];
 const PROMPTS_DIR = path.resolve(import.meta.dirname, "../../prompts");
 const CACHE_LIMIT = 20;
 const CACHE_VERSION = 1;
+const LOCAL_BASES = ["main", "master"];
 
 /**
  * @typedef {{ kind: "working-tree"|"staged"|"branch", label: string, commandText: string, base?: string, note?: string }} ReviewTarget
@@ -23,6 +24,9 @@ const CACHE_VERSION = 1;
 
 /** @returns {ReviewTarget} */
 const workingTree = (note) => ({ kind: "working-tree", label: "working tree changes", commandText: "", ...(note ? { note } : {}) });
+
+/** @returns {ReviewTarget} */
+const branchDiff = (base, note) => ({ kind: "branch", label: `branch diff against ${base}`, commandText: base, base, ...(note ? { note } : {}) });
 
 /**
  * @param {{ vcsStatus: () => Promise<object[]> }} client
@@ -35,25 +39,73 @@ async function hasChanges(client, workspace) {
 }
 
 /**
- * Decide what a review looks at. Without a usable base branch (none detected,
- * or the current branch is the base itself) the review falls back to the
- * working tree and says so in `note`.
+ * A local main or master branch to diff against, unless one of them is the
+ * current branch.
+ * @param {string} workspace
+ * @param {string|null} current
+ * @returns {Promise<string|null>}
+ */
+async function localBase(workspace, current) {
+  if (LOCAL_BASES.includes(current)) return null;
+  for (const name of LOCAL_BASES) {
+    if (await resolveRev(workspace, `refs/heads/${name}^{commit}`)) return name;
+  }
+  return null;
+}
+
+/**
+ * Decide what a review looks at. When the server detects no base branch, a
+ * local main or master branch is used. Without a usable base branch (none
+ * found, or the current branch is the base itself) the review falls back to
+ * the working tree and says so in `note`.
  * @param {{ vcsStatus: () => Promise<object[]>, vcsBase: () => Promise<{ name?: string }|null> }} client
  * @param {string} workspace
  * @param {{ scope?: string, base?: string }} options
  * @returns {Promise<ReviewTarget>}
  */
 export async function resolveReviewTarget(client, workspace, { scope = "auto", base } = {}) {
-  if (base) return { kind: "branch", label: `branch diff against ${base}`, commandText: base, base };
+  if (base) return branchDiff(base);
   if (scope === "staged") return { kind: "staged", label: "staged changes", commandText: "" };
   if (scope === "working-tree" || (scope === "auto" && await hasChanges(client, workspace))) return workingTree();
   const detected = await client.vcsBase().catch(() => null);
   const name = detected?.name;
-  if (!name || name === await currentBranch(workspace)) {
-    const why = name ? `the current branch is the base branch ${name}` : "no base branch was detected";
-    return workingTree(`Fell back to working tree changes because ${why}. Pass --base <ref> to review a branch diff.`);
+  const current = await currentBranch(workspace);
+  if (name && name !== current) return branchDiff(name);
+  const local = name ? null : await localBase(workspace, current);
+  if (local) return branchDiff(local, `OpenCode detected no base branch, so the review uses the local ${local} branch. Pass --base <ref> to pick another one.`);
+  const why = name ? `the current branch is the base branch ${name}` : "no base branch was detected";
+  return workingTree(`Fell back to working tree changes because ${why}. Pass --base <ref> to review a branch diff.`);
+}
+
+/**
+ * Whether the target has anything to review: the working tree or the staged
+ * changes differ from HEAD, or HEAD has commits the base does not have.
+ * @param {string} workspace
+ * @param {ReviewTarget} target
+ * @returns {Promise<boolean|null>} null when git cannot tell (no repository, no commit, unknown base)
+ */
+export async function targetHasChanges(workspace, target) {
+  const headTree = await resolveRev(workspace, "HEAD^{tree}");
+  if (!headTree) return null;
+  if (target.kind === "branch") {
+    const ancestor = await mergeBase(workspace, target.base, "HEAD");
+    return ancestor ? (await resolveRev(workspace, `${ancestor}^{tree}`)) !== headTree : null;
   }
-  return { kind: "branch", label: `branch diff against ${name}`, commandText: name, base: name };
+  const tree = target.kind === "staged" ? await stagedTree(workspace) : await snapshotWorktree(workspace);
+  return tree ? tree !== headTree : null;
+}
+
+/**
+ * @param {ReviewTarget} target
+ * @returns {string}
+ */
+export function nothingToReview(target) {
+  const hint = target.kind === "staged"
+    ? "Stage changes with git add, or review the working tree with --scope working-tree."
+    : target.kind === "branch"
+      ? `HEAD has no commits that ${target.base} does not have. Pass --base <ref> to compare with another ref.`
+      : "Make changes, or pass --base <ref> to review a branch diff.";
+  return `Nothing to review: git shows no ${target.label}. No OpenCode session was started. ${hint}`;
 }
 
 /**
@@ -139,13 +191,14 @@ export function adversarialModel(workspace, primary) {
 /**
  * @param {string} text
  * @param {ReviewTarget} target
- * @param {{ focus?: string|null, adversarial?: { model: string|null, text: string }|null }} [extra]
+ * @param {{ focus?: string|null, adversarial?: { model: string|null, text?: string, error?: string }|null }} [extra]
  * @returns {string}
  */
 export function renderReview(text, target, { focus, adversarial } = {}) {
   const label = [target.label, focus && `Focus: ${focus}`, target.note && `Note: ${target.note}`].filter(Boolean).join("\n");
   const review = renderNativeReview(text, { label });
   if (!adversarial) return review;
+  if (adversarial.error) return [review.trimEnd(), "", `Adversarial Review: failed: ${adversarial.error}`, ""].join("\n");
   const body = String(adversarial.text ?? "").trim() || "The adversarial review returned no output.";
   return [review.trimEnd(), "", "## Adversarial Review", "", `Model: ${adversarial.model ?? "agent default"}`, "", body, ""].join("\n");
 }
@@ -218,17 +271,39 @@ export function readReviewCache(workspace, key) {
 }
 
 /**
- * Save a finished review and keep only the newest entries.
+ * @param {string} file
+ * @returns {number|null} the modification time, or null when the file is gone
+ */
+function mtimeOrNull(file) {
+  try {
+    return fs.statSync(file).mtimeMs;
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+/**
+ * Save a finished review and keep only the newest entries. Best effort: a
+ * failure (another review pruning at the same time, a full disk) only means
+ * the review is not cached.
  * @param {string} workspace
  * @param {string} key
  * @param {{ jobId: string, model: string|null, agent: string|null, rendered: string, summary: string, usage: object|null }} entry
+ * @returns {string|null} null when saved, else why it was not
  */
 export function writeReviewCache(workspace, key, entry) {
-  const dir = cacheDir(workspace);
-  writeJson(path.join(dir, cacheName(key)), { version: CACHE_VERSION, createdAt: new Date().toISOString(), ...entry });
-  const files = fs.readdirSync(dir)
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => ({ name, mtime: fs.statSync(path.join(dir, name)).mtimeMs }))
-    .sort((a, b) => b.mtime - a.mtime);
-  for (const { name } of files.slice(CACHE_LIMIT)) fs.rmSync(path.join(dir, name), { force: true });
+  try {
+    const dir = cacheDir(workspace);
+    writeJson(path.join(dir, cacheName(key)), { version: CACHE_VERSION, createdAt: new Date().toISOString(), ...entry });
+    const files = fs.readdirSync(dir)
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => ({ name, mtime: mtimeOrNull(path.join(dir, name)) }))
+      .filter((file) => file.mtime !== null)
+      .sort((a, b) => b.mtime - a.mtime);
+    for (const { name } of files.slice(CACHE_LIMIT)) fs.rmSync(path.join(dir, name), { force: true });
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
