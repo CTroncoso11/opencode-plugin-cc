@@ -6,6 +6,7 @@ import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath, JOB_FIELD
 import { worktreeChanges } from "./git.mjs";
 import { formatModel } from "./opencode-server.mjs";
 import { usageForSession } from "./usage.mjs";
+import { sessionDiffChanges } from "./session-diff.mjs";
 
 const SESSION_ID_ENV = "OPENCODE_COMPANION_SESSION_ID";
 
@@ -105,15 +106,7 @@ export async function runTrackedJob(workspacePath, job, runner) {
  * @param {{ client: object, sessionId: string, response: object, before: string|null, request: { model?: string|null, agentName?: string }, directory?: string, sinceMs?: number }} outcome
  */
 export async function recordOutcome(workspace, jobId, { client, sessionId, response, before, request, directory = workspace, sinceMs = 0 }) {
-  let filesChanged = await worktreeChanges(directory, before);
-  if (!filesChanged && !before) {
-    try {
-      const diff = await client.getSessionDiff(sessionId);
-      filesChanged = { files: (diff ?? []).map((f) => f.file).filter(Boolean), stat: null };
-    } catch {
-      filesChanged = null;
-    }
-  }
+  const filesChanged = before ? await worktreeChanges(directory, before) : await sessionDiffChanges(client, sessionId, { directory, sinceMs });
   upsertJob(workspace, {
     id: jobId,
     model: formatModel(response?.model) ?? request.model ?? null,
