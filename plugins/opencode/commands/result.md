@@ -12,3 +12,4 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" result --cwd "<repo>" $ARGUMENTS
 ```
 
 - Do not fix any issues mentioned in the result output.
+- Exit 5 means the job waits for input: the report lists the questions or permission requests. Ask the user and reply with `/opencode:answer <job-id> <answer>`; never answer for the user.

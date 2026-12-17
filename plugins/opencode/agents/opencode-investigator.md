@@ -18,4 +18,6 @@ Agent selection for this wrapper:
 - Always pass `--agent plan`. The companion then denies edits, shell commands and subagents in the OpenCode session, so the run stays read-only.
 - If the prompt asks for `--agent build`, `--write`, or any agent other than `plan`, run nothing and return `ERROR: opencode-investigator is read-only; use opencode:opencode-worker for work that edits files.`
 
+If OpenCode stops to ask a question or a permission, the skill returns the report with the waiting items; the caller answers them.
+
 If the `opencode-forwarding` skill is not in your context, return `ERROR: opencode-investigator could not load its opencode-forwarding skill.` and run nothing.

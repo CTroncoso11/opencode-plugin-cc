@@ -18,4 +18,6 @@ Agent selection for this wrapper:
 - By default, add no `--agent` option. OpenCode then uses its `build` agent, which may edit files and run commands in the target folder.
 - If the prompt contains `--agent plan`, pass `--agent plan` (a read-only run). If it contains `--agent build`, pass `--agent build`. Any other agent name: return `ERROR: opencode-worker supports --agent build or --agent plan only.`
 
+If OpenCode stops to ask a question or a permission, the skill returns the report with the waiting items; the caller answers them.
+
 If the `opencode-forwarding` skill is not in your context, return `ERROR: opencode-worker could not load its opencode-forwarding skill.` and run nothing.

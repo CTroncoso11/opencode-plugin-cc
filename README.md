@@ -160,6 +160,7 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | `/opencode:status` | Running/recent jobs for the current repository |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
+| `/opencode:answer` | Answer a question or permission request that a background job waits on |
 | `/opencode:setup` | Check installation/service/providers and toggle the review gate |
 
 Model references use `provider/model`, `provider/model#variant` or the name of a
@@ -190,11 +191,22 @@ remain available while a task runs.
 
 ### Permissions and review gate
 
-The companion **never rewrites global OpenCode permissions**. Delegated sessions
-deny interactive questions so unattended jobs do not wait for a user response.
-Other configured permissions remain in effect. If an operation requests approval,
-the companion interrupts the session and reports the requested action/resources;
-add an appropriately narrow allow rule yourself before retrying.
+The companion **never rewrites global OpenCode permissions**. Other configured
+permissions remain in effect.
+
+Background tasks (`task --background`, which `/opencode:delegate` and the
+subagents use) relay OpenCode's questions and permission requests. When OpenCode
+asks something, the job's status becomes `waiting-input` and its `inbox` lists
+each question (with its options) or permission request (action and resources).
+`status` and `result` show them, `wait-and-result` returns at once with exit
+code 5, and `/opencode:answer <job> <answer>` (companion `answer`) replies; the
+job then continues. `task --background --no-questions` denies the question tool
+as before, so OpenCode decides on its own; permission requests are still relayed.
+
+Foreground tasks cannot wait for an answer: they deny questions, and when an
+operation requests approval the companion interrupts the session and reports the
+requested action/resources. Add an appropriately narrow allow rule yourself, or
+run the task with `--background`.
 
 Read-only task sessions additionally deny edits, shell execution, and subagents.
 They can inspect code through read/glob/grep tools, but cannot run tests or shell
@@ -369,8 +381,16 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - Every finished job prints the same report: status, agent, model, duration,
   OpenCode session, workspace, files changed (`git diff --stat` of what changed
   during the job), then the output.
-- `status --json` has a stable, versioned shape (`schemaVersion: 1`); see
+- `status --json` has a stable, versioned shape (`schemaVersion: 2`); see
   `plugins/opencode/skills/opencode-result-handling/SKILL.md`.
+- `answer <job> <answer>` replies to what a `waiting-input` job waits on. A
+  permission request takes `once`, `always` or `reject` (words after it are the
+  reason). A question takes an option number, an option label, or free text when
+  the question allows it; a multi-select takes a comma-separated list. A question
+  with several fields takes `--field <key>=<value>` (repeatable) or a JSON
+  object. `--reject [reason]` refuses a permission or dismisses a question,
+  `--item <id>` picks one of several waiting items (default: the first), and
+  `--json` prints the reply and what is still waiting.
 
 ### Settings
 
@@ -401,6 +421,7 @@ words. See [docs/v3-contract.md](docs/v3-contract.md) for each type.
 | 2 | Job still running (`wait-and-result` timed out, or `result` on an active job) |
 | 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model) |
 | 4 | Job not found, or the ID prefix is ambiguous |
+| 5 | Job waits for input (`wait-and-result` or `result` on a `waiting-input` job); reply with `answer` |
 
 ## V2 service and job lifecycle
 
@@ -436,7 +457,7 @@ MSYS_NO_PATHCONV=1 opencode api get /api/session/<session-id>/message
 | `OPENCODE_SERVER_PASSWORD` | Unset | Basic authentication for an explicit server |
 | `OPENCODE_SERVER_USERNAME` | `opencode` | Basic authentication username for an explicit server |
 | `OPENCODE_REQUEST_TIMEOUT_MS` | `1800000` | HTTP request timeout |
-| `OPENCODE_PROMPT_TIMEOUT_MS` | `14400000` | Session completion timeout; interrupts the session on expiry |
+| `OPENCODE_PROMPT_TIMEOUT_MS` | `14400000` | Session completion timeout, including time a job waits for an answer; interrupts the session on expiry |
 | `OPENCODE_COMPLETION_POLL_MS` | `5000` | Session completion poll interval |
 | `OPENCODE_COMPANION_DATA` | Self-derived | Override plugin data directory |
 

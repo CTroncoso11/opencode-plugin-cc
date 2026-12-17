@@ -62,6 +62,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 4
 - Exit 0: the job completed. Return stdout verbatim; it starts with `## Job:`.
 - Exit 1 with a `## Job:` report on stdout: the job failed or was cancelled. Return the report verbatim; stderr has the reason on one line.
 - Exit 2: the job is still running (stdout is one JSON line with `status`, `elapsed`, `task_id`, `workspace`, `log_file`); wait again using the same task ID.
+- Exit 5: OpenCode waits for input (see "Answering OpenCode" below). Answer, then wait again using the same task ID.
 - Exit 3 (bad arguments) or 4 (job not found), or no report: report `ERROR: companion dispatch failed (<stderr line>)`.
 - After 20 timeouts: report the task ID and that waiting timed out; the OpenCode job may still be running. Offer `/opencode:status`, `/opencode:result`, or `/opencode:cancel` rather than dispatching a duplicate job.
 
@@ -81,7 +82,24 @@ printf '%s\n' 'OpenCode task <task-id> is still running after 20 wait rounds; ch
 exit 2
 ```
 
-Return a brief started acknowledgement with the OpenCode task ID. Let Claude's background Bash completion notification bring the result back; no extra Monitor or Agent is needed. On completion, return the terminal `## Job:` report verbatim. A timeout or waiter failure is not job completion; check status/result for the same ID before retrying anything.
+Return a brief started acknowledgement with the OpenCode task ID. Let Claude's background Bash completion notification bring the result back; no extra Monitor or Agent is needed. On completion, return the terminal `## Job:` report verbatim. A timeout or waiter failure is not job completion; check status/result for the same ID before retrying anything. When the waiter ends with exit 5, OpenCode waits for input: answer it as below, then start the waiter again.
+
+## Answering OpenCode
+
+A background task may stop at an OpenCode question or permission request. The job status is then `waiting-input`, and `wait-and-result` and `result` exit with 5 and print the report with a `### Waiting for Input` block that lists each item: a question with its numbered options, or a permission request with its action and resources.
+
+Show that block to the user and ask for the answer (use `AskUserQuestion` with the listed options when it fits). Never answer on the user's behalf. Then reply:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" answer <task-id> "<answer>"
+```
+
+- A permission request takes `once`, `always` or `reject`, optionally followed by a reason.
+- A question takes an option number, an option label, or free text when the question allows it; a multi-select takes a comma-separated list; several fields take `--field <key>=<value>` each.
+- `--reject [reason]` refuses a permission request or dismisses a question; `--item <id>` picks one of several items.
+- Exit 0: the reply was sent. If it prints `Still waiting:`, ask the user about those items too; otherwise go back to waiting with the same task ID. Exit 3: the answer does not fit; the error names the options or fields.
+
+The user can also reply with `/opencode:answer <task-id> <answer>`. To keep OpenCode from asking questions at all, start the task with `--no-questions`; permission requests are still relayed.
 
 ## Exit codes
 
@@ -92,6 +110,7 @@ Return a brief started acknowledgement with the OpenCode task ID. Let Claude's b
 | 2 | Job still running (`wait-and-result` timed out, `result` on an active job) |
 | 3 | Usage error: unknown option, bad `--cwd`, unreadable `--prompt-file`, bad model |
 | 4 | Job not found, or the ID prefix matches more than one job |
+| 5 | Job waits for input (`wait-and-result` or `result` on a `waiting-input` job); reply with `answer` |
 
 Errors are one line on stderr, prefixed with `opencode-companion <subcommand>:`.
 

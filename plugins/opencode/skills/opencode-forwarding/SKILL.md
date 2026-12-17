@@ -64,6 +64,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 4
 - Exit 0: the job completed. Go to "Return".
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
 - Exit 2, or the call timed out: the job is still running. Run the same call again with the same task ID.
+- Exit 5 and stdout starts with `## Job:`: OpenCode waits for an answer (a question or a permission request). You cannot answer it. Go to "Return"; the caller answers with the `answer` command shown in the report and waits for the job itself.
 - Any other result (exit 3 or 4, or exit 1 without a report): return `ERROR: waiting for OpenCode task <task-id> failed: <the stderr line>` and stop.
 
 Run step 2 at most 20 times. If the job is still running after the 20th call, return these two lines and stop (the job keeps running in OpenCode):

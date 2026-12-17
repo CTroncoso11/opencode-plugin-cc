@@ -10,3 +10,5 @@ Run the status command and return output verbatim. Replace `<repo>` with the abs
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status --cwd "<repo>" $ARGUMENTS
 ```
+
+A job shown as `waiting for input` lists what OpenCode asks; the user replies with `/opencode:answer <job-id> <answer>`.
