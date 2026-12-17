@@ -61,16 +61,38 @@ function describeChanges(job, resultData) {
   return { summary, stat, files };
 }
 
+const reportSections = new Map();
+
 /**
- * Render a job result as the terminal report. The header always lists
- * status, agent, model, duration, OpenCode session and changed files.
- * @param {object} job - an enriched job
- * @param {object} [resultData]
- * @returns {string}
+ * Add a section to the job report, or replace the section with the same id.
+ * Sections print in ascending `order`, separated by a blank line; a section
+ * whose render returns null or "" is left out.
+ * @param {{ id: string, order: number, render: (job: object, resultData?: object) => string|null }} section
  */
-export function renderResult(job, resultData) {
-  const changes = describeChanges(job, resultData);
-  const lines = [
+export function registerReportSection(section) {
+  if (!section?.id || typeof section.render !== "function" || !Number.isFinite(section.order)) {
+    throw new TypeError("A report section needs an id, a numeric order and a render function.");
+  }
+  reportSections.set(section.id, section);
+}
+
+/**
+ * @param {string} id
+ * @returns {boolean} whether a section was removed
+ */
+export function unregisterReportSection(id) {
+  return reportSections.delete(id);
+}
+
+/** @returns {{ id: string, order: number, render: Function }[]} the sections in print order */
+export function listReportSections() {
+  return [...reportSections.values()].sort((a, b) => a.order - b.order);
+}
+
+registerReportSection({
+  id: "header",
+  order: 100,
+  render: (job, resultData) => [
     `## Job: ${job.id}`,
     "",
     `- **Type**: ${job.type ?? "unknown"}`,
@@ -80,24 +102,46 @@ export function renderResult(job, resultData) {
     `- **Duration**: ${job.elapsed ?? "unknown"}`,
     `- **OpenCode Session**: ${job.opencodeSessionId ?? "none"}`,
     `- **Workspace**: ${job.workspace ?? "unknown"}`,
-    `- **Files Changed**: ${changes.summary}`,
-    "",
-  ];
+    `- **Files Changed**: ${describeChanges(job, resultData).summary}`,
+  ].join("\n"),
+});
 
-  if (job.status === "failed" || job.status === "cancelled") {
-    lines.push("### Error", "", job.errorMessage ?? "Unknown error");
-  } else {
+registerReportSection({
+  id: "output",
+  order: 200,
+  render: (job, resultData) => {
+    if (job.status === "failed" || job.status === "cancelled") {
+      return ["### Error", "", job.errorMessage ?? "Unknown error"].join("\n");
+    }
     const output = resultData?.rendered ?? resultData?.summary ?? job.result;
-    lines.push("### Output", "", output || "(No output captured)");
-  }
+    return ["### Output", "", output || "(No output captured)"].join("\n");
+  },
+});
 
-  if (changes.stat) {
-    lines.push("", "### Changed Files", "", "```", changes.stat, "```");
-  } else if (changes.files.length > 0) {
-    lines.push("", "### Changed Files", "", ...changes.files.map((f) => `- ${f}`));
-  }
+registerReportSection({
+  id: "changed-files",
+  order: 300,
+  render: (job, resultData) => {
+    const changes = describeChanges(job, resultData);
+    if (changes.stat) return ["### Changed Files", "", "```", changes.stat, "```"].join("\n");
+    if (changes.files.length > 0) return ["### Changed Files", "", ...changes.files.map((f) => `- ${f}`)].join("\n");
+    return null;
+  },
+});
 
-  return lines.join("\n");
+/**
+ * Render a job result as the terminal report, built from the registered
+ * sections. The header always lists status, agent, model, duration,
+ * OpenCode session and changed files.
+ * @param {object} job - an enriched job
+ * @param {object} [resultData]
+ * @returns {string}
+ */
+export function renderResult(job, resultData) {
+  return listReportSections()
+    .map((section) => section.render(job, resultData))
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 /**

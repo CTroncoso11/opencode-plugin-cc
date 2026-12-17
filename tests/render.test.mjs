@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { renderStatus, renderResult, renderSetup } from "../plugins/opencode/scripts/lib/render.mjs";
+import {
+  renderStatus, renderResult, renderSetup, registerReportSection, unregisterReportSection, listReportSections,
+} from "../plugins/opencode/scripts/lib/render.mjs";
 
 describe("renderStatus", () => {
   it("renders empty state", () => {
@@ -72,5 +74,30 @@ describe("renderResult header", () => {
     assert.ok(output.includes("- **OpenCode Session**: none"));
     assert.ok(output.includes("- **Files Changed**: none"));
     assert.ok(output.includes("(No output captured)"));
+  });
+});
+
+describe("report sections", () => {
+  const job = { id: "task-5", type: "task", status: "completed", elapsed: "1s", filesChanged: { files: ["a.js"], stat: null } };
+
+  it("builds the base report from header, output and changed-files sections", () => {
+    assert.deepEqual(listReportSections().map((s) => s.id), ["header", "output", "changed-files"]);
+    assert.match(renderResult(job, { rendered: "done" }), /^## Job: task-5\n\n[^#]+\n\n### Output\n\ndone\n\n### Changed Files\n\n- a\.js$/);
+  });
+
+  it("adds a pack section in order and leaves out sections that render nothing", () => {
+    registerReportSection({ id: "usage", order: 250, render: (j) => `### Usage\n\n- Steps: ${j.usage?.steps ?? 0}` });
+    registerReportSection({ id: "verify", order: 260, render: () => null });
+    try {
+      const output = renderResult({ ...job, usage: { steps: 3 } }, { rendered: "done" });
+      assert.match(output, /### Output\n\ndone\n\n### Usage\n\n- Steps: 3\n\n### Changed Files\n\n- a\.js$/);
+      registerReportSection({ id: "usage", order: 50, render: () => "first" });
+      assert.match(renderResult(job, null), /^first\n\n## Job: task-5/);
+    } finally {
+      unregisterReportSection("usage");
+      unregisterReportSection("verify");
+    }
+    assert.deepEqual(listReportSections().map((s) => s.id), ["header", "output", "changed-files"]);
+    assert.throws(() => registerReportSection({ id: "bad", render: () => "" }), /numeric order/);
   });
 });
