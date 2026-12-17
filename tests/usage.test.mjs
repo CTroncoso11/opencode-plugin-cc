@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { sumUsage, usageForSession, emptyUsage } from "../plugins/opencode/scripts/lib/usage.mjs";
+import { serveV2 } from "./v2-fixture.mjs";
 
 const step = (created, tokens, cost) => ({ type: "assistant", time: { created }, tokens, cost });
 const tokens = (input, output, read = 0, write = 0, reasoning = 0) => ({ input, output, reasoning, cache: { read, write } });
@@ -48,5 +49,16 @@ describe("usage", () => {
     const since = await usageForSession(client, "ses_1", 35);
     assert.equal(since.steps, 2);
     assert.deepEqual(requests.map((r) => r.cursor), [undefined, "second"], "older pages are not read");
+  });
+
+  it("reads the first page newest first and later pages by cursor alone", async (t) => {
+    const { client, calls, sessionID } = await serveV2(t);
+    await client.getMessagePage(sessionID, { limit: 5 });
+    await client.getMessagePage(sessionID, { limit: 5, cursor: "next-page" });
+    const [first, second] = calls.filter((c) => c.path.endsWith("/message"));
+    assert.equal(first.query.get("order"), "desc");
+    assert.equal(second.query.get("cursor"), "next-page");
+    assert.equal(second.query.has("order"), false);
+    assert.equal((await usageForSession(client, sessionID)).steps, 1);
   });
 });

@@ -157,7 +157,10 @@ export function createClient(baseUrl, opts = {}) {
     getSession: (sessionID) => native.session.get({ sessionID }, requestOptions()),
     abortSession: (sessionID) => native.session.interrupt({ sessionID, resume: false }, { signal: AbortSignal.timeout(10_000) }),
     getSessionDiff: (sessionID) => native.session.diff({ sessionID }, requestOptions()),
-    getMessagePage: (sessionID, options = {}) => native.message.list({ sessionID, order: "desc", ...options }, requestOptions()),
+    // A cursor carries its page order; the server rejects a cursor with an order.
+    getMessagePage: (sessionID, options = {}) => native.message.list({
+      sessionID, ...(options.cursor ? {} : { order: "desc" }), ...options,
+    }, requestOptions()),
     getMessages: async (sessionID, options = {}) => (await client.getMessagePage(sessionID, options)).data,
     listAgents: () => native.agent.list({ location }, requestOptions()),
     listProviders: () => native.provider.list({ location }, requestOptions()),
