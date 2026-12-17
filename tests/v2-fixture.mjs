@@ -24,7 +24,7 @@ export async function serveV2(t, {
   outcome = "succeeded", permission = false, active = false, stall = false, text = "Final V2 output",
   status = [{ file: "src/app.js", additions: 3, deletions: 1, status: "modified" }],
   base = { name: "main", ref: "refs/heads/main", source: "default" },
-  models = DEFAULT_MODELS, onPrompt = () => {},
+  models = DEFAULT_MODELS, onPrompt = () => {}, events = false, jobs = null, version = "2.0.26", providers = null, providerFailures = 0, diff = [{ file: "src/fixed.js", additions: 1, deletions: 0 }],
 } = {}) {
   const sessionID = "ses_fixture";
   const now = Date.now();
@@ -37,6 +37,10 @@ export async function serveV2(t, {
   let admitted = false;
   let commandAccepted = false;
   const calls = [];
+  const streams = new Set();
+  const emit = (event) => {
+    for (const stream of streams) stream.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
   const selected = { agent: "build", model: { providerID: "cfg", id: "agent-model" } };
   const assistant = (final) => ({
     id: final ? "msg_final" : "msg_tool", type: "assistant",
@@ -59,7 +63,11 @@ export async function serveV2(t, {
     };
     if (req.headers.authorization !== authorization) return json({ error: "unauthorized" }, 401);
     const path = url.pathname;
-    if (path === "/api/info") return json({ version: "2.0.26" });
+    if (path === "/api/info") return json({ version });
+    if (path === "/api/provider" && providers) {
+      if (providerFailures-- > 0) return json({ error: "starting" }, 503);
+      return json({ data: providers.map((id) => ({ id })) });
+    }
     if (path === "/api/agent") return json({ data: [{ id: "plan", model: { providerID: "cfg", id: "agent-model" } }] });
     if (path === "/api/session" && req.method === "POST") return json({ data: { ...session, ...body } });
     if (path === "/api/model") return models ? json({ data: models }) : json({ error: "unavailable" }, 500);
@@ -76,6 +84,7 @@ export async function serveV2(t, {
       if (!body.text || body.parts || body.agent || body.model) return json({ error: "invalid prompt" }, 400);
       admitted = true;
       await onPrompt(body.text);
+      setTimeout(() => emit({ type: "session.execution.succeeded", data: { sessionID } }), 200);
       return json({ data: { id: "msg_user", sessionID, time: { created: now }, type: "user", payload: { text: body.text }, delivery: body.delivery ?? "steer" } });
     }
     if (path === `/api/session/${sessionID}/command` && req.method === "POST") {
@@ -109,14 +118,22 @@ export async function serveV2(t, {
       if (url.searchParams.has("cursor") && url.searchParams.has("order")) return json({ error: "Cursor cannot be combined with order" }, 400);
       return json({ data: [assistant(true)], cursor: { next: null, previous: null } });
     }
-    if (path === `/api/session/${sessionID}/diff`) return json({ data: [{ file: "src/fixed.js", additions: 1, deletions: 0 }] });
+    if (path === `/api/session/${sessionID}/diff`) return json({ data: diff });
+    if (path === "/api/experimental/job" && jobs) return json({ data: jobs });
+    if (path === "/api/event" && events) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ type: "server.connected", data: {} })}\n\n`);
+      streams.add(res);
+      req.on("close", () => streams.delete(res));
+      return;
+    }
     return json({ error: `unknown route ${path}` }, 404);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   const headers = { authorization };
-  return { client: createClient(baseUrl, { directory: "/workspace", headers }), baseUrl, headers, calls, sessionID, now };
+  return { client: createClient(baseUrl, { directory: "/workspace", headers }), baseUrl, headers, calls, sessionID, now, emit };
 }
 
 /**

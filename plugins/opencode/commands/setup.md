@@ -35,3 +35,5 @@ Output rules:
 - Present the final setup output to the user.
 - If installation was skipped, present the original setup output.
 - If OpenCode is installed but no provider is configured, guide the user to open OpenCode and run `/connect` to sign in.
+- If `providersError` is set, the server did not answer the provider list (after one retry); show the error and suggest `doctor` instead of `/connect`.
+- If `versionWarning` is set, show it: the OpenCode server is newer than the bundled client, so tell the user to update the plugin.
