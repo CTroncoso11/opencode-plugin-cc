@@ -81,7 +81,8 @@ Add one line to `scripts/commands/index.mjs`, in alphabetical order inside the
   the exit code (0 completed, 1 failed or cancelled).
 - `schema.listOptions` are repeatable: `--file a --file b` gives
   `options.file = ["a", "b"]`. `schema.validators` is an optional list of
-  `(options, positional) => void` functions that may throw `usageError`.
+  `(options, positional, workspace) => void` functions that may throw
+  `usageError`; they run after the workspace is resolved.
 
 ### Extension folders
 
@@ -96,7 +97,8 @@ files.
 
 `extendOptions(command, { valueOptions, booleanOptions, listOptions, validate })`
 from `lib/args.mjs` adds flags to a subcommand without editing its schema.
-`validate(options, positional)` runs after parsing; throw `usageError` to reject.
+`validate(options, positional, workspace)` runs after parsing and workspace
+resolution; throw `usageError` to reject.
 
 ```js
 // lib/job-hooks/budget.mjs
@@ -221,14 +223,22 @@ in the repository. `worktree` below is `{ path, branch, base }`.
 `taskIsolation(workspace, { isolate, resumeSessionId })` returns the
 `{ id, worktree }` to spread into `createJobRecord` meta;
 `applyIsolatedJob(workspace, job, { keep })`, `discardIsolatedJob(workspace, job)`
-and `undoJob(workspace, job, { dryRun })` move or revert a job's changes. They
+(returns `{ files, leftover, state }`; after `apply --keep` or undo it removes
+only the leftover folder and branch) and `undoJob(workspace, job, { dryRun })`
+move or revert a job's changes. `recordStoppedJob(workspace, jobId)` saves the
+end state of a job stopped from outside (`cancel` calls it). They
 release the OpenCode server's hold on the worktree folder
 (`client.releaseDirectory`) before removing it, and keep
 `job.isolation = { state: "pending"|"applied"|"discarded"|"undone", files, stat, tree, patchFile, at }`
 up to date on every job that shares the worktree. In-place task runs also save
 `job.worktreeAfter` (the snapshot `undo` reverses to `worktreeBefore`),
-`job.editRules` and, when files changed outside the edit rules,
-`job.editViolations`.
+`job.editedFiles` (the files OpenCode's own steps changed, from the session's
+assistant `snapshot.files`; `null` when the server does not report them;
+`undo` reverts only these), `job.editRules` and, when files changed outside the
+edit rules, `job.editViolations`. Snapshot trees and commits are pinned under
+`refs/opencode/jobs/<jobId>/` so `git gc` keeps them; the refs are dropped on
+undo, discard, or when the job leaves the state. `retainJobsWhen(predicate)`
+(lib/state.mjs) keeps jobs with a pending worktree out of pruning.
 
 `runTask` runs OpenCode in `job.worktree.path` when the job record has a
 `worktree`, so `--isolate` only needs to create the worktree and save it on the

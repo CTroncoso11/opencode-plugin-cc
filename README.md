@@ -215,30 +215,51 @@ its restrictions; use `--fresh` when switching to writable work.
   copied into the worktree (commit them first if the task needs them). The
   report shows the diff and saves it as a patch file. Then `apply <task-id>`
   copies the changes into the repository's working tree (nothing is written if
-  any file conflicts; the index is never touched; `--keep` keeps the worktree)
-  and `discard <task-id>` removes the worktree and its branch. Resuming an
-  isolated task's session (`--resume-job`) works in the same worktree.
+  any file conflicts; the index is never touched; `--keep` keeps the worktree
+  folder so you can look at it or run it there, and a later `discard` or
+  `undo` removes it) and `discard <task-id>` removes the worktree and its
+  branch. Resuming an isolated task's session (`--resume-job`) works in the
+  same worktree until it is applied or discarded. A task whose worktree waits
+  for `apply` or `discard` is never pruned from the job list.
 - `undo <task-id>` (`/opencode:undo`) reverts a task's changes. For a task that
-  ran in the repository it reverses the change between the snapshots taken
-  before and after the task, so changes made before the task stay. If a file
-  changed again after the task, nothing is written and the file is named.
-  `--dry-run` only shows what would be reverted. For an isolated task, undo
-  discards the worktree, or, when the changes were already applied, reverses
-  them in the repository. Undo needs git; snapshot objects that `git gc` has
-  pruned cannot be restored.
-- Protected files: every writable task session denies edits to `.env` and
-  `.env.*`, lockfiles (`package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`,
-  `bun.lock`, `Cargo.lock`, `go.sum`, `poetry.lock`, `uv.lock` and others) and
-  the `migrations/` and `db/migrate/` folders, at any depth. The
+  ran in the repository it reverses, between the snapshots taken before and
+  after the task, only the files OpenCode itself changed (each OpenCode step
+  reports them). Changes made before the task stay, and so do files that you,
+  Claude or another job changed while it ran; undo lists them as left alone. A
+  file that both OpenCode and someone else changed during the run is reverted
+  as a whole. If a file changed again after the task, nothing is written and
+  the file is named. `--dry-run` only shows what would be reverted. A
+  cancelled task can be undone too: `cancel` saves its end snapshot. For an
+  isolated task, undo discards the worktree, or, when the changes were already
+  applied, reverses them in the repository and removes a kept worktree. Undo
+  needs git. The snapshots are kept under `refs/opencode/jobs/<task-id>/` so
+  `git gc` keeps them; the refs go away after undo, discard, or when the job
+  leaves the job list. Files that git ignores (for example a `.env` edited with
+  `--allow-protected`) are not in the snapshots: undo names them as not
+  restored.
+- Protected files: every writable task session denies edits to `.env*` (`.env`,
+  `.env.local`, `.envrc`, ...), lockfiles (`package-lock.json`, `yarn.lock`,
+  `pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`, `go.sum`, `poetry.lock`,
+  `uv.lock`, `Podfile.lock`, `mix.lock`, `Package.resolved`,
+  `gradle.lockfile` and others) and the `migrations/` and `db/migrate/`
+  folders, at any depth. The
   `protectedPaths` setting adds globs; an entry `!<glob>` removes a default
   (`config --set 'protectedPaths=["secrets/","!yarn.lock"]'`). `--allow-protected`
   lifts the rule for one task.
 - `--allow-path <glob>` (repeatable) lets the task edit only matching paths;
-  every other edit is denied. A glob without `/` matches at any depth (like
-  `.gitignore`), a folder or a glob that ends with `/` covers everything under
-  it, and `**/` means any number of folders: `--allow-path src/ --allow-path
-  'docs/**/*.md'`. Protected paths stay denied inside the allowed paths unless
-  `--allow-protected` is given.
+  every other edit is denied. Globs are wider than shell globs:
+  - `*` matches any text, `/` included, so `src/*.ts` also allows
+    `src/a/b.ts`; `**/` means any number of folders.
+  - A glob without `/` matches at any depth (like `.gitignore`):
+    `--allow-path README.md` also allows `docs/README.md`, and `src` also
+    allows `lib/src/x`. Start it with `./` (`./README.md`, `./src/`) to
+    anchor it at the repository root; an absolute path is anchored too.
+  - A folder, or a glob that ends with `/`, covers everything under it.
+
+  Quote each glob so the shell does not expand it: `--allow-path ./src/
+  --allow-path 'docs/**/*.md'`. An absolute path outside the repository is
+  rejected before the task starts. Protected paths stay denied inside the
+  allowed paths unless `--allow-protected` is given.
 - These rules are OpenCode session permissions for its file edit tools
   (`write`, `edit`, `patch`). Shell commands are not limited by them, so the
   report lists files that changed outside the rules under **Edit Rules**.
@@ -246,7 +267,10 @@ its restrictions; use `--fresh` when switching to writable work.
   keys, AWS, GitHub, GitLab, OpenAI-style, Anthropic, Stripe, Slack, Google,
   npm, Hugging Face and SendGrid keys, JSON Web Tokens, passwords in URLs and
   `api_key=`/`password=` style assignments. A match stops the task with exit
-  code 3 and a message that names the kind and line (the value is masked).
+  code 3 and a message that names the kind and line (the value is masked: at
+  most its first 2 characters are shown). A URL password is not reported when
+  the host is local (`localhost`, `127.x.x.x`, `[::1]`, `0.0.0.0`,
+  `host.docker.internal`) or the password equals the user name.
   Pass `--allow-secrets` to send it anyway.
 
 Enable the optional Stop review gate with `/opencode:setup --enable-review-gate`.

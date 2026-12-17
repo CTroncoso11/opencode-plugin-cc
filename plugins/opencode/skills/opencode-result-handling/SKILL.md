@@ -14,7 +14,7 @@ Safety sections appear when they apply:
 
 - `### Edit Rules`: the `--allow-path` globs, `--allow-protected`, and a warning with the files that changed outside the rules (shell commands are not limited by edit rules). Point such files out to the user.
 - `### Isolated Worktree`: branch, path, state (`pending`, `applied`, `discarded`, `undone`), the saved patch file and, while pending, the diff. A pending worktree waits for `apply <task-id>` or `discard <task-id>`; ask the user which one.
-- `### Undone`: the files that `undo` reverted.
+- `### Undone`: the files that `undo` reverted, and the files it left alone because others changed them while the task ran.
 
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 

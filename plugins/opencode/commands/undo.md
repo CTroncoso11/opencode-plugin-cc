@@ -21,6 +21,6 @@ Replace `<repo>` with the absolute path of the repository the user is working in
 
 Return the output verbatim. If no task ID was given, tell the user to pass one (see `/opencode:status`) and run nothing.
 
-- `undo <task-id>` reverts what the task changed in the repository, keeping changes made before it. For an isolated task (`--isolate`) it discards the worktree, or reverses the changes if they were already applied. `--dry-run` only lists the files.
-- `apply <task-id>` copies an isolated task's changes into the repository's working tree; `--keep` keeps its worktree. `discard <task-id>` removes the worktree and its branch.
+- `undo <task-id>` reverts the files OpenCode changed in the repository during the task, also after `cancel`. Changes made before the task, and files others changed while it ran, stay (they are listed as left alone). For an isolated task (`--isolate`) it discards the worktree, or reverses the changes if they were already applied. `--dry-run` only lists the files.
+- `apply <task-id>` copies an isolated task's changes into the repository's working tree; `--keep` keeps its worktree folder to look at. `discard <task-id>` removes the worktree and its branch; after `apply --keep` it removes only the kept folder and branch, and the applied changes stay.
 - Exit 1 with a list of files means a conflict: those files changed after the task, and nothing was written. Show the list and stop; do not edit the files to force it.

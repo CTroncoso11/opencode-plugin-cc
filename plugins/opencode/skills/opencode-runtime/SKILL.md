@@ -38,7 +38,7 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 - Map `--resume` to `--resume-last`. Pass `--resume-job <task-id>` unchanged; it continues that one task's session. For `--fresh`, omit both.
 - Writable work is the default (`build` agent). For read-only work, select `--agent plan` (the companion enforces read-only permissions for this selection). Resolve a conflicting explicit agent selection with the user before dispatch.
 - Foreground (`--wait`) is the default. `--background` selects a Claude background Bash waiter, not a Claude subagent.
-- Pass the safety flags the user gives unchanged: `--isolate` (run in a new git worktree on branch `opencode/<task-id>`; the repository stays untouched), `--allow-path <glob>` once per glob (edits elsewhere are denied), `--allow-protected` (permit edits to `.env*`, lockfiles, migrations and the `protectedPaths` setting, which are denied by default) and `--allow-secrets`. Never add `--allow-secrets` or `--allow-protected` yourself.
+- Pass the safety flags the user gives unchanged: `--isolate` (run in a new git worktree on branch `opencode/<task-id>`; the repository stays untouched), `--allow-path '<glob>'` once per glob, each in single quotes so the shell does not expand it (edits elsewhere are denied; `*` also matches `/`, a glob without `/` matches at any depth, and a leading `./` anchors it at the repository root), `--allow-protected` (permit edits to `.env*`, lockfiles, migrations and the `protectedPaths` setting, which are denied by default) and `--allow-secrets`. Never add `--allow-secrets` or `--allow-protected` yourself.
 
 ## Safety
 
@@ -50,8 +50,8 @@ If `available: true`, ask once whether to continue the current OpenCode session 
   sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" discard <task-id> --cwd "<repo>"
   ```
 
-  `apply` writes nothing when a file conflicts (exit 1, the files are listed); `--keep` keeps the worktree.
-- `undo <task-id> [--dry-run]` reverts a finished task's changes (or discards an isolated task's worktree). It exits with 1 and writes nothing when a file changed after the task. Run it only when the user asks.
+  `apply` writes nothing when a file conflicts (exit 1, the files are listed); `--keep` keeps the worktree folder to look at, and a later `discard` or `undo` removes it.
+- `undo <task-id> [--dry-run]` reverts the files OpenCode changed in a finished or cancelled task (or discards an isolated task's worktree). Files that others changed while the task ran are left alone and listed. It exits with 1 and writes nothing when a file changed after the task. Run it only when the user asks.
 
 ## Dispatch once
 
