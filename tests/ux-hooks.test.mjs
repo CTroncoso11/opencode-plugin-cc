@@ -1,0 +1,98 @@
+import { describe, it, before, after, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+
+let dataDir;
+let workspace;
+let lib;
+let serveV2;
+let notifier;
+const sent = [];
+
+const ENV_KEYS = [
+  "OPENCODE_COMPANION_DATA", "OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME",
+  "OPENCODE_COMPLETION_POLL_MS", "OPENCODE_PROMPT_TIMEOUT_MS",
+];
+const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+
+before(async () => {
+  dataDir = createTmpDir("opencode-ux-hooks");
+  workspace = createTmpDir("ux-hooks-workspace");
+  process.env.OPENCODE_COMPANION_DATA = dataDir;
+  process.env.OPENCODE_SERVER_PASSWORD = "fixture";
+  process.env.OPENCODE_SERVER_USERNAME = "opencode";
+  process.env.OPENCODE_COMPLETION_POLL_MS = "10";
+  process.env.OPENCODE_PROMPT_TIMEOUT_MS = "5000";
+  ({ serveV2 } = await import("./v2-fixture.mjs"));
+  await import("../plugins/opencode/scripts/lib/job-hooks/ux.mjs");
+  ({ notifier } = await import("../plugins/opencode/scripts/lib/notify.mjs"));
+  notifier.send = (title, body) => { sent.push({ title, body }); return true; };
+  lib = {
+    ...await import("../plugins/opencode/scripts/lib/task-runner.mjs"),
+    ...await import("../plugins/opencode/scripts/lib/tracked-jobs.mjs"),
+    ...await import("../plugins/opencode/scripts/lib/job-control.mjs"),
+    ...await import("../plugins/opencode/scripts/lib/config.mjs"),
+  };
+});
+
+after(() => {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  cleanupTmpDir(dataDir);
+  cleanupTmpDir(workspace);
+});
+
+afterEach(() => {
+  sent.length = 0;
+});
+
+async function runFixtureTask(t, flags = {}, fixture = {}) {
+  const server = await serveV2(t, fixture);
+  process.env.OPENCODE_SERVER_URL = server.baseUrl;
+  const request = { taskText: "Do it", agentName: "build", isWrite: true, resumeSessionId: null, model: null, flags };
+  const job = lib.createJobRecord(workspace, "task", { request });
+  const error = await lib.runTask(workspace, job.id, request).then(() => null, (err) => err);
+  return { job: lib.findJob(workspace, job.id), error };
+}
+
+describe("ux job hook", () => {
+  it("notifies with --notify, naming the job and its title", async (t) => {
+    const { job, error } = await runFixtureTask(t, { notify: true, title: "Fix it" });
+    assert.equal(error, null);
+    assert.equal(job.title, "Fix it");
+    assert.deepEqual(sent, [{ title: "OpenCode job completed", body: `Fix it (${job.id})` }]);
+  });
+
+  it("does not notify without --notify or the notify setting", async (t) => {
+    await runFixtureTask(t);
+    assert.deepEqual(sent, []);
+  });
+
+  it("the notify setting turns it on, and a failure says why", async (t) => {
+    lib.setConfigValue(workspace, "notify", true);
+    t.after(() => lib.setConfigValue(workspace, "notify", undefined));
+    const { job, error } = await runFixtureTask(t, {}, { outcome: "failed" });
+    assert.ok(error);
+    assert.equal(job.status, "failed");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].title, "OpenCode job failed");
+    assert.match(sent[0].body, new RegExp(`^task \\(${job.id}\\): `));
+  });
+
+  it("a notifier error never fails the job", async (t) => {
+    const original = notifier.send;
+    notifier.send = () => { throw new Error("no display"); };
+    t.after(() => { notifier.send = original; });
+    const { job, error } = await runFixtureTask(t, { notify: true });
+    assert.equal(error, null);
+    assert.equal(job.status, "completed");
+  });
+
+  it("records the parent of a resumed session", async (t) => {
+    const { job: parent } = await runFixtureTask(t);
+    const { job } = await runFixtureTask(t, { "resume-job": parent.id });
+    assert.equal(job.parentJobId, parent.id);
+  });
+});

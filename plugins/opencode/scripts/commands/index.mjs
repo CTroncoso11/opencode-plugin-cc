@@ -24,6 +24,9 @@ export const COMMANDS = {
   doctor: await import("./doctor.mjs"),
   config: await import("./config.mjs"),
   // v3 commands (alphabetical)
+  followup: await import("./followup.mjs"),
+  statusline: await import("./statusline.mjs"),
+  "sync-rules": await import("./sync-rules.mjs"),
 };
 
 /**

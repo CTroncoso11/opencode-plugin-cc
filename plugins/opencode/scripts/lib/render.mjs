@@ -1,18 +1,32 @@
 // Output rendering for the OpenCode companion.
 
+import { jobTitle } from "./job-filters.mjs";
+
+/**
+ * The job's title and, when asked, its workspace, for a status line.
+ * @param {object} job
+ * @param {boolean} showWorkspace
+ * @returns {string}
+ */
+function jobLabel(job, showWorkspace) {
+  const title = jobTitle(job);
+  return `${title ? ` "${title}"` : ""}${showWorkspace && job.workspace ? ` [${job.workspace}]` : ""}`;
+}
+
 /**
  * Render a status snapshot as human-readable text.
  * @param {{ running: object[], latestFinished: object|null, recent: object[] }} snapshot
+ * @param {{ showWorkspace?: boolean, emptyMessage?: string }} [options]
  * @returns {string}
  */
-export function renderStatus(snapshot) {
+export function renderStatus(snapshot, { showWorkspace = false, emptyMessage = "No OpenCode jobs found for this workspace." } = {}) {
   const lines = [];
 
   if (snapshot.running.length > 0) {
     lines.push("## Running Jobs\n");
     for (const job of snapshot.running) {
       const phase = job.breadcrumb || job.phase || "running";
-      lines.push(`- **${job.id}** (${job.type}) — ${phase} — ${job.elapsed ?? "just started"}`);
+      lines.push(`- **${job.id}** (${job.type})${jobLabel(job, showWorkspace)} — ${phase} — ${job.elapsed ?? "just started"}`);
       if (!job.breadcrumb && job.progressPreview) {
         lines.push(`  > ${job.progressPreview.split("\n").join("\n  > ")}`);
       }
@@ -23,7 +37,7 @@ export function renderStatus(snapshot) {
   if (snapshot.latestFinished) {
     lines.push("## Latest Finished\n");
     const j = snapshot.latestFinished;
-    lines.push(`- **${j.id}** (${j.type}) — ${j.status} — ${j.elapsed}`);
+    lines.push(`- **${j.id}** (${j.type})${jobLabel(j, showWorkspace)} — ${j.status} — ${j.elapsed}`);
     if (j.errorMessage) {
       lines.push(`  Error: ${j.errorMessage}`);
     }
@@ -33,13 +47,13 @@ export function renderStatus(snapshot) {
   if (snapshot.recent.length > 1) {
     lines.push("## Recent Jobs\n");
     for (const j of snapshot.recent.slice(1)) {
-      lines.push(`- **${j.id}** (${j.type}) — ${j.status} — ${j.elapsed}`);
+      lines.push(`- **${j.id}** (${j.type})${jobLabel(j, showWorkspace)} — ${j.status} — ${j.elapsed}`);
     }
     lines.push("");
   }
 
   if (lines.length === 0) {
-    lines.push("No OpenCode jobs found for this workspace.");
+    lines.push(emptyMessage);
   }
 
   return lines.join("\n");
