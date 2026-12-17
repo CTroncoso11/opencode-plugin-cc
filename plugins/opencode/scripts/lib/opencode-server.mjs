@@ -157,6 +157,9 @@ export function createClient(baseUrl, opts = {}) {
     getSession: (sessionID) => native.session.get({ sessionID }, requestOptions()),
     abortSession: (sessionID) => native.session.interrupt({ sessionID, resume: false }, { signal: AbortSignal.timeout(10_000) }),
     getSessionDiff: (sessionID) => native.session.diff({ sessionID }, requestOptions()),
+    // The server keeps a directory it served open (on Windows it cannot be
+    // deleted) until the location is evicted.
+    releaseDirectory: (directory) => native.debug.location.evict({ location: { directory } }, requestOptions()),
     // A cursor carries its page order; the server rejects a cursor with an order.
     getMessagePage: (sessionID, options = {}) => native.message.list({
       sessionID, ...(options.cursor ? {} : { order: "desc" }), ...options,

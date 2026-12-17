@@ -6,6 +6,7 @@ import path from "node:path";
 import { runCommand } from "./process.mjs";
 import { snapshotWorktree, diffSnapshots } from "./git.mjs";
 import { stateRoot } from "./state.mjs";
+import { connect } from "./opencode-server.mjs";
 
 /**
  * @typedef {{ path: string, branch: string, base: string }} JobWorktree
@@ -108,14 +109,28 @@ export async function applyJobWorktree(repo, worktree) {
 }
 
 /**
+ * Ask a running OpenCode server to let go of a directory it worked in.
+ * @param {string} directory
+ */
+async function releaseDirectory(directory) {
+  try {
+    const client = await connect({ start: false });
+    await client.releaseDirectory(directory);
+  } catch {
+    // No server, or it never opened the directory.
+  }
+}
+
+/**
  * Remove the job's worktree and its branch. Missing pieces are ignored.
  * @param {string} repo
  * @param {JobWorktree} worktree
  * @returns {Promise<void>}
  */
 export async function discardJobWorktree(repo, worktree) {
+  if (fs.existsSync(worktree.path)) await releaseDirectory(worktree.path);
   await runCommand("git", ["worktree", "remove", "--force", worktree.path], { cwd: repo });
-  fs.rmSync(worktree.path, { recursive: true, force: true });
+  fs.rmSync(worktree.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   await runCommand("git", ["worktree", "prune"], { cwd: repo });
   if (worktree.branch) await runCommand("git", ["branch", "-D", worktree.branch], { cwd: repo });
 }

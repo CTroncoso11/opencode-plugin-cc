@@ -228,7 +228,7 @@ export function resolveCancelableJob(jobs, ref) {
  * @param {number} ms
  * @returns {string}
  */
-function formatDuration(ms) {
+export function formatDuration(ms) {
   if (ms < 1000) return `${ms}ms`;
   const s = Math.floor(ms / 1000);
   if (s < 60) return `${s}s`;

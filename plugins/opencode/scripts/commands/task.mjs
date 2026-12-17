@@ -1,19 +1,12 @@
-import path from "node:path";
-import process from "node:process";
-import fs from "node:fs";
-
 import { readPrompt } from "../lib/args.mjs";
 import { EXIT, usageError } from "../lib/errors.mjs";
 import { commandContext, connectChecked, printJobReport, requireJob } from "../lib/cli.mjs";
 import { configuredModel } from "../lib/config.mjs";
-import { spawnDetached } from "../lib/process.mjs";
-import { loadState, upsertJob, jobLogPath } from "../lib/state.mjs";
+import { startTaskWorker } from "../lib/task-launch.mjs";
+import { loadState } from "../lib/state.mjs";
 import { isActiveJob, latestTaskSession } from "../lib/job-control.mjs";
 import { createJobRecord, getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { runTask } from "../lib/task-runner.mjs";
-
-const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "../..");
-const COMPANION_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "opencode-companion.mjs");
 
 export const schema = {
   valueOptions: ["model", "agent", "prompt-file", "resume-job"],
@@ -45,19 +38,7 @@ export async function run(argv) {
   const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request });
 
   if (options.background) {
-    const logFile = jobLogPath(workspace, job.id);
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    // The worker reads the prompt from the job record, so the prompt never
-    // passes through a command line.
-    const child = spawnDetached(process.execPath, [COMPANION_SCRIPT, "task-worker", "--job-id", job.id, "--cwd", workspace], {
-      cwd: workspace,
-      logFile,
-    });
-    // Recorded before the worker's first write, so cancel can stop a queued worker.
-    upsertJob(workspace, { id: job.id, status: "queued", phase: "queued", logFile, pid: child.pid });
-    child.once("error", (err) => {
-      upsertJob(workspace, { id: job.id, status: "failed", completedAt: new Date().toISOString(), errorMessage: `Worker did not start: ${err.message}` });
-    });
+    startTaskWorker(workspace, job.id);
     console.log(`OpenCode task started in background: ${job.id}`);
     console.log(`Workspace: ${workspace}`);
     return EXIT.OK;
