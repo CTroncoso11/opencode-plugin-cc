@@ -30,7 +30,7 @@ The prompt you receive has routing controls and task text.
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
   `ERROR: <your agent name> needs the target folder: put --cwd <absolute path> in the prompt.`
-- Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the saved default (`config --set-model`) or the OpenCode agent's model.
+- Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the `commandModels` setting, the saved default (`config --set-model`) or the OpenCode agent's model. A `--model` the user gives may be a provider/model or a profile name; pass it unchanged.
 - If the task text is empty after you remove the controls, return `ERROR: <your agent name> got no task text.`
 
 ## Step 1: start the job

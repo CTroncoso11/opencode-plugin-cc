@@ -1,0 +1,353 @@
+# v3 contract
+
+This file is the shared contract for the v3 feature packs. Every pack builds on
+the modules below. Follow the names exactly, so the pack branches merge with few
+conflicts. All paths are relative to `plugins/opencode/`.
+
+## Rules for packs
+
+- Put new code in new files. Edit a shared file only where this contract says
+  so, and keep the edit small.
+- Plain JavaScript ESM (`.mjs`), Node 22+ or Bun 1.4+. No new runtime
+  dependencies unless they are truly needed.
+- Reuse the lib helpers. When two places need the same logic, put it in a lib
+  module.
+- Do not rewrite the base report renderer, the dispatcher or the task runner.
+  Use report sections, job hooks and `extendOptions` instead.
+- Keep the docs in sync: `commands/*.md`, `skills/*/SKILL.md`
+  (`opencode-runtime`, `opencode-result-handling`, `opencode-forwarding`),
+  `agents/*.md` and `README.md`.
+- Tests: `node --test tests/*.test.mjs` from the repository root. Use
+  `tests/v2-fixture.mjs` (`serveV2`, `cli`) and `tests/helpers.mjs`.
+
+## Code layout
+
+```
+scripts/
+  opencode-companion.mjs     thin dispatcher (do not edit)
+  commands/
+    index.mjs                registry: one line per subcommand
+    <name>.mjs               one subcommand: export schema, export run(argv)
+  lib/
+    args.mjs                 parseArgs, readPrompt, extendOptions, commandSchema
+    cli.mjs                  commandContext, connectChecked, printJobReport, requireJob, commandName
+    config.mjs               settings: getConfig, setConfigValue, configuredModel
+    usage.mjs                usageForSession, sumUsage
+    worktree.mjs             createJobWorktree, diffJobWorktree, applyJobWorktree, discardJobWorktree
+    render.mjs               registerReportSection, renderResult, renderStatus
+    job-hooks.mjs            registerJobHook, createJobContext, runJobHooks
+    task-runner.mjs          runTask (calls the job hooks)
+    tracked-jobs.mjs         createJobRecord, runTrackedJob, recordOutcome
+    job-control.mjs          findJob, locateJob, enrichJob, toJobView, ...
+    auto-heal.mjs            healJobs, addBreadcrumbs, autoHealJobs, ...
+    state.mjs                loadState, updateState, upsertJob, JOB_FIELD_DEFAULTS, ...
+    report-sections/<pack>.mjs   pack report sections (loaded automatically)
+    job-hooks/<pack>.mjs         pack job hooks and option extensions (loaded automatically)
+```
+
+### A subcommand
+
+```js
+// scripts/commands/cost.mjs
+import { commandContext } from "../lib/cli.mjs";
+
+export const schema = {
+  valueOptions: ["limit"],
+  booleanOptions: ["json", "all"],
+  listOptions: [],
+};
+
+export async function run(argv) {
+  const { options, positional, workspace } = await commandContext(argv, schema);
+  // ...
+  return 0; // or undefined for 0; use EXIT from lib/errors.mjs
+}
+```
+
+Add one line to `scripts/commands/index.mjs`, in alphabetical order inside the
+`// v3 commands (alphabetical)` block:
+
+```js
+  cost: await import("./cost.mjs"),
+```
+
+- `--cwd` / `--workspace` work on every subcommand; `commandContext` resolves
+  the workspace (the git root).
+- Throw `usageError(message)` (exit 3) or `new CompanionError(message, EXIT.X)`
+  from `lib/errors.mjs`. The dispatcher prints one line:
+  `opencode-companion <name>: <message>`.
+- `commandName()` (lib/cli.mjs) returns the running subcommand's name.
+- `printJobReport(workspace, jobId)` prints the standard report and returns
+  the exit code (0 completed, 1 failed or cancelled).
+- `schema.listOptions` are repeatable: `--file a --file b` gives
+  `options.file = ["a", "b"]`. `schema.validators` is an optional list of
+  `(options, positional) => void` functions that may throw `usageError`.
+
+### Extension folders
+
+Before a subcommand runs, the dispatcher imports every `.mjs` file in
+`lib/report-sections/` and then in `lib/job-hooks/`, in file-name order. A pack
+registers its sections, hooks and extra flags there, so it does not edit the
+registry, the renderer or the task runner. Name the file after the pack, for
+example `lib/job-hooks/budget.mjs`. Do not import `commands/index.mjs` from these
+files.
+
+### Flags on an existing subcommand
+
+`extendOptions(command, { valueOptions, booleanOptions, listOptions, validate })`
+from `lib/args.mjs` adds flags to a subcommand without editing its schema.
+`validate(options, positional)` runs after parsing; throw `usageError` to reject.
+
+```js
+// lib/job-hooks/budget.mjs
+import { extendOptions } from "../args.mjs";
+import { usageError } from "../errors.mjs";
+
+extendOptions("task", {
+  valueOptions: ["max-cost"],
+  validate: (options) => {
+    if (options["max-cost"] !== undefined && !(Number(options["max-cost"]) > 0)) {
+      throw usageError("--max-cost needs an amount in USD greater than 0.");
+    }
+  },
+});
+```
+
+`task` saves every parsed option in the job's request as `request.flags`. A
+background worker reads the request from the job record, so hooks see the same
+flags in both modes as `ctx.options.flags`.
+
+## lib/config.mjs
+
+Global settings live in `<plugin data dir>/config.json`. Workspace overrides
+live in the workspace state (`state.settings`). `getConfig(workspace)` merges
+defaults, then global values, then the workspace's overrides. Objects merge key
+by key; lists and plain values replace.
+
+| Setting | Type | Default |
+| --- | --- | --- |
+| `defaultModel` | model or profile name | `null` |
+| `profiles` | `{ name: "provider/model[#variant]" }` | `{}` |
+| `commandModels` | `{ task, review, gate, verify }`, each a model or profile name | `{}` |
+| `escalate` | list of profile names | `[]` |
+| `budgets` | `{ dailyUSD, perJobUSD }`, USD numbers >= 0 | `{}` |
+| `limits` | `{ maxFiles, maxLines, maxSteps, timeoutMs }`, whole numbers >= 0 | `{}` |
+| `protectedPaths` | list of globs | `[]` |
+| `gate` | `{ model, skipUnchanged: boolean }` | `{ skipUnchanged: true }` |
+| `reportMode` | `"full"` or `"summary"` | `"full"` |
+| `notify` | boolean | `false` |
+| `retention` | `{ days, maxJobs }`, whole numbers >= 0 | `{ maxJobs: 50 }` |
+| `crossReview` | boolean | `false` |
+| `recipes` | `{ name: { prompt, model?, agent? } }`; `prompt` is required | `{}` |
+
+Names (profiles, recipes, agents) are letters, digits, `.`, `_` and `-`. A bare
+model value (no `/`) must name a profile.
+
+API:
+
+- `getConfig(workspace?)` - merged settings. Without a workspace: defaults
+  plus global values.
+- `getScopeConfig(scope)` - the values stored in one scope, without defaults.
+- `setConfigValue(scope, keyPath, value)` - `scope` is `"global"`
+  (`GLOBAL_SCOPE`) or a workspace path. `keyPath` is `"budgets.dailyUSD"` or
+  `["budgets", "dailyUSD"]`. `value === undefined` removes the key. The whole
+  scope is validated before it is written; a bad value throws `usageError`
+  (exit 3) and nothing is saved. Returns the scope's stored values.
+- `parseConfigValue(keyPath, text)` - turns command-line text into a typed value
+  (JSON for numbers, booleans, lists and objects; a list also accepts
+  comma-separated words).
+- `settingSchema(keyPath)`, `validateConfig(settings, profiles)`,
+  `CONFIG_SCHEMA`, `CONFIG_DEFAULTS`.
+- `resolveProfile(ref, profiles)` - `{ model, profile }`; a profile name becomes
+  its model, anything else is returned as given.
+- `configuredModel(explicit, { workspace, command })` - `{ model, source,
+  profile }`. Order: `--model`, `OPENCODE_PLUGIN_MODEL`,
+  `commandModels[command]`, `defaultModel`, then the agent's model
+  (`model` undefined). Each step may be a profile name. `source` is
+  `"--model"`, `"OPENCODE_PLUGIN_MODEL"`, `"config commandModels.<command>"`,
+  `"config"` or `"agent default"`.
+
+The 2.x `model` key in `config.json` is read as `defaultModel` and moved there
+on the next global write.
+
+CLI (`config` subcommand): `--set <key>=<value>`, `--unset <key>`,
+`--set-model <model|profile>`, `--unset-model`, `--scope global|workspace`
+(default global), `--json`. Only one change per call. `config --json` adds
+`settings` (merged) and `overrides: { global, workspace }`. The text output
+lists the stored values of each scope.
+
+## lib/usage.mjs
+
+- `usageForSession(client, sessionID, sinceMs = 0)` returns
+
+  ```js
+  { tokens: { input, output, reasoning, cacheRead, cacheWrite }, costUSD, steps, cacheHitRatio }
+  ```
+
+  It pages through `client.getMessagePage(sessionID, { limit, cursor })` newest
+  first and counts messages created at or after `sinceMs` (server clock).
+  Assistant messages and compactions add tokens and cost; each assistant message
+  is one step. `cacheHitRatio = cacheRead / (input + cacheRead + cacheWrite)`,
+  or `null` with no prompt tokens.
+- `sumUsage(messages)` and `emptyUsage()` for the same totals from a list.
+
+Every finished task and review saves this in `job.usage` (`null` when the
+server cannot be read). A resumed task counts only its own run.
+
+## lib/worktree.mjs
+
+Worktrees live in the plugin data dir (`<state root>/worktrees/<jobId>`), never
+in the repository. `worktree` below is `{ path, branch, base }`.
+
+- `createJobWorktree(repo, jobId, base = "HEAD")` - a new branch
+  `opencode/<jobId>` checked out at `base`. Returns `{ path, branch, base }`;
+  `base` is the commit id. Uncommitted changes in `repo` are not copied.
+- `diffJobWorktree(repo, worktree)` - `{ files, stat, patch, tree }`: every
+  change in the worktree since `base`, committed or not, untracked files
+  included. `patch` is a binary-safe `git diff`.
+- `applyJobWorktree(repo, worktree)` - applies the changes to the repository's
+  working tree. Returns `{ applied, files, conflicts }`. The whole patch is
+  checked first: on any conflict nothing is written and `conflicts` lists the
+  files. The index is never touched.
+- `discardJobWorktree(repo, worktree)` - removes the worktree and its branch;
+  missing pieces are ignored.
+- `jobWorktreePath(repo, jobId)`, `parseApplyConflicts(stderr)`.
+
+`runTask` runs OpenCode in `job.worktree.path` when the job record has a
+`worktree`, so `--isolate` only needs to create the worktree and save it on the
+job before the run starts.
+
+## lib/render.mjs: report sections
+
+`renderResult(job, resultData)` joins the registered sections in ascending
+`order`, separated by one blank line. A section that returns `null` or `""` is
+left out.
+
+- `registerReportSection({ id, order, render(job, resultData) -> string|null })`
+  adds a section, or replaces the section with the same `id`.
+- `unregisterReportSection(id)`, `listReportSections()`.
+
+| id | order | content |
+| --- | --- | --- |
+| `header` | 100 | `## Job: <id>` and the field list |
+| `output` | 200 | `### Output` or `### Error` |
+| `changed-files` | 300 | `### Changed Files` |
+
+Use orders between the base sections, for example 150 for header extras, 250
+for usage, cost, limits and verify, 350 and up for footers. Read data from the
+job record (`job.usage`, `job.verify`, ...). `reportMode: "summary"` belongs to
+a section or a wrapper in the pack's own module; do not edit the base sections.
+
+## lib/job-hooks.mjs: task lifecycle hooks
+
+`registerJobHook({ id, onBeforePrompt?, onProgress?, onAfterRun? })` adds a
+hook, or replaces the hook with the same `id`. Hooks run in registration order
+and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
+
+`runTask` calls them for every `task` run (foreground and background):
+
+1. connect, snapshot, create or resume the session, then build `ctx`;
+2. `onBeforePrompt(ctx)` - may change `ctx.prompt` or call `ctx.abort`;
+3. the prompt is sent; `onProgress(ctx, snapshot)` runs after every poll that is
+   not final (about every `OPENCODE_COMPLETION_POLL_MS`, 5 s by default).
+   `snapshot` is `{ terminal, outcome, message, text, finish, error, lastUpdatedAt }`;
+4. the outcome is recorded (`filesChanged`, `model`, `agent`, `usage`);
+5. `onAfterRun(ctx, { ok: true, text, response })`; a hook may change
+   `result.text`, which becomes the report output. When the run fails after
+   the session exists, `onAfterRun(ctx, { ok: false, error })` is called once
+   and its own errors are ignored.
+
+`ctx`:
+
+| field | meaning |
+| --- | --- |
+| `job` | the job record when the run started (`ctx.update` keeps it current) |
+| `workspace` | the workspace that owns the job state |
+| `directory` | where OpenCode works: `job.worktree.path`, or the workspace |
+| `client` | the connected client from `lib/opencode-server.mjs` |
+| `sessionId` | the OpenCode session |
+| `options` | the task request: `taskText`, `agentName`, `isWrite`, `model`, `resumeSessionId`, `flags` |
+| `prompt` | the text that will be sent |
+| `signal` | an `AbortSignal`, aborted by `abort` |
+| `stopReason` | set by `abort` |
+| `abort(reason)` | stops the run: saves `job.stopReason`, interrupts the session, and the job fails with `reason` as its error. The first reason wins. |
+| `update(fields)` | saves fields on the job record |
+| `log(message)` | appends to the job log |
+
+A hook that throws fails the job with that error. Hooks for side effects that
+must never fail a job (notify, audit) must catch their own errors.
+
+## Job record fields
+
+`createJobRecord` starts every new job with these fields
+(`JOB_FIELD_DEFAULTS` in `lib/state.mjs`). Readers must accept `null`, and older
+records without the fields.
+
+| field | type | written by |
+| --- | --- | --- |
+| `title` | string or null | `--title`, or a derived title |
+| `usage` | `usageForSession` result or null | `recordOutcome` (every finished job) |
+| `limits` | `{ maxCostUSD?, maxSteps?, maxFiles?, maxLines?, timeoutMs? }` or null | watchdog flags and `limits` settings |
+| `stopReason` | string or null | `ctx.abort(reason)` |
+| `worktree` | `{ path, branch, base }` or null | `--isolate` |
+| `verify` | `{ cmd, passed, attempts, output }` or null | `--verify` |
+| `inbox` | list | questions waiting for `answer` |
+| `parentJobId` | string or null | `followup`, `fanout`, `best-of`, escalation |
+| `recipe` | string or null | `--recipe` |
+| `files` | list of paths | `--file` |
+
+`status --json` (`toJobView`) has a fixed key list that a test checks. Adding a
+key there is a schema change: bump `STATUS_SCHEMA_VERSION` in
+`commands/status.mjs` and update `skills/opencode-result-handling/SKILL.md`.
+
+## Names
+
+Flags (exact names):
+
+| flag | value | intended use |
+| --- | --- | --- |
+| `--max-cost` | USD | stop a task when its cost passes this |
+| `--max-steps` | count | stop after this many assistant steps |
+| `--max-files` | count | stop when more files changed |
+| `--max-lines` | count | stop when more lines changed |
+| `--timeout` | duration | stop a task that runs longer |
+| `--escalate` | boolean or profile list | retry a failed task with the next profile in `escalate` |
+| `--summary` | boolean | short report (`reportMode: "summary"` for one call) |
+| `--isolate` | boolean | run the task in a job worktree |
+| `--plan-first` | boolean | plan with the plan agent before building |
+| `--allow-path` | glob, repeatable | paths the task may edit |
+| `--allow-protected` | boolean | permit edits to `protectedPaths` |
+| `--allow-secrets` | boolean | permit content that looks like secrets |
+| `--verify` | command | run after the task; the job fails when it fails |
+| `--verify-retries` | count | send the failure back and retry |
+| `--notify` | boolean | notify when the job ends |
+| `--file` | path, repeatable | attach a file to the prompt |
+| `--title` | text | job title |
+| `--recipe` | name | start from a saved recipe |
+| `--focus` | text | review focus |
+| `--adversarial` | boolean | adversarial review |
+| `--no-cache` | boolean | do not reuse a cached result |
+| `--all` | boolean | every job or workspace, not only this session's |
+| `--status` | job status | filter jobs by status |
+| `--limit` | count | how many jobs to list |
+
+`--model` also accepts a profile name (`configuredModel` resolves it).
+
+Subcommands (exact names): `cost`, `prune`, `apply`, `discard`, `undo`,
+`approve`, `followup`, `models`, `config` (exists; extend it), `statusline`,
+`answer`, `sync-rules`, `fanout`, `best-of`, `queue`, `run` (task plus wait,
+blocking).
+
+Slash commands (`commands/*.md`): `cost`, `undo`, `followup`, `models`,
+`config`, `answer`, `ship-task`, `fanout`, plus updates to the existing ones.
+
+## Testing notes
+
+- `lib/opencode-server.mjs` reads `OPENCODE_COMPLETION_POLL_MS` and
+  `OPENCODE_PROMPT_TIMEOUT_MS` when it loads. A test that runs `runTask` in
+  process must set them before it imports the fixture or any lib module (see
+  `tests/job-hooks.test.mjs`); otherwise each poll waits 5 s.
+- `cli(t, baseUrl)` runs the real dispatcher in a fresh data dir, with the
+  extension folders loaded.
+- Live smoke tests go only in throwaway folders, with tiny prompts:
+  `sh plugins/opencode/scripts/run.sh task --cwd <scratch dir> "Reply with OK"`.

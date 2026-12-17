@@ -162,11 +162,12 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
 | `/opencode:setup` | Check installation/service/providers and toggle the review gate |
 
-Model references use `provider/model` or `provider/model#variant`. The model is
-chosen in this order: `--model`, the `OPENCODE_PLUGIN_MODEL` environment
-variable, the default saved with `companion config --set-model <provider/model>`
-(clear it with `--unset-model`), and finally the model configured for the agent
-in OpenCode. The model is checked against OpenCode's model list before a job is
+Model references use `provider/model`, `provider/model#variant` or the name of a
+profile saved with `companion config --set profiles.<name>=<provider/model>`. The
+model is chosen in this order: `--model`, the `OPENCODE_PLUGIN_MODEL` environment
+variable, the command's entry in the `commandModels` setting, the default saved
+with `companion config --set-model <model>` (clear it with `--unset-model`), and
+finally the model configured for the agent in OpenCode. The model is checked against OpenCode's model list before a job is
 created; an unknown provider, model or variant fails with exit code 3. The
 report shows the model and agent OpenCode really used. Resuming reuses the same
 OpenCode session.
@@ -316,8 +317,9 @@ sh "<plugin root>/scripts/run.sh" config --set-model deepseek/deepseek-flash
 export OPENCODE_PLUGIN_MODEL=deepseek/deepseek-flash
 ```
 
-`config --unset-model` clears the saved default. An unknown model fails before
-any job starts (exit code 3), and the report shows the model OpenCode really used.
+`config --unset-model` clears the saved default. Add `--scope workspace` to save
+the default for the current repository only. An unknown model fails before any
+job starts (exit code 3), and the report shows the model OpenCode really used.
 
 ### Cost
 
@@ -369,6 +371,28 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   during the job), then the output.
 - `status --json` has a stable, versioned shape (`schemaVersion: 1`); see
   `plugins/opencode/skills/opencode-result-handling/SKILL.md`.
+
+### Settings
+
+`config` saves plugin settings. Global values live in the plugin data
+directory; `--scope workspace` saves an override for the current repository
+only. Every value is checked before it is saved (exit code 3 on a bad value).
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set profiles.fast=deepseek/deepseek-flash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set budgets.dailyUSD=5
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --scope workspace --set-model fast
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --unset budgets
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --json   # merged settings and each scope's values
+```
+
+Settings: `defaultModel`, `profiles`, `commandModels` (`task`, `review`,
+`gate`, `verify`), `escalate`, `budgets` (`dailyUSD`, `perJobUSD`), `limits`
+(`maxFiles`, `maxLines`, `maxSteps`, `timeoutMs`), `protectedPaths`, `gate`
+(`model`, `skipUnchanged`), `reportMode` (`full` or `summary`), `notify`,
+`retention` (`days`, `maxJobs`), `crossReview` and `recipes`. Numbers, booleans,
+lists and objects are written as JSON; a list also accepts comma-separated
+words. See [docs/v3-contract.md](docs/v3-contract.md) for each type.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -451,6 +475,11 @@ sh plugins/opencode/scripts/run.sh doctor --json
 
 Runtime dependencies and a standalone lockfile live in `plugins/opencode/` so
 the cached Claude Code plugin can run independently of this repository.
+
+`scripts/opencode-companion.mjs` only dispatches: each subcommand is a module in
+`scripts/commands/`, listed in `scripts/commands/index.mjs`. The shared modules
+and extension points (settings, usage, worktrees, report sections, task hooks)
+are described in [docs/v3-contract.md](docs/v3-contract.md).
 
 ## License
 
