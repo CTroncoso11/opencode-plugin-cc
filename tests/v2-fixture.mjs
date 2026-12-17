@@ -26,7 +26,7 @@ export async function serveV2(t, {
   status = [{ file: "src/app.js", additions: 3, deletions: 1, status: "modified" }],
   base = { name: "main", ref: "refs/heads/main", source: "default" },
   models = DEFAULT_MODELS, onPrompt = () => {}, events = false, jobs = null, version = "2.0.26", providers = null, providerFailures = 0,
-  messages = null, stats = null, projects = [],
+  messages = null, stats = null, projects = [], snapshotFiles = null,
   diff = [{ file: "src/fixed.js", additions: 1, deletions: 0 }],
 } = {}) {
   const sessionID = "ses_fixture";
@@ -51,6 +51,7 @@ export async function serveV2(t, {
     agent: selected.agent, model: selected.model,
     time: { created: now + 1, completed: now + 2 },
     finish: final ? "stop" : "tool-calls",
+    ...(final && snapshotFiles ? { snapshot: { files: snapshotFiles } } : {}),
     content: final
       ? [{ type: "reasoning", text: "private reasoning" }, { type: "text", text }]
       : [{ type: "text", text: "Still working" }, { type: "tool", tool: "read", state: { status: "completed" } }],

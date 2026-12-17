@@ -24,10 +24,13 @@ export const COMMANDS = {
   doctor: await import("./doctor.mjs"),
   config: await import("./config.mjs"),
   // v3 commands (alphabetical)
+  apply: await import("./apply.mjs"),
   cost: await import("./cost.mjs"),
+  discard: await import("./discard.mjs"),
   models: await import("./models.mjs"),
   prune: await import("./prune.mjs"),
   run: await import("./run.mjs"),
+  undo: await import("./undo.mjs"),
 };
 
 /**

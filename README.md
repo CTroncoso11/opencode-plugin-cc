@@ -161,9 +161,10 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 
 | Command | Purpose |
 | --- | --- |
-| `/opencode:review` | Review local changes; supports `--base <ref>`, `--scope auto\|working-tree\|branch\|staged`, `--focus "<text>"`, `--adversarial`, `--no-cache` `--model` and `--summary` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary` and the watchdog limits below |
+| `/opencode:review` | Review local changes; supports `--base <ref>`, `--scope auto\|working-tree\|branch\|staged`, `--focus "<text>"`, `--adversarial`, `--no-cache`, `--model` and `--summary` |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets` and the watchdog limits below |
 | `/opencode:cost` | Spend per day, model and workspace (`--days <n>`, `--since <date>`, `--all`, `--json`) |
+| `/opencode:undo` | Revert a task's changes, or apply or discard an isolated task's worktree |
 | `/opencode:status` | Running/recent jobs for the current repository |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
@@ -259,6 +260,72 @@ This is permission enforcement, not an OS sandbox; custom tools/plugins
 must also enforce their own permissions. A resumed read-only session retains
 its restrictions; use `--fresh` when switching to writable work.
 
+### Safety: isolation, undo, edit rules and secrets
+
+- `--isolate` runs a task in its own git worktree on the branch
+  `opencode/<task-id>`, in the plugin data directory, never in the repository.
+  The repository is not touched. Uncommitted changes in the repository are not
+  copied into the worktree (commit them first if the task needs them). The
+  report shows the diff and saves it as a patch file. Then `apply <task-id>`
+  copies the changes into the repository's working tree (nothing is written if
+  any file conflicts; the index is never touched; `--keep` keeps the worktree
+  folder so you can look at it or run it there, and a later `discard` or
+  `undo` removes it) and `discard <task-id>` removes the worktree and its
+  branch. Resuming an isolated task's session (`--resume-job`) works in the
+  same worktree until it is applied or discarded. A task whose worktree waits
+  for `apply` or `discard` is never pruned from the job list.
+- `undo <task-id>` (`/opencode:undo`) reverts a task's changes. For a task that
+  ran in the repository it reverses, between the snapshots taken before and
+  after the task, only the files OpenCode itself changed (each OpenCode step
+  reports them). Changes made before the task stay, and so do files that you,
+  Claude or another job changed while it ran; undo lists them as left alone. A
+  file that both OpenCode and someone else changed during the run is reverted
+  as a whole. If a file changed again after the task, nothing is written and
+  the file is named. `--dry-run` only shows what would be reverted. A
+  cancelled task can be undone too: `cancel` saves its end snapshot. For an
+  isolated task, undo discards the worktree, or, when the changes were already
+  applied, reverses them in the repository and removes a kept worktree. Undo
+  needs git. The snapshots are kept under `refs/opencode/jobs/<task-id>/` so
+  `git gc` keeps them; the refs go away after undo, discard, or when the job
+  leaves the job list. Files that git ignores (for example a `.env` edited with
+  `--allow-protected`) are not in the snapshots: undo names them as not
+  restored.
+- Protected files: every writable task session denies edits to `.env*` (`.env`,
+  `.env.local`, `.envrc`, ...), lockfiles (`package-lock.json`, `yarn.lock`,
+  `pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`, `go.sum`, `poetry.lock`,
+  `uv.lock`, `Podfile.lock`, `mix.lock`, `Package.resolved`,
+  `gradle.lockfile` and others) and the `migrations/` and `db/migrate/`
+  folders, at any depth. The
+  `protectedPaths` setting adds globs; an entry `!<glob>` removes a default
+  (`config --set 'protectedPaths=["secrets/","!yarn.lock"]'`). `--allow-protected`
+  lifts the rule for one task.
+- `--allow-path <glob>` (repeatable) lets the task edit only matching paths;
+  every other edit is denied. Globs are wider than shell globs:
+  - `*` matches any text, `/` included, so `src/*.ts` also allows
+    `src/a/b.ts`; `**/` means any number of folders.
+  - A glob without `/` matches at any depth (like `.gitignore`):
+    `--allow-path README.md` also allows `docs/README.md`, and `src` also
+    allows `lib/src/x`. Start it with `./` (`./README.md`, `./src/`) to
+    anchor it at the repository root; an absolute path is anchored too.
+  - A folder, or a glob that ends with `/`, covers everything under it.
+
+  Quote each glob so the shell does not expand it: `--allow-path ./src/
+  --allow-path 'docs/**/*.md'`. An absolute path outside the repository is
+  rejected before the task starts. Protected paths stay denied inside the
+  allowed paths unless `--allow-protected` is given.
+- These rules are OpenCode session permissions for its file edit tools
+  (`write`, `edit`, `patch`). Shell commands are not limited by them, so the
+  report lists files that changed outside the rules under **Edit Rules**.
+- The prompt is checked for secrets before anything is sent or saved: private
+  keys, AWS, GitHub, GitLab, OpenAI-style, Anthropic, Stripe, Slack, Google,
+  npm, Hugging Face and SendGrid keys, JSON Web Tokens, passwords in URLs and
+  `api_key=`/`password=` style assignments. A match stops the task with exit
+  code 3 and a message that names the kind and line (the value is masked: at
+  most its first 2 characters are shown). A URL password is not reported when
+  the host is local (`localhost`, `127.x.x.x`, `[::1]`, `0.0.0.0`,
+  `host.docker.internal`) or the password equals the user name.
+  Pass `--allow-secrets` to send it anyway.
+
 Enable the optional Stop review gate with `/opencode:setup --enable-review-gate`.
 It reviews Claude's response before allowing a stop. It is disabled by default
 and may increase latency and model usage. To keep it cheap, the gate skips the
@@ -329,6 +396,7 @@ Fix the failing test in tests/calc.test.mjs. Run the test suite before you finis
 | `--resume` | Continue the latest OpenCode task session in that folder |
 | `--resume-job <task-id>` | Continue the session of one named task (safe with parallel workers) |
 | `--fresh` | Start a new session (the default) |
+| `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets` | Worker only; see "Safety" above |
 
 OpenCode does not see the Claude conversation, so put all needed context in the
 task text.
@@ -352,6 +420,8 @@ Parallel writers must not share a folder: give each worker its own git worktree
 (`git worktree add ../repo-a -b task-a`). Create the worktrees before the
 workflow and pass their paths in `args`. The agents need an explicit `--cwd`, so
 do not use `isolation: 'worktree'` with them. Investigators can share a folder.
+Or put `--isolate` in each worker's prompt: every task then gets its own
+worktree from the companion, and you `apply` the reports you keep, one by one.
 
 ```js
 export const meta = {
@@ -492,6 +562,10 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   is started through a short-lived launcher, so it is not in the caller's
   process tree: killing the `run` call does not stop the job. Without `--wait`,
   `task` runs in the foreground process.
+- `apply <task-id>` (`--keep`, `--json`), `discard <task-id>` (`--json`) and
+  `undo <task-id>` (`--dry-run`, `--json`) move an isolated task's changes or
+  revert a task; see "Safety" above. `apply` and `undo` exit with 1 when a file
+  conflicts.
 - `review` runs OpenCode's built-in `/review`. `--scope staged` reviews only
   the staged changes and `--focus "<text>"` steers the review; both use the
   companion's review prompt. When OpenCode detects no base branch, `auto` and
@@ -533,7 +607,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 | 0 | Success |
 | 1 | Job failed or was cancelled, or OpenCode returned an error |
 | 2 | Job still running (`run` or `wait-and-result` reached `--max-wait`, or `result` on an active job) |
-| 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model) |
+| 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model, a prompt that looks like it has secrets) |
 | 4 | Job not found, or the ID prefix is ambiguous |
 
 ### Settings

@@ -197,6 +197,7 @@ export function createClient(baseUrl, opts = {}) {
       permissions: headlessPermissions(readOnly, allowedActions({ allowShell, allowSubagent })),
     }, requestOptions()),
     getSession: (sessionID) => native.session.get({ sessionID }, requestOptions()),
+    setSessionPermissions: (sessionID, permissions) => native.session.update({ sessionID, permissions }, requestOptions()),
     abortSession: (sessionID) => native.session.interrupt({ sessionID, resume: false }, { signal: AbortSignal.timeout(10_000) }),
     getSessionDiff: (sessionID, range = {}) => native.session.diff({ sessionID, ...range }, requestOptions()),
     // A cursor carries its page order; the server rejects a cursor with an order.
@@ -204,6 +205,8 @@ export function createClient(baseUrl, opts = {}) {
       sessionID, ...(options.cursor ? {} : { order: "desc" }), ...options,
     }, requestOptions()),
     getMessages: async (sessionID, options = {}) => (await client.getMessagePage(sessionID, options)).data,
+    // Closes the server's handles on a folder, so Windows lets it be deleted.
+    releaseDirectory: (directory) => native.debug.location.evict({ location: { directory } }, { signal: AbortSignal.timeout(10_000) }),
     listAgents: () => native.agent.list({ location }, requestOptions()),
     listProviders: () => native.provider.list({ location }, requestOptions()),
     listModels: ({ types } = {}) => native.model.list({ location, ...(types ? { types } : {}) }, { signal: AbortSignal.timeout(10_000) }),

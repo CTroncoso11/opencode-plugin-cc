@@ -17,10 +17,10 @@ const optionExtensions = new Map();
 
 /**
  * Add options to a subcommand from another module, so a pack does not edit
- * the subcommand's own schema. `validate(options, positional)` runs after
- * parsing and may throw a usage error.
+ * the subcommand's own schema. `validate(options, positional, workspace)`
+ * runs after parsing and workspace resolution and may throw a usage error.
  * @param {string} command
- * @param {{ valueOptions?: string[], booleanOptions?: string[], listOptions?: string[], optionalValueOptions?: string[], validate?: (options: Record<string, string|boolean|string[]>, positional: string[]) => void }} extension
+ * @param {{ valueOptions?: string[], booleanOptions?: string[], listOptions?: string[], optionalValueOptions?: string[], validate?: (options: Record<string, string|boolean|string[]>, positional: string[], workspace: string) => void }} extension
  */
 export function extendOptions(command, { valueOptions = [], booleanOptions = [], listOptions = [], optionalValueOptions = [], validate } = {}) {
   const current = optionExtensions.get(command) ?? { valueOptions: [], booleanOptions: [], listOptions: [], optionalValueOptions: [], validators: [] };
@@ -102,6 +102,18 @@ export function workspaceOption(options) {
   return /** @type {string|undefined} */ (options.cwd ?? options.workspace);
 }
 
+let stdinText;
+
+/**
+ * Standard input, read once: a validator and the subcommand may both read
+ * the prompt.
+ * @returns {string}
+ */
+function readStdinOnce() {
+  stdinText ??= fs.readFileSync(0, "utf8");
+  return stdinText;
+}
+
 /**
  * Read the prompt from --prompt-file (a path, or "-" for stdin) or from the
  * positional words. A leading byte order mark and outer whitespace are removed.
@@ -119,7 +131,7 @@ export function readPrompt(options, positional, io = {}) {
   let text;
   try {
     text = file === "-"
-      ? (io.readStdin ?? (() => fs.readFileSync(0, "utf8")))()
+      ? (io.readStdin ?? readStdinOnce)()
       : fs.readFileSync(path.resolve(String(file)), "utf8");
   } catch (err) {
     throw usageError(`Cannot read prompt file ${file}: ${err.code ?? err.message}`);

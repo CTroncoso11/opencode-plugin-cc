@@ -251,6 +251,17 @@ export function upsertJob(workspacePath, job) {
   });
 }
 
+const retainers = [];
+
+/**
+ * Never prune a finished job the predicate holds for, for example one whose
+ * isolated worktree still waits for apply or discard.
+ * @param {(job: object) => boolean} predicate
+ */
+export function retainJobsWhen(predicate) {
+  if (!retainers.includes(predicate)) retainers.push(predicate);
+}
+
 /**
  * How many jobs a workspace keeps: `retention.maxJobs` from the workspace
  * overrides, then the global settings, else MAX_JOBS. 0 means no limit.
@@ -264,13 +275,16 @@ export function jobLimit(state) {
 }
 
 /**
- * Jobs that are never pruned: active ones, and ones whose isolated worktree
- * still exists (its changes may not be applied yet).
+ * Jobs that are never pruned: active ones, ones whose isolated worktree
+ * still exists (its changes may not be applied yet), and ones a
+ * retainJobsWhen predicate holds for.
  * @param {object} job
  * @returns {boolean}
  */
 export function isPinnedJob(job) {
-  return ACTIVE_STATUSES.has(job.status) || !!(job.worktree?.path && fs.existsSync(job.worktree.path));
+  return ACTIVE_STATUSES.has(job.status)
+    || !!(job.worktree?.path && fs.existsSync(job.worktree.path))
+    || retainers.some((retain) => retain(job));
 }
 
 /**

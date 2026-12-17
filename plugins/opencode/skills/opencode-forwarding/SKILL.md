@@ -30,8 +30,13 @@ The prompt you receive has routing controls and task text.
 | `--max-cost <usd>`, `--max-steps <n>`, `--max-files <n>`, `--max-lines <n>`, `--timeout <duration>` | Watchdog limits for this run | the same option, value unchanged |
 | `--summary` | Short report; the full report goes to a file | `--summary` |
 | `--full` | Full report, even when the `reportMode` setting is `summary` | `--full` |
+| `--isolate` | Run in a new git worktree; the folder stays untouched | `--isolate` |
+| `--allow-path <glob>` (may repeat) | OpenCode may edit only matching paths | `--allow-path '<glob>'` for each, in single quotes |
+| `--allow-protected` | Permit edits to protected files (`.env*`, lockfiles, migrations) | `--allow-protected` |
+| `--allow-secrets` | Send a prompt that looks like it has secrets | `--allow-secrets` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
+- Put each `--allow-path` glob in single quotes (`--allow-path 'src/*.ts'`), or the shell expands `*` into file names before the companion sees it. If a glob itself contains `'`, do not run anything; return `ERROR: <your agent name> cannot pass a glob that contains a single quote.`
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
   `ERROR: <your agent name> needs the target folder: put --cwd <absolute path> in the prompt.`
 - Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the `commandModels` setting, the saved default (`config --set-model`) or the OpenCode agent's model. A `--model` the user gives may be a provider/model or a profile name; pass it unchanged.
@@ -58,7 +63,7 @@ The first stderr line is `OpenCode task started: <task-id>`.
 - Exit 0: the job completed. Go to "Return".
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
 - Exit 2: the job is still running. The last stdout line is JSON with `task_id`. Keep the task ID and go to step 2.
-- Any other exit code (3, 4, or 1 without a report): return `ERROR: OpenCode task failed to start: <the last stderr line>` and stop. Do not retry.
+- Any other exit code (3, 4, or 1 without a report): return `ERROR: OpenCode task failed to start: <the last stderr line>` and stop. Do not retry, and never add `--allow-secrets` or `--allow-protected` to get past an error.
 - No exit code (the call failed or timed out): if stderr shows `OpenCode task started: <task-id>`, go to step 2 with that ID. Otherwise return `ERROR: the OpenCode run command gave no result; check /opencode:status before you start it again.` and stop.
 
 ## Step 2: wait for the result

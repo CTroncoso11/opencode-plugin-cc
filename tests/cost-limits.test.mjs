@@ -2,13 +2,12 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 
 let dataDir;
 let lib;
 let serveV2;
 let cli;
-let runCommand;
 
 const ENV_KEYS = [
   "OPENCODE_COMPANION_DATA", "OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME",
@@ -26,7 +25,6 @@ before(async () => {
   process.env.OPENCODE_WATCHDOG_INTERVAL_MS = "0";
   process.env.OPENCODE_SETTLE_TIMEOUT_MS = "100";
   ({ serveV2, cli } = await import("./v2-fixture.mjs"));
-  ({ runCommand } = await import("../plugins/opencode/scripts/lib/process.mjs"));
   const scripts = "../plugins/opencode/scripts";
   lib = {
     ...await import(`${scripts}/lib/task-runner.mjs`),
@@ -64,16 +62,7 @@ function workspaceDir(t) {
   return dir;
 }
 
-async function gitRepo(t) {
-  const dir = workspaceDir(t);
-  for (const args of [["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "T"], ["config", "core.autocrlf", "false"]]) {
-    await runCommand("git", args, { cwd: dir });
-  }
-  fs.writeFileSync(path.join(dir, "README.md"), "# repo\n");
-  await runCommand("git", ["add", "."], { cwd: dir });
-  await runCommand("git", ["commit", "-q", "-m", "init"], { cwd: dir });
-  return dir;
-}
+const gitRepo = (t) => createGitRepo(t);
 
 async function runFixtureTask(t, { workspace, flags = {}, fixture = {} }) {
   const server = await serveV2(t, fixture);

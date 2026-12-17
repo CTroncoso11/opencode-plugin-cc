@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import crypto from "node:crypto";
-import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 import { cli, runStopHook, serveV2 } from "./v2-fixture.mjs";
 import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 import { updateState, loadState, stateRoot } from "../plugins/opencode/scripts/lib/state.mjs";
@@ -16,16 +16,8 @@ import { stagedTree } from "../plugins/opencode/scripts/lib/git-state.mjs";
 import { resetGateBaseline } from "../plugins/opencode/scripts/lib/review-gate.mjs";
 import { emptyUsage } from "../plugins/opencode/scripts/lib/usage.mjs";
 
-async function gitRepo(t, branch = "main") {
-  const dir = createTmpDir("opencode-review-repo");
-  t.after(() => cleanupTmpDir(dir));
-  for (const args of [["init", "-q", "-b", branch], ["config", "user.email", "t@t"], ["config", "user.name", "T"], ["config", "core.autocrlf", "false"]]) {
-    await runCommand("git", args, { cwd: dir });
-  }
-  fs.writeFileSync(path.join(dir, "app.js"), "export const one = 1;\n");
-  await runCommand("git", ["add", "."], { cwd: dir });
-  await runCommand("git", ["commit", "-q", "-m", "init"], { cwd: dir });
-  return fs.realpathSync(dir);
+function gitRepo(t, branch = "main") {
+  return createGitRepo(t, { branch, files: { "app.js": "export const one = 1;\n" } });
 }
 
 function withDataDir(t) {

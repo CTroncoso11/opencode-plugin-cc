@@ -42,6 +42,20 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 - Foreground is the default: one blocking `run` call. `--background` selects a Claude background Bash waiter, not a Claude subagent.
 - Pass the watchdog flags unchanged when the user gives them: `--max-cost <usd>`, `--max-steps <n>`, `--max-files <n>`, `--max-lines <n>` and `--timeout <duration>` (`90s`, `10m`, `1h30m`; a plain number is seconds; at most `24d`). The settings `budgets.perJobUSD`, `budgets.dailyUSD` and `limits.*` give defaults (`config --set budgets.dailyUSD=5`). The daily budget also stops `review` and skips the stop review gate. A task that passes a limit is stopped and fails with a stop reason that starts with `budget:`, `size:` or `timeout:`. A size or cost limit passed between two checks is listed in the report as passed after the run.
 - Pass `--summary` when the user asks for a short report, or when the full report would be long and Claude only needs the outcome; pass `--full` to override a `reportMode: "summary"` setting. A summary report keeps the `## Job:` header, adds a `Full Report` line with the path of the full report file and the short lines of other report sections, and shows only the first lines of the output. A task keeps the choice: later `wait-and-result` and `result` calls use it unless they pass `--summary` or `--full` themselves. Read that file only when the details are needed.
+- Pass the safety flags the user gives unchanged: `--isolate` (run in a new git worktree on branch `opencode/<task-id>`; the repository stays untouched), `--allow-path '<glob>'` once per glob, each in single quotes so the shell does not expand it (edits elsewhere are denied; `*` also matches `/`, a glob without `/` matches at any depth, and a leading `./` anchors it at the repository root), `--allow-protected` (permit edits to `.env*`, lockfiles, migrations and the `protectedPaths` setting, which are denied by default) and `--allow-secrets`. Never add `--allow-secrets` or `--allow-protected` yourself.
+
+## Safety
+
+- The companion checks the prompt for secrets (keys, tokens, private keys, passwords in URLs) before it creates a job. On a match it exits with 3 and names the kind and line; nothing was sent. Remove the secret from the prompt file (refer to it by name or environment variable instead) or ask the user whether to send it with `--allow-secrets`.
+- After an isolated task, the report has an `### Isolated Worktree` section with the diff. Ask the user, then run one of:
+
+  ```bash
+  sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" apply <task-id> --cwd "<repo>"
+  sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" discard <task-id> --cwd "<repo>"
+  ```
+
+  `apply` writes nothing when a file conflicts (exit 1, the files are listed); `--keep` keeps the worktree folder to look at, and a later `discard` or `undo` removes it.
+- `undo <task-id> [--dry-run]` reverts the files OpenCode changed in a finished or cancelled task (or discards an isolated task's worktree). Files that others changed while the task ran are left alone and listed. It exits with 1 and writes nothing when a file changed after the task. Run it only when the user asks.
 
 ## Foreground: run once
 
@@ -110,7 +124,7 @@ Return its `## Job:` report verbatim.
 | 0 | Success (job completed, command done) |
 | 1 | Job failed or was cancelled, or OpenCode returned an error |
 | 2 | Job still running (`run` or `wait-and-result` reached `--max-wait`, `result` on an active job) |
-| 3 | Usage error: unknown option, bad `--cwd`, unreadable `--prompt-file`, bad model |
+| 3 | Usage error: unknown option, bad `--cwd`, unreadable `--prompt-file`, bad model, a prompt that looks like it has secrets |
 | 4 | Job not found, or the ID prefix matches more than one job |
 
 Errors are one line on stderr, prefixed with `opencode-companion <subcommand>:`.

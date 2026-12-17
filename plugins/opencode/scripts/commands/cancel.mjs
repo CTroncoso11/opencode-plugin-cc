@@ -10,6 +10,7 @@ import { findJob, isActiveJob, resolveCancelableJob } from "../lib/job-control.m
 import { escalationPending, latestAttempt } from "../lib/model-routing.mjs";
 import { recordAudit } from "../lib/audit.mjs";
 import { recordJobOutcome } from "../lib/tracked-jobs.mjs";
+import { recordStoppedJob } from "../lib/isolation.mjs";
 
 export const schema = {};
 
@@ -96,6 +97,7 @@ async function abortJob(workspace, job) {
       // Server may not be running
     }
   }
+  await recordStoppedJob(workspace, job.id);
   recordAudit(workspace, job.id);
 }
 

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { runCommand } from "./process.mjs";
-import { snapshotWorktree, diffSnapshots } from "./git.mjs";
+import { snapshotWorktree, diffSnapshots, literalPathspec } from "./git.mjs";
 import { resolveRev } from "./git-state.mjs";
 import { stateRoot } from "./state.mjs";
 
@@ -16,7 +16,7 @@ import { stateRoot } from "./state.mjs";
  * Run git and return stdout, or throw with git's own message.
  * @param {string} cwd
  * @param {string[]} args
- * @param {{ input?: string }} [opts]
+ * @param {{ input?: string, env?: Record<string, string> }} [opts]
  * @returns {Promise<string>}
  */
 async function git(cwd, args, opts = {}) {
@@ -63,12 +63,25 @@ export async function createJobWorktree(repo, jobId, base = "HEAD") {
 export async function diffJobWorktree(repo, worktree) {
   const tree = await snapshotWorktree(worktree.path);
   if (!tree) throw new Error(`Cannot read the job worktree at ${worktree.path}.`);
-  const changes = await diffSnapshots(repo, worktree.base, tree);
-  if (!changes) throw new Error(`Cannot compare the job worktree with ${worktree.base}.`);
+  return { ...await snapshotPatch(repo, worktree.base, tree), tree };
+}
+
+/**
+ * The changes between two commits or trees, with a binary-safe patch.
+ * @param {string} repo
+ * @param {string} from
+ * @param {string} to
+ * @param {string[]} [paths] - only these paths
+ * @returns {Promise<{ files: string[], stat: string, patch: string }>}
+ */
+export async function snapshotPatch(repo, from, to, paths) {
+  const changes = await diffSnapshots(repo, from, to, paths);
+  if (!changes) throw new Error(`Cannot compare ${from} with ${to}.`);
+  const { pathspec, env } = literalPathspec(paths);
   const patch = changes.files.length > 0
-    ? await git(repo, ["diff", "--binary", "--no-renames", "--full-index", worktree.base, tree])
+    ? await git(repo, ["diff", "--binary", "--no-renames", "--full-index", from, to, ...pathspec], { env })
     : "";
-  return { ...changes, patch, tree };
+  return { ...changes, patch };
 }
 
 const APPLY_ERROR = /^error: (?:patch failed: (.+):\d+|(.+?): (?:patch does not apply|already exists in working directory|does not exist in (?:index|working tree)|No such file or directory|does not match index))$/;
@@ -96,26 +109,47 @@ export function parseApplyConflicts(stderr) {
  */
 export async function applyJobWorktree(repo, worktree) {
   const { files, patch } = await diffJobWorktree(repo, worktree);
-  if (files.length === 0) return { applied: true, files, conflicts: [] };
-  for (const args of [["apply", "--check", "--binary", "-"], ["apply", "--binary", "-"]]) {
+  return applyPatch(repo, { files, patch });
+}
+
+/**
+ * Apply a patch to the repository's working tree, or reverse it. Nothing is
+ * written unless every file applies cleanly; the index is never touched.
+ * @param {string} repo
+ * @param {{ files: string[], patch: string }} change
+ * @param {{ reverse?: boolean, checkOnly?: boolean }} [opts] - checkOnly reports conflicts without writing
+ * @returns {Promise<{ applied: boolean, files: string[], conflicts: string[] }>}
+ */
+export async function applyPatch(repo, { files, patch }, { reverse = false, checkOnly = false } = {}) {
+  if (files.length === 0) return { applied: !checkOnly, files, conflicts: [] };
+  const mode = reverse ? ["--reverse"] : [];
+  const steps = [["apply", "--check", "--binary", ...mode, "-"], ...(checkOnly ? [] : [["apply", "--binary", ...mode, "-"]])];
+  for (const args of steps) {
     const result = await runCommand("git", args, { cwd: repo, input: patch });
     if (result.exitCode !== 0) {
       const conflicts = parseApplyConflicts(result.stderr);
       return { applied: false, files, conflicts: conflicts.length > 0 ? conflicts : files };
     }
   }
-  return { applied: true, files, conflicts: [] };
+  return { applied: !checkOnly, files, conflicts: [] };
 }
 
 /**
- * Remove the job's worktree and its branch. Missing pieces are ignored.
+ * Remove the job's worktree and its branch. Missing pieces are ignored. A
+ * folder another process still holds open is left behind, and returned.
  * @param {string} repo
  * @param {JobWorktree} worktree
- * @returns {Promise<void>}
+ * @returns {Promise<{ leftover: string|null }>}
  */
 export async function discardJobWorktree(repo, worktree) {
   await runCommand("git", ["worktree", "remove", "--force", worktree.path], { cwd: repo });
-  fs.rmSync(worktree.path, { recursive: true, force: true });
+  let leftover = null;
+  try {
+    fs.rmSync(worktree.path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch {
+    leftover = worktree.path;
+  }
   await runCommand("git", ["worktree", "prune"], { cwd: repo });
   if (worktree.branch) await runCommand("git", ["branch", "-D", worktree.branch], { cwd: repo });
+  return { leftover };
 }

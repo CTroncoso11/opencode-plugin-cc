@@ -64,19 +64,31 @@ export function snapshotWorktree(cwd) {
 }
 
 /**
+ * Arguments and environment that limit a git diff to some literal paths.
+ * @param {string[]|undefined} paths - undefined for every path
+ * @returns {{ pathspec: string[], env: Record<string, string>|undefined }}
+ */
+export function literalPathspec(paths) {
+  return paths ? { pathspec: ["--", ...paths], env: { GIT_LITERAL_PATHSPECS: "1" } } : { pathspec: [], env: undefined };
+}
+
+/**
  * Compare two worktree snapshots. `lines` counts added plus removed lines.
  * @param {string} cwd
  * @param {string} before
  * @param {string} after
+ * @param {string[]} [paths] - only these paths
  * @returns {Promise<{ files: string[], stat: string, lines: number }|null>}
  */
-export async function diffSnapshots(cwd, before, after) {
+export async function diffSnapshots(cwd, before, after, paths) {
+  if (paths?.length === 0) return { files: [], stat: "", lines: 0 };
+  const { pathspec, env } = literalPathspec(paths);
   const [numstat, stat] = await Promise.all([
-    runCommand("git", ["diff", "--numstat", "--no-renames", before, after], { cwd }),
-    runCommand("git", ["diff", "--stat", "--no-renames", before, after], { cwd }),
+    runCommand("git", ["diff", "--numstat", "-z", "--no-renames", before, after, ...pathspec], { cwd, env }),
+    runCommand("git", ["diff", "--stat", "--no-renames", before, after, ...pathspec], { cwd, env }),
   ]);
   if (numstat.exitCode !== 0 || stat.exitCode !== 0) return null;
-  const rows = numstat.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.split("\t"));
+  const rows = numstat.stdout.split("\0").filter(Boolean).map((entry) => entry.split("\t"));
   return {
     files: rows.map((row) => row.slice(2).join("\t")),
     stat: stat.stdout.replace(/\s+$/, ""),
