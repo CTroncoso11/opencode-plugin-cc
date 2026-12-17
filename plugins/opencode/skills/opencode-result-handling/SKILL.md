@@ -14,6 +14,8 @@ After the output come `### Usage` (cost in USD, input, output, reasoning and cac
 
 Every finished job is also written to the workspace's audit log (`audit.jsonl` in the state dir). Stop review gates are logged there too. `/opencode:cost` (`cost` subcommand) shows the spend per day, model and workspace from that log and from the OpenCode server.
 
+A summary report (`--summary`, or the `reportMode: "summary"` setting) has the same `## Job:` header plus a `Full Report` line, the short lines that other report sections add (for example usage), and only the first lines of the output. The `Full Report` line names a file with the full report. Return the summary verbatim too; read that file only when the user or the next step needs the details. A task started with `--summary` keeps it for later `result` and `wait-and-result` calls; `result <id> --full` prints the full report again.
+
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions

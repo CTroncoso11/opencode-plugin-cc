@@ -1,6 +1,6 @@
 ---
 description: Show final output for a finished OpenCode job, including session ID for resuming
-argument-hint: '[job-id-prefix]'
+argument-hint: '[job-id-prefix] [--summary|--full]'
 disable-model-invocation: true
 allowed-tools: Bash(sh:*)
 ---
@@ -12,4 +12,5 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" result --cwd "<repo>" $ARGUMENTS
 ```
 
 - For a task started with `--escalate`, the first task ID shows the report of the last attempt. While a retry still runs, the command exits with code 2; use `wait-and-result`.
+- `--summary` prints a short report and writes the full one to the file named in its `Full Report` line; `--full` overrides a `reportMode: "summary"` setting. Without either flag, a task started with `--summary` prints a summary again.
 - Do not fix any issues mentioned in the result output.

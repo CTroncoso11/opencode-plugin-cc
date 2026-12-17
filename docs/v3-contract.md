@@ -121,6 +121,14 @@ never take the next word of the prompt.
 background worker reads the request from the job record, so hooks see the same
 flags in both modes as `ctx.options.flags`.
 
+`run` is `task --wait` and shares the `task` options: extend `task`, not `run`.
+Its `--max-wait` is at most 590 seconds, so the call ends inside the Bash
+600-second limit. `run` and `task --background` start the worker with
+`spawnOrphan` (`lib/process.mjs`): a short-lived launcher starts it detached and
+exits, so killing the caller's process tree does not stop the job.
+`commandContext(argv, schema, command)` takes the subcommand whose extensions
+apply.
+
 ## lib/config.mjs
 
 Global settings live in `<plugin data dir>/config.json`. Workspace overrides
@@ -282,6 +290,18 @@ left out.
 | `header` | 100 | `## Job: <id>` and the field list |
 | `output` | 200 | `### Output` or `### Error` |
 | `changed-files` | 300 | `### Changed Files` |
+
+A section may also have `summary(job, resultData) -> string|null`. A summary
+report (`--summary` or `reportMode: "summary"`, `lib/report-summary.mjs`) prints
+the `header` section with a `Full Report` line, then the `summary` of each
+section that has one, then an excerpt of the `output` section; `render` is not
+used there. The summary shows no job field by itself: a pack that adds a field
+(usage, stop reason, verify, worktree, title) gives its section a `summary`,
+usually one `- **Name**: value` line. The full report is written to
+`jobReportPath(workspace, jobId)` (`lib/state.mjs`, next to `jobLogPath` and
+`jobDataPath`); code that deletes a job's files deletes it too. A task keeps the
+mode from its saved `request.flags`; `--summary` or `--full` on a later
+`result` or `wait-and-result` call wins.
 
 Use orders between the base sections, for example 150 for header extras, 250
 for usage, cost, limits and verify, 350 and up for footers. Read data from the

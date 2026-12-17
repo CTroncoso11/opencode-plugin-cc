@@ -1,6 +1,6 @@
 ---
 description: Run an OpenCode code review against local git state
-argument-hint: '[--wait|--background] [--base <ref>] [--scope auto|working-tree|branch] [--model <provider/model|profile>]'
+argument-hint: '[--wait|--background] [--summary|--full] [--base <ref>] [--scope auto|working-tree|branch] [--model <provider/model|profile>]'
 disable-model-invocation: true
 allowed-tools: Read, Glob, Grep, Bash(sh:*), Bash(git:*), AskUserQuestion
 ---
@@ -39,6 +39,7 @@ Argument handling:
 - `/opencode:review` is native-review only. It does not support staged-only review, unstaged-only review, or extra focus text (positional or `--prompt-file`); the companion rejects them with exit code 3.
 - Always pass `--cwd "<repo>"`, where `<repo>` is the absolute path of the repository the user is working in. The Bash tool's working directory may be a different folder.
 - For a review with custom instructions, use `/opencode:delegate --agent plan`.
+- `--summary` prints a short report and writes the full one to the file named in its `Full Report` line; `--full` overrides a `reportMode: "summary"` setting. Pass them through unchanged.
 
 Foreground flow:
 - Run:

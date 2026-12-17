@@ -6,10 +6,11 @@ import { resolveWorkspace } from "./workspace.mjs";
 import { connect, parseModel, validateModel } from "./opencode-server.mjs";
 import { jobDataPath } from "./state.mjs";
 import { enrichJob, findJob, locateJob } from "./job-control.mjs";
-import { renderResult } from "./render.mjs";
+import { formatJobReport } from "./report-summary.mjs";
 import { readJson } from "./fs.mjs";
 
 let currentCommand = "";
+let currentOptions = {};
 
 /**
  * Remember the running subcommand, for messages that name it.
@@ -29,11 +30,13 @@ export function commandName() {
  * extendOptions, and resolve its workspace.
  * @param {string[]} argv
  * @param {import("./args.mjs").OptionSchema} schema
+ * @param {string} [command] - whose extensions apply, when another subcommand shares its options
  */
-export async function commandContext(argv, schema) {
-  const full = commandSchema(currentCommand, schema);
+export async function commandContext(argv, schema, command = currentCommand) {
+  const full = commandSchema(command, schema);
   const { options, positional } = parseArgs(argv, full);
   for (const validate of full.validators) validate(options, positional);
+  currentOptions = options;
   const workspace = await resolveWorkspace(workspaceOption(options));
   return { options, positional, workspace };
 }
@@ -59,7 +62,7 @@ export async function connectChecked(workspace, model) {
 export function printJobReport(workspace, jobId) {
   const job = findJob(workspace, jobId);
   if (!job) throw new CompanionError(`Job ${jobId} is no longer in ${workspace}.`, EXIT.NOT_FOUND);
-  console.log(renderResult(enrichJob(job, workspace), readJson(jobDataPath(workspace, job.id))));
+  console.log(formatJobReport(workspace, enrichJob(job, workspace), readJson(jobDataPath(workspace, job.id)), currentOptions));
   if (job.status === "completed") return EXIT.OK;
   console.error(`opencode-companion ${currentCommand}: job ${job.id} ${job.status}: ${oneLine(job.errorMessage ?? "no details")}`);
   return EXIT.FAILED;

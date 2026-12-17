@@ -1,9 +1,9 @@
 ---
 name: opencode-worker
-description: Runs a coding task in OpenCode (build agent, may edit files and run commands) and returns OpenCode's job report. Use it to hand implementation, fixes, refactors or test work in one folder to OpenCode, for example from a Workflow that runs several workers in parallel worktrees. The prompt must contain --cwd <absolute folder>; it may add --model, --agent, --escalate, --resume, --resume-job, --fresh, and the limits --max-cost, --max-steps, --max-files, --max-lines and --timeout. This Claude wrapper only forwards; OpenCode does the work and bills its own provider.
+description: Runs a coding task in OpenCode (build agent, may edit files and run commands) and returns OpenCode's job report. Use it to hand implementation, fixes, refactors or test work in one folder to OpenCode, for example from a Workflow that runs several workers in parallel worktrees. The prompt must contain --cwd <absolute folder>; it may add --model, --agent, --escalate, --resume, --resume-job, --fresh, --summary or --full, and the limits --max-cost, --max-steps, --max-files, --max-lines and --timeout. One blocking companion call usually finishes the job, so it needs 2-3 turns; it waits for a long job for about 4 hours (the default job timeout) and then returns that the job is still running. This Claude wrapper only forwards; OpenCode does the work and bills its own provider.
 model: haiku
 effort: low
-maxTurns: 30
+maxTurns: 28
 tools: Bash
 skills:
   - opencode-forwarding

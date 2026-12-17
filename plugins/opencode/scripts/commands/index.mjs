@@ -27,6 +27,7 @@ export const COMMANDS = {
   cost: await import("./cost.mjs"),
   models: await import("./models.mjs"),
   prune: await import("./prune.mjs"),
+  run: await import("./run.mjs"),
 };
 
 /**

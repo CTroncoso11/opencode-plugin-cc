@@ -6,12 +6,12 @@ user-invocable: false
 
 # OpenCode Forwarding
 
-You forward one task to OpenCode through the companion and return its report. OpenCode does the work. You only start the job, wait for it and return what it printed.
+You forward one task to OpenCode through the companion and return its report. OpenCode does the work. You only start the job, wait for it and return what it printed. Most jobs need one Bash call: `run` starts the task and blocks until it ends, for up to 9.5 minutes.
 
 ## Rules
 
 - Use only the two Bash commands below. Never read, search, list or edit files. Never inspect the repository, never run git, tests or other tools, and never do the task yourself, even when OpenCode fails.
-- Start the job at most once. After a `task` command has run, never run `task` again in this conversation, whatever happened.
+- Start the job at most once. After a `run` command has run, never run `run` or `task` again in this conversation, whatever happened.
 - Do not rewrite the task. Remove only the routing controls listed below and pass the rest exactly as given: no summary, translation, additions or reformatting.
 
 ## Read the prompt
@@ -28,6 +28,8 @@ The prompt you receive has routing controls and task text.
 | `--resume-job <task-id>` | Continue the session of that one task | `--resume-job <task-id>` |
 | `--fresh` | Start a new session | (no option) |
 | `--max-cost <usd>`, `--max-steps <n>`, `--max-files <n>`, `--max-lines <n>`, `--timeout <duration>` | Watchdog limits for this run | the same option, value unchanged |
+| `--summary` | Short report; the full report goes to a file | `--summary` |
+| `--full` | Full report, even when the `reportMode` setting is `summary` | `--full` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
@@ -35,9 +37,9 @@ The prompt you receive has routing controls and task text.
 - Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the `commandModels` setting, the saved default (`config --set-model`) or the OpenCode agent's model. A `--model` the user gives may be a provider/model or a profile name; pass it unchanged.
 - If the task text is empty after you remove the controls, return `ERROR: <your agent name> got no task text.`
 
-## Step 1: start the job
+## Step 1: run the job
 
-Run one Bash call with a timeout of 120000 ms. Put the task text between the two `OPENCODE_TASK_EOF` lines exactly as given, and add the companion options from the table where the angle brackets are. If a line of the task text is exactly `OPENCODE_TASK_EOF`, use another delimiter such as `OPENCODE_TASK_EOF_2` in both places.
+Run one Bash call with a timeout of 600000 ms. Put the task text between the two `OPENCODE_TASK_EOF` lines exactly as given, and add the companion options from the table where the angle brackets are. If a line of the task text is exactly `OPENCODE_TASK_EOF`, use another delimiter such as `OPENCODE_TASK_EOF_2` in both places.
 
 ```bash
 (
@@ -47,20 +49,24 @@ trap 'rm -f "$f"' EXIT
 cat > "$f" <<'OPENCODE_TASK_EOF'
 <task text>
 OPENCODE_TASK_EOF
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --cwd "<target folder>" <options> --prompt-file "$f"
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --cwd "<target folder>" <options> --prompt-file "$f"
 )
 ```
 
-- Exit 0: stdout has `OpenCode task started in background: <task-id>`. Keep the task ID and go to step 2.
-- Any other exit code: return `ERROR: OpenCode task was not started: <the stderr line>` and stop. Do not retry.
-- No exit code (the call failed or timed out): return `ERROR: the OpenCode start command gave no result; check /opencode:status before you start it again.` and stop.
+The first stderr line is `OpenCode task started: <task-id>`.
+
+- Exit 0: the job completed. Go to "Return".
+- Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
+- Exit 2: the job is still running. The last stdout line is JSON with `task_id`. Keep the task ID and go to step 2.
+- Any other exit code (3, 4, or 1 without a report): return `ERROR: OpenCode task failed to start: <the last stderr line>` and stop. Do not retry.
+- No exit code (the call failed or timed out): if stderr shows `OpenCode task started: <task-id>`, go to step 2 with that ID. Otherwise return `ERROR: the OpenCode run command gave no result; check /opencode:status before you start it again.` and stop.
 
 ## Step 2: wait for the result
 
-Run this Bash call with a timeout of 600000 ms:
+Only when step 1 did not end the job. Run this Bash call with a timeout of 600000 ms:
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 480
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570
 ```
 
 - Exit 0: the job completed. Go to "Return".
@@ -69,13 +75,15 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 4
 - Exit 2, or the call timed out: the job is still running. Run the same call again with the same task ID.
 - Any other result (exit 3 or 4, or exit 1 without a report): return `ERROR: waiting for OpenCode task <task-id> failed: <the stderr line>` and stop.
 
-Run step 2 at most 20 times. If the job is still running after the 20th call, return these two lines and stop (the job keeps running in OpenCode):
+Run step 2 at most 25 times (about 4 hours with step 1, the default job timeout). If the job is still running after the 25th call, return these two lines and stop (the job keeps running in OpenCode):
 
 ```text
-OpenCode task <task-id> is still running after 20 wait rounds.
-Continue with: sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 480
+OpenCode task <task-id> is still running after 25 wait rounds.
+Continue with: sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570
 ```
+
+`wait-and-result` uses the `--summary` or `--full` choice the job was started with, so do not add it here.
 
 ## Return
 
-Your final message is the stdout of the last `wait-and-result` call, verbatim, from its `## Job:` line to the end. Add nothing before or after it: no summary, comment or opinion. The caller reads the report itself.
+Your final message is the stdout of the last `run` or `wait-and-result` call, verbatim, from its `## Job:` line to the end. Add nothing before or after it: no summary, comment or opinion. The caller reads the report itself. A summary report names the full report file in its `Full Report` line; do not read that file.

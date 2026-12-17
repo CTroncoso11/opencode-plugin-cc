@@ -39,49 +39,55 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 - `models` lists the models with price and context size; `config` shows and saves the default model, `profiles`, `commandModels` (`task`, `review`, `gate`, `verify`) and `escalate`. Use them to answer questions about which model runs; do not change settings unless the user asks.
 - Map `--resume` to `--resume-last`. Pass `--resume-job <task-id>` unchanged; it continues that one task's session. For `--fresh`, omit both.
 - Writable work is the default (`build` agent). For read-only work, select `--agent plan` (the companion enforces read-only permissions for this selection). Resolve a conflicting explicit agent selection with the user before dispatch.
-- Foreground (`--wait`) is the default. `--background` selects a Claude background Bash waiter, not a Claude subagent.
+- Foreground is the default: one blocking `run` call. `--background` selects a Claude background Bash waiter, not a Claude subagent.
 - Pass the watchdog flags unchanged when the user gives them: `--max-cost <usd>`, `--max-steps <n>`, `--max-files <n>`, `--max-lines <n>` and `--timeout <duration>` (`90s`, `10m`, `1h30m`; a plain number is seconds; at most `24d`). The settings `budgets.perJobUSD`, `budgets.dailyUSD` and `limits.*` give defaults (`config --set budgets.dailyUSD=5`). The daily budget also stops `review` and skips the stop review gate. A task that passes a limit is stopped and fails with a stop reason that starts with `budget:`, `size:` or `timeout:`. A size or cost limit passed between two checks is listed in the report as passed after the run.
+- Pass `--summary` when the user asks for a short report, or when the full report would be long and Claude only needs the outcome; pass `--full` to override a `reportMode: "summary"` setting. A summary report keeps the `## Job:` header, adds a `Full Report` line with the path of the full report file and the short lines of other report sections, and shows only the first lines of the output. A task keeps the choice: later `wait-and-result` and `result` calls use it unless they pass `--summary` or `--full` themselves. Read that file only when the details are needed.
 
-## Dispatch once
+## Foreground: run once
 
-Write the prepared prompt to a file in your scratchpad (for example `<scratchpad>/opencode-prompt.md`), then run:
+Write the prepared prompt to a file in your scratchpad (for example `<scratchpad>/opencode-prompt.md`), then run with a Bash timeout of 600000 ms:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --cwd "<repo>" --prompt-file "<scratchpad>/opencode-prompt.md"
+```
+
+Apply the routing selections above. `run` (the same as `task --wait`) starts a tracked worker, prints `OpenCode task started: <task-id>` on stderr, and blocks in this one call until the job ends or `--max-wait` seconds pass (default 570, at most 590). The worker reads the prompt from the job record, never from a command line. It is not a child of the `run` process, so it keeps running when the call returns, times out or is stopped.
+
+- Exit 0: the job completed. Return stdout verbatim; it starts with `## Job:`.
+- Exit 1 with a `## Job:` report on stdout: the job failed or was cancelled. Return the report verbatim; the last stderr line has the reason.
+- Exit 2: the job is still running (the last stdout line is JSON with `status`, `elapsed`, `task_id`, `workspace`, `log_file`). Wait for it with `wait-and-result`, below.
+- With `--escalate`, keep using the first task ID: `run` and `wait-and-result` follow the retry jobs and print the report of the last attempt, `result` prints the last attempt's report (exit code 2 while a retry runs), and `cancel` stops the attempt that runs now.
+- Exit 3 (bad arguments) or 4 (job not found), or no report: report `ERROR: companion dispatch failed (<stderr line>)`.
+
+### Waiting longer
+
+When `run` exits 2, call this with a Bash timeout of 600000 ms, up to 25 rounds (about 4 hours with the `run` call, the default job timeout). The job ID is found from any folder, so `--cwd` is optional here:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570
+```
+
+`wait-and-result` reconciles server-side completion itself when a detached worker exited before saving its result. A dead worker alone does not mean the OpenCode session finished. Its exit codes are the same as for `run`. After 25 rounds: report the task ID and that waiting timed out; the OpenCode job may still be running. Offer `/opencode:status`, `/opencode:result`, or `/opencode:cancel` rather than dispatching a duplicate job. If a `run` call itself timed out, take the task ID from its stderr line and wait the same way; never start the task again.
+
+## Background waiting
+
+Start the job without waiting and capture the `task-...` ID from the first stdout line (`OpenCode task started in background: <task-id>`):
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --cwd "<repo>" --prompt-file "<scratchpad>/opencode-prompt.md"
 ```
 
-Apply the routing selections above. Capture the `task-...` ID from the first stdout line (`OpenCode task started in background: <task-id>`). The companion's `--background` starts its tracked worker in both execution modes so each foreground wait can stay within Bash's execution limit. The worker reads the prompt from the job record, never from a command line.
-
-## Foreground waiting
-
-Call the following with a Bash timeout of 600000 ms, up to 20 rounds. The job ID is found from any folder, so `--cwd` is optional here:
+Then launch this shell loop through `Bash` with `run_in_background: true`, replacing `<task-id>` with the captured ID (a task started with `--summary` gets a summary report):
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 480
-```
-
-`wait-and-result` reconciles server-side completion itself when a detached worker exited before saving its result. A dead worker alone does not mean the OpenCode session finished.
-
-- Exit 0: the job completed. Return stdout verbatim; it starts with `## Job:`.
-- Exit 1 with a `## Job:` report on stdout: the job failed or was cancelled. Return the report verbatim; stderr has the reason on one line.
-- With `--escalate`, keep using the first task ID: `wait-and-result` follows the retry jobs and prints the report of the last attempt, `result` prints the last attempt's report (exit code 2 while a retry runs), and `cancel` stops the attempt that runs now.
-- Exit 2: the job is still running (stdout is one JSON line with `status`, `elapsed`, `task_id`, `workspace`, `log_file`); wait again using the same task ID.
-- Exit 3 (bad arguments) or 4 (job not found), or no report: report `ERROR: companion dispatch failed (<stderr line>)`.
-- After 20 timeouts: report the task ID and that waiting timed out; the OpenCode job may still be running. Offer `/opencode:status`, `/opencode:result`, or `/opencode:cancel` rather than dispatching a duplicate job.
-
-## Background waiting
-
-Launch this shell loop through `Bash` with `run_in_background: true`, replacing `<task-id>` with the captured ID:
-
-```bash
-for ((round = 0; round < 20; round++)); do
-  sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 480
+for ((round = 0; round < 25; round++)); do
+  sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570
   code=$?
   if [ "$code" -ne 2 ]; then
     exit "$code"
   fi
 done
-printf '%s\n' 'OpenCode task <task-id> is still running after 20 wait rounds; check /opencode:status or /opencode:result.'
+printf '%s\n' 'OpenCode task <task-id> is still running after 25 wait rounds; check /opencode:status or /opencode:result.'
 exit 2
 ```
 
@@ -93,7 +99,7 @@ Return a brief started acknowledgement with the OpenCode task ID. Let Claude's b
 | --- | --- |
 | 0 | Success (job completed, command done) |
 | 1 | Job failed or was cancelled, or OpenCode returned an error |
-| 2 | Job still running (`wait-and-result` timed out, `result` on an active job) |
+| 2 | Job still running (`run` or `wait-and-result` reached `--max-wait`, `result` on an active job) |
 | 3 | Usage error: unknown option, bad `--cwd`, unreadable `--prompt-file`, bad model |
 | 4 | Job not found, or the ID prefix matches more than one job |
 
