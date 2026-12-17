@@ -23,6 +23,8 @@ import { upsertJob, jobDataPath } from "./state.mjs";
 import { connect, createClient, formatModel } from "./opencode-server.mjs";
 import { isActiveJob } from "./job-control.mjs";
 import { worktreeChanges } from "./git.mjs";
+import { sessionDiffChanges } from "./session-diff.mjs";
+import { describeActivity } from "./progress.mjs";
 
 /**
  * Query V2 session completion without starting an unavailable service.
@@ -36,7 +38,7 @@ export async function probeSessionTerminal(sessionId, startedAtMs, opts = {}) {
       ? createClient(opts.baseUrl, { directory: opts.cwd, headers: opts.headers })
       : await connect({ start: false, cwd: opts.cwd });
     const result = await client.readSessionResult(sessionId, startedAtMs);
-    return { ...result, reachable: true };
+    return { ...result, reachable: true, client };
   } catch (err) {
     return { terminal: false, reachable: false, error: err.message };
   }
@@ -60,37 +62,8 @@ export async function getSessionLastActivity(sessionId, opts = {}) {
   if (!sessionId) return null;
   try {
     const client = await connect({ start: false, cwd: opts.cwd });
-    const arr = await client.getMessages(sessionId, { limit: 1, type: "assistant" });
-    const last = arr[0];
-    if (!last) return null;
-    const info = last;
-    const parts = Array.isArray(last.content) ? last.content : [];
-
-    const updatedMs = Math.max(
-      typeof info?.time?.completed === "number" ? info.time.completed : 0,
-      typeof info?.time?.created === "number" ? info.time.created : 0,
-    );
-    const ageSec = updatedMs ? Math.max(0, Math.floor((Date.now() - updatedMs) / 1000)) : null;
-
-    // Walk backwards to find the most recent meaningful part.
-    for (let i = parts.length - 1; i >= 0; i--) {
-      const p = parts[i];
-      if (!p) continue;
-      if (p.type === "tool") {
-        const tool = p.tool || "tool";
-        let command = "";
-        const input = p.state?.input || p.input || {};
-        if (tool === "shell") command = String(input.command || input.cmd || "");
-        else if (tool === "edit" || tool === "write") command = String(input.filePath || input.file_path || input.path || "");
-        else if (tool === "read") command = String(input.filePath || input.file_path || input.path || "");
-        else command = JSON.stringify(input).slice(0, 120);
-        return { kind: "tool", tool, command: command.slice(0, 80), ageSec };
-      }
-      if (p.type === "text" && typeof p.text === "string" && p.text.trim()) {
-        return { kind: "text", text: p.text.trim().slice(0, 80), ageSec };
-      }
-    }
-    return { kind: "none", ageSec };
+    const [last] = await client.getMessages(sessionId, { limit: 1, type: "assistant" });
+    return last ? describeActivity(last) : null;
   } catch {
     return null;
   }
@@ -172,7 +145,9 @@ export async function autoHealJob(workspace, job, opts = {}) {
 
     upsertJob(workspace, {
       id: job.id,
-      filesChanged: await worktreeChanges(workspace, job.worktreeBefore),
+      filesChanged: job.worktreeBefore
+        ? await worktreeChanges(job.worktree?.path ?? workspace, job.worktreeBefore)
+        : await sessionDiffChanges(probe.client, job.opencodeSessionId, { directory: job.worktree?.path ?? workspace, sinceMs: startedAtMs }),
       status: "completed",
       completedAt: completedIso,
       phase: "completed",
