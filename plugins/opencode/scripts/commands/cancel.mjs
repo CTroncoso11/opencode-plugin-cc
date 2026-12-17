@@ -2,7 +2,7 @@ import process from "node:process";
 
 import { EXIT, usageError } from "../lib/errors.mjs";
 import { commandContext, requireJob } from "../lib/cli.mjs";
-import { isProcessAlive } from "../lib/process.mjs";
+import { isProcessAlive, killProcessTree } from "../lib/process.mjs";
 import { connect } from "../lib/opencode-server.mjs";
 import { loadState, upsertJob } from "../lib/state.mjs";
 import { isActiveJob, resolveCancelableJob } from "../lib/job-control.mjs";
@@ -40,13 +40,7 @@ export async function run(argv) {
     }
   }
 
-  if (job.pid && job.pid !== process.pid && isProcessAlive(job.pid)) {
-    try {
-      process.kill(job.pid, "SIGTERM");
-    } catch {
-      // Process may already be gone
-    }
-  }
+  if (job.pid && job.pid !== process.pid && isProcessAlive(job.pid)) killProcessTree(job.pid);
 
   upsertJob(workspace, {
     id: job.id,

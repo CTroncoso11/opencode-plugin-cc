@@ -2,7 +2,6 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { EXIT, usageError } from "../lib/errors.mjs";
 import { commandContext, printJobReport, requireJob } from "../lib/cli.mjs";
-import { isProcessAlive } from "../lib/process.mjs";
 import { jobLogPath } from "../lib/state.mjs";
 import { findJob, isActiveJob } from "../lib/job-control.mjs";
 import { healJobs } from "../lib/auto-heal.mjs";
@@ -32,7 +31,7 @@ export async function run(argv) {
     let current = findJob(workspace, job.id);
     // A worker that died before saving its result leaves the job running;
     // ask the server whether the session finished.
-    if (isActiveJob(current) && Date.now() >= nextHeal && !isProcessAlive(current.pid)) {
+    if (isActiveJob(current) && Date.now() >= nextHeal) {
       await healJobs(workspace, [current]);
       current = findJob(workspace, job.id);
       nextHeal = Date.now() + 30_000;

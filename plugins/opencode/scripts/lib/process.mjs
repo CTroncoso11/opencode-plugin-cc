@@ -5,7 +5,7 @@
 // (native .exe/.com first). Only .cmd/.bat shims go through cmd.exe, with
 // every argument escaped for it, and .ps1 shims go through PowerShell -File.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -243,5 +243,28 @@ export function isProcessAlive(pid) {
     return true;
   } catch (err) {
     return err.code === "EPERM";
+  }
+}
+
+/**
+ * Stop a process and the processes it started. On Windows the whole tree is
+ * killed with taskkill; elsewhere `signal` goes to the process group of a
+ * detached process, or to the process alone when it leads no group.
+ * @param {number|undefined} pid
+ * @param {NodeJS.Signals} [signal]
+ */
+export function killProcessTree(pid, signal = "SIGTERM") {
+  if (!pid) return;
+  if (IS_WINDOWS) {
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true });
+    return;
+  }
+  for (const target of [-pid, pid]) {
+    try {
+      process.kill(target, signal);
+      return;
+    } catch {
+      // No such group, or already gone
+    }
   }
 }

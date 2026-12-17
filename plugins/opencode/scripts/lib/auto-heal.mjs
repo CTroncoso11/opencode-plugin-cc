@@ -23,6 +23,7 @@ import { upsertJob, jobDataPath } from "./state.mjs";
 import { connect, createClient, formatModel } from "./opencode-server.mjs";
 import { isActiveJob } from "./job-control.mjs";
 import { worktreeChanges } from "./git.mjs";
+import { isProcessAlive } from "./process.mjs";
 
 /**
  * Query V2 session completion without starting an unavailable service.
@@ -200,11 +201,13 @@ export async function autoHealJob(workspace, job, opts = {}) {
 
 /**
  * Jobs that may have finished on the server without the companion noticing.
+ * A job whose worker is alive is left to it: after the session goes idle the
+ * worker may still run hooks (verify, retries) before it records the outcome.
  * @param {object[]} jobs
  * @returns {object[]}
  */
 export function healableJobs(jobs) {
-  return (jobs ?? []).filter((j) => j.opencodeSessionId && isActiveJob(j));
+  return (jobs ?? []).filter((j) => j.opencodeSessionId && isActiveJob(j) && !isProcessAlive(j.pid));
 }
 
 /**
