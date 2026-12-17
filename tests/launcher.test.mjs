@@ -59,6 +59,28 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     assert.equal(JSON.parse((await launch({ PATH, OPENCODE_COMPANION_FROM_SOURCE: "1" }, "status")).stdout).script, "source:companion");
   });
 
+  it("explains how to switch to the release when there is no dist/ and no @opencode/client", async (t) => {
+    const plugin = path.join(dir, "unbuilt-plugin");
+    fs.mkdirSync(path.join(plugin, "scripts"), { recursive: true });
+    fs.copyFileSync(LAUNCHER, path.join(plugin, "scripts", "run.sh"));
+    fs.writeFileSync(path.join(plugin, "scripts", "opencode-companion.mjs"), probe("source:companion"));
+    const run = (env = {}) => runCommand(SH, [path.join(plugin, "scripts", "run.sh"), "status"], {
+      env: { PATH: pathWithoutBun, OPENCODE_COMPANION_RUNTIME: "", OPENCODE_COMPANION_FROM_SOURCE: "", ...env },
+    });
+    for (let parent = plugin; parent !== path.dirname(parent); parent = path.dirname(parent)) {
+      if (fs.existsSync(path.join(parent, "node_modules", "@opencode", "client"))) return t.skip(`${parent} has @opencode/client`);
+    }
+
+    const missing = await run();
+    assert.equal(missing.exitCode, 1);
+    assert.match(missing.stderr, /no compiled files \(dist\/\)/);
+    assert.match(missing.stderr, /marketplace add CTroncoso11\/opencode-plugin-cc#release/);
+    assert.equal(JSON.parse((await run({ OPENCODE_COMPANION_FROM_SOURCE: "1" })).stdout).script, "source:companion");
+
+    fs.mkdirSync(path.join(plugin, "node_modules", "@opencode", "client"), { recursive: true });
+    assert.equal(JSON.parse((await run()).stdout).script, "source:companion");
+  });
+
   it("uses bun 1.4 or later when it is on PATH", async () => {
     fakeBun("1.4.0");
     const out = await launch({ PATH: `${fakeBin}${path.delimiter}${pathWithoutBun}` }, "status");

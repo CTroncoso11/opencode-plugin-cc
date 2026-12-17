@@ -198,14 +198,9 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 
 ### Release a new version
 
-1. Raise `version` in `.claude-plugin/marketplace.json` (marketplace and plugin
-   entry), `plugins/opencode/.claude-plugin/plugin.json`, `package.json` and
-   `plugins/opencode/package.json` (and their lockfiles).
-2. Run `npm run check`, `npm run test:bun` and `claude plugin validate .`.
-3. Push to `main`, then push the tag `v<version>`. The release workflow checks
-   that the tag matches the plugin version, builds the bundles and attaches the
-   compiled plugin to a GitHub release. Users run the update steps above.
-   See [docs/build.md](docs/build.md).
+release-please opens a release PR from the Conventional Commits on `main`.
+Merging it tags the sources, builds the plugin and publishes it on the `release`
+branch and as a GitHub Release. See [docs/release.md](docs/release.md).
 
 ## Commands
 
@@ -483,9 +478,10 @@ The old V1 idle/pgrep/strict-terminal environment settings are no longer used.
   `opencode service start`. For an unhealthy service, use
   `opencode service restart`.
 - **No providers:** open OpenCode and use `/connect`, then rerun setup.
-- **Missing `@opencode/client`:** run
-  `npm ci --omit=dev --ignore-scripts --workspaces=false` in the plugin folder
-  (`plugins/opencode` of the marketplace, or the cached copy), or rerun the installer.
+- **"no compiled files (dist/)" or missing `@opencode/client`:** the plugin
+  was installed from `main`, which has only sources. Switch to the compiled
+  release as in [Move from the `main` branch marketplace](#move-from-the-main-branch-marketplace).
+  In a clone of `main`, run `npm ci` and `npm run build` at the repository root.
 - **Permission requested:** configure a narrow V2 `permissions` rule for the
   reported action/resource; the companion deliberately does not auto-approve.
 - **Plugin not loading:** run
@@ -508,8 +504,9 @@ sh plugins/opencode/scripts/run.sh setup --json
 sh plugins/opencode/scripts/run.sh doctor --json
 ```
 
-Runtime dependencies and a standalone lockfile live in `plugins/opencode/` so
-the cached Claude Code plugin can run independently of this repository.
+The installed plugin runs the bundles in `plugins/opencode/dist/`, which carry
+their dependencies, so it needs no `node_modules`. In a clone, the root
+`package-lock.json` holds every dependency; `npm ci` at the root installs them.
 
 ## License
 
