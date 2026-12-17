@@ -1,0 +1,32 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+        env:
+          OPENCODE_COMPLETION_POLL_MS: "10"
+      - name: Check the tag against the plugin version
+        run: |
+          version=$(node -p 'require("./plugins/opencode/.claude-plugin/plugin.json").version')
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match plugin version $version." >&2; exit 1; }
+      - name: Package the compiled plugin
+        run: tar -czf "opencode-plugin-cc-$GITHUB_REF_NAME.tar.gz" --exclude=node_modules .claude-plugin plugins LICENSE NOTICE README.md
+      - name: Publish the GitHub release
+        run: gh release create "$GITHUB_REF_NAME" "opencode-plugin-cc-$GITHUB_REF_NAME.tar.gz" --title "$GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

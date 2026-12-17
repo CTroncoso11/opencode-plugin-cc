@@ -14,8 +14,14 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
       - run: npm ci --ignore-scripts
-      - run: npm test
+      - run: npm run check
+        env:
+          OPENCODE_COMPLETION_POLL_MS: "10"
+      - run: npm run test:bun
         env:
           OPENCODE_COMPLETION_POLL_MS: "10"
       - run: bash -n install.sh
