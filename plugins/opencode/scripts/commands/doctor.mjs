@@ -5,7 +5,8 @@ import fs from "node:fs";
 import { EXIT } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
 import { resolveOpencodeBinary, getOpencodeVersion, runCommand } from "../lib/process.mjs";
-import { isServerRunning, discoverServer } from "../lib/opencode-server.mjs";
+import { isServerRunning, discoverServer, connect } from "../lib/opencode-server.mjs";
+import { checkServerVersion } from "../lib/version-check.mjs";
 import { loadState, stateRoot } from "../lib/state.mjs";
 import { getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { autoHealJobs, healableJobs } from "../lib/auto-heal.mjs";
@@ -41,6 +42,13 @@ export async function run(argv) {
   const serverUrl = endpoint?.url || "(not discovered)";
   if (await isServerRunning()) {
     push("opencode-server", "PASS", `${serverUrl} reachable`, null);
+    const client = await connect({ start: false, cwd: workspace }).catch(() => null);
+    const compat = client ? await checkServerVersion(client) : null;
+    if (compat?.warning) {
+      push("opencode-client", "WARN", compat.warning, `Update the plugin, or run an OpenCode ${compat.clientVersion.split(".").slice(0, 2).join(".")}.x server.`);
+    } else if (compat?.serverVersion) {
+      push("opencode-client", "PASS", `server ${compat.serverVersion}, bundled client ${compat.clientVersion ?? "unknown"}`, null);
+    }
   } else {
     push("opencode-server", "WARN", `${serverUrl} not reachable`, "Start OpenCode or run: opencode service start");
   }
