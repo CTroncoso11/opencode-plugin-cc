@@ -197,12 +197,16 @@ export function createClient(baseUrl, opts = {}) {
       const model = options.model ? parseModel(options.model) : await agentModel(options.agent);
       if (model) await native.session.switchModel({ sessionID, model }, requestOptions());
       const session = await client.getSession(sessionID);
-      const headless = headlessPermissions(options.readOnly || options.agent === "plan", allowedActions(options));
+      const readOnly = options.readOnly || options.agent === "plan";
+      const headless = headlessPermissions(readOnly, allowedActions(options));
+      // A writable run lifts the read-only denies an earlier plan run left on the session.
+      const lifted = readOnly ? [] : headlessPermissions(true);
+      const same = (rule) => (restriction) => restriction.action === rule.action && restriction.resource === rule.resource;
       await native.session.update({
         sessionID,
         permissions: [
           ...(session.permissions ?? []).filter((rule) =>
-            !headless.some((restriction) => restriction.action === rule.action && restriction.resource === rule.resource)),
+            !headless.some(same(rule)) && !(rule.effect === "deny" && lifted.some(same(rule)))),
           ...headless,
         ],
       }, requestOptions());
