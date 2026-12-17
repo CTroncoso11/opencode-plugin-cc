@@ -20,28 +20,40 @@ function explicitEndpoint() {
   };
 }
 
+const isV2 = (version) => version.startsWith("2.");
+
 export async function discoverServer() {
-  return explicitEndpoint() ?? await Service.discover({ version: (v) => v.startsWith("2.") });
+  return explicitEndpoint() ?? await Service.discover({ version: isV2 });
+}
+
+/**
+ * The version of the OpenCode server, whatever its major release, so a
+ * server the plugin cannot use can still be reported.
+ * @param {{ anyVersion?: boolean }} [options] - false finds only V2 servers
+ * @returns {Promise<string|null>} null when no server answers
+ */
+export async function serverVersion({ anyVersion = true } = {}) {
+  try {
+    const endpoint = explicitEndpoint() ?? await Service.discover({ version: anyVersion ? () => true : isV2 });
+    if (!endpoint) return null;
+    return (await createClient(endpoint.url, { headers: Service.headers(endpoint) }).health()).version ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function isServerRunning() {
-  try {
-    const endpoint = await discoverServer();
-    if (!endpoint) return false;
-    const info = await createClient(endpoint.url, { headers: Service.headers(endpoint) }).health();
-    return info.version.startsWith("2.");
-  } catch {
-    return false;
-  }
+  const version = await serverVersion({ anyVersion: false });
+  return !!version && isV2(version);
 }
 
 export async function ensureServer() {
   const endpoint = explicitEndpoint() ?? await Service.ensure({
-    version: (v) => v.startsWith("2."),
+    version: isV2,
     command: opencodeServiceCommand(),
   });
   const info = await createClient(endpoint.url, { headers: Service.headers(endpoint) }).health();
-  if (!info.version.startsWith("2.")) {
+  if (!isV2(info.version)) {
     throw new Error(`OpenCode V2 is required (server reports ${info.version}).`);
   }
   return endpoint;
@@ -156,7 +168,7 @@ export function createClient(baseUrl, opts = {}) {
     }, requestOptions()),
     getSession: (sessionID) => native.session.get({ sessionID }, requestOptions()),
     abortSession: (sessionID) => native.session.interrupt({ sessionID, resume: false }, { signal: AbortSignal.timeout(10_000) }),
-    getSessionDiff: (sessionID) => native.session.diff({ sessionID }, requestOptions()),
+    getSessionDiff: (sessionID, range = {}) => native.session.diff({ sessionID, ...range }, requestOptions()),
     // A cursor carries its page order; the server rejects a cursor with an order.
     getMessagePage: (sessionID, options = {}) => native.message.list({
       sessionID, ...(options.cursor ? {} : { order: "desc" }), ...options,

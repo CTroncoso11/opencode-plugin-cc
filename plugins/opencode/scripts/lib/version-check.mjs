@@ -47,24 +47,21 @@ export function versionWarning(serverVersion, clientVersion) {
   const server = parseVersion(serverVersion);
   const client = parseVersion(clientVersion);
   if (!server || !client) return null;
-  const newer = server[0] > client[0] || (server[0] === client[0] && server[1] > client[1]);
-  if (!newer) return null;
+  if (server[0] > client[0]) {
+    return `OpenCode server ${serverVersion} is a newer major release than the bundled ${CLIENT_PACKAGE} ${clientVersion}; `
+      + `the plugin cannot use it. Update the plugin, or run an OpenCode ${client[0]}.x server.`;
+  }
+  if (server[0] < client[0] || server[1] <= client[1]) return null;
   return `OpenCode server ${serverVersion} is newer than the bundled ${CLIENT_PACKAGE} ${clientVersion}. `
     + "New server features may be missing or behave differently; update the plugin.";
 }
 
 /**
- * Read the server version through a connected client.
- * @param {{ health: () => Promise<{ version: string }> }} client
- * @returns {Promise<{ serverVersion: string|null, clientVersion: string|null, warning: string|null }>}
+ * Compare a server version with the bundled client.
+ * @param {string|null|undefined} serverVersion
+ * @returns {{ serverVersion: string|null, clientVersion: string|null, warning: string|null }}
  */
-export async function checkServerVersion(client) {
+export function compareServerVersion(serverVersion) {
   const clientVersion = bundledClientVersion();
-  let serverVersion = null;
-  try {
-    serverVersion = (await client.health()).version ?? null;
-  } catch {
-    // Unreachable: no version to compare.
-  }
-  return { serverVersion, clientVersion, warning: versionWarning(serverVersion, clientVersion) };
+  return { serverVersion: serverVersion ?? null, clientVersion, warning: versionWarning(serverVersion, clientVersion) };
 }

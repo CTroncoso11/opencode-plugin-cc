@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getConfig } from "./config.mjs";
-import { ACTIVE_STATUSES, listWorkspaceStates, loadState, pruneJobs, stateRoot, updateState } from "./state.mjs";
+import { isPinnedJob, listWorkspaceStates, loadState, pruneJobs, stateRoot, updateState } from "./state.mjs";
 
 const DAY_MS = 86_400_000;
 const ORPHAN_GRACE_MS = 3_600_000;
@@ -13,16 +13,6 @@ const AUTO_PRUNE_INTERVAL_MS = 3_600_000;
  * @typedef {{ days?: number, maxJobs?: number }} Retention - 0 or unset means no limit
  * @typedef {{ workspace: string, removedJobs: string[], removedFiles: number, freedBytes: number, keptJobs: number, dryRun: boolean }} PruneReport
  */
-
-/**
- * Jobs that are never pruned: active ones, and ones whose isolated worktree
- * still exists (its changes may not be applied yet).
- * @param {object} job
- * @returns {boolean}
- */
-function isPinned(job) {
-  return ACTIVE_STATUSES.has(job.status) || !!(job.worktree?.path && fs.existsSync(job.worktree.path));
-}
 
 function finishedAt(job) {
   return new Date(job.completedAt ?? job.updatedAt ?? job.createdAt ?? 0).getTime() || 0;
@@ -35,8 +25,8 @@ function finishedAt(job) {
  */
 export function selectJobsToKeep(jobs, { days, maxJobs, now = Date.now() }) {
   let kept = jobs;
-  if (days > 0) kept = kept.filter((job) => isPinned(job) || finishedAt(job) >= now - days * DAY_MS);
-  if (maxJobs > 0) kept = pruneJobs(kept, maxJobs, isPinned);
+  if (days > 0) kept = kept.filter((job) => isPinnedJob(job) || finishedAt(job) >= now - days * DAY_MS);
+  if (maxJobs > 0) kept = pruneJobs(kept, maxJobs);
   return kept;
 }
 

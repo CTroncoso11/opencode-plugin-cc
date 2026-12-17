@@ -7,6 +7,7 @@ export const EVENT_FALLBACK_POLL_MS = Number(process.env.OPENCODE_EVENT_FALLBACK
 const SETTLE_POLL_MS = 250;
 const SETTLE_RETRIES = 20;
 const COALESCE_MS = 50;
+const MIN_WAKE_GAP_MS = Number(process.env.OPENCODE_EVENT_MIN_GAP_MS) || 1_000;
 
 const SETTLE_TYPES = new Set([
   "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
@@ -29,10 +30,11 @@ export function eventSessionId(event) {
 /**
  * Watch one session's events. `next(pollMs, signal)` resolves on the next
  * relevant event, or after the poll interval: `pollMs` while the stream is
- * down, the longer EVENT_FALLBACK_POLL_MS while it is live. After an event
- * that usually ends a run, the loop re-checks quickly for a few seconds, as
- * the session record can lag the event.
- * @param {{ subscribeEvents?: (options: { signal: AbortSignal }) => AsyncIterable<object> }} client
+ * down, the longer EVENT_FALLBACK_POLL_MS while it is live. Activity events
+ * wake the loop at most once per MIN_WAKE_GAP_MS; an event that usually ends
+ * a run wakes it at once, and the loop then re-checks quickly for a few
+ * seconds, as the session record can lag the event.
+ * @param {{ subscribeEvents?: (options: { signal: AbortSignal, types?: string[] }) => AsyncIterable<object> }} client
  * @param {string} sessionID
  * @param {{ signal?: AbortSignal }} [options]
  */
@@ -42,6 +44,7 @@ export function watchSession(client, sessionID, { signal } = {}) {
   let live = false;
   let pending = null;
   let settleBudget = 0;
+  let lastWake = 0;
   let wake = null;
 
   const notify = (settle) => {
@@ -51,7 +54,7 @@ export function watchSession(client, sessionID, { signal } = {}) {
 
   if (typeof client.subscribeEvents === "function") {
     (async () => {
-      for await (const event of client.subscribeEvents({ signal: stop })) {
+      for await (const event of client.subscribeEvents({ signal: stop, types: [...WAKE_TYPES] })) {
         if (event.type === "server.connected") {
           live = true;
           notify(false);
@@ -95,7 +98,10 @@ export function watchSession(client, sessionID, { signal } = {}) {
         await sleep(settling ? Math.min(SETTLE_POLL_MS, interval) : interval, abortSignal);
       }
       if (!pending) return;
+      let gap;
+      while (!pending.settle && (gap = lastWake + MIN_WAKE_GAP_MS - Date.now()) > 0) await sleep(gap, abortSignal);
       await delay(COALESCE_MS, undefined, { signal: abortSignal });
+      lastWake = Date.now();
       if (pending.settle) settleBudget = SETTLE_RETRIES;
       pending = null;
     },

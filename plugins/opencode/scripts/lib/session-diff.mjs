@@ -59,23 +59,44 @@ export function toolChangedFiles(messages, directory) {
 }
 
 /**
- * The files a session changed: session.diff when it lists any, else the
- * files its write tools touched (OpenCode keeps no diff outside git).
+ * The first and last user turns among session messages, for session.diff.
+ * @param {object[]} messages
+ * @returns {{ from: string, to: string }|null}
+ */
+export function turnRange(messages) {
+  const turns = messages
+    .filter((message) => message.type === "user" && message.id)
+    .sort((a, b) => (a.time?.created ?? 0) - (b.time?.created ?? 0));
+  return turns.length ? { from: turns[0].id, to: turns.at(-1).id } : null;
+}
+
+/**
+ * The files a session changed since `sinceMs`: session.diff over the user
+ * turns in that window when it lists any, else the files its write tools
+ * touched (OpenCode keeps no diff outside git). Without a range session.diff
+ * covers only the last turn, so the range is always given.
  * @param {{ getSessionDiff: Function, getMessagePage: Function }} client
  * @param {string} sessionId
- * @param {{ directory?: string, sinceMs?: number, messages?: object[] }} [options] - `messages` saves a second read
+ * @param {{ directory?: string, sinceMs?: number, messages?: object[] }} [options] - `messages` (the window's messages) saves a second read
  * @returns {Promise<{ files: string[], stat: string|null }|null>} null when the server cannot tell
  */
 export async function sessionDiffChanges(client, sessionId, { directory, sinceMs = 0, messages } = {}) {
-  try {
-    const entries = (await client.getSessionDiff(sessionId) ?? []).filter((e) => e?.file);
-    if (entries.length) return { files: entries.map((e) => e.file), stat: formatDiffStat(entries) };
-  } catch {
-    // Fall back to the tool calls.
+  let window = messages;
+  if (!window) {
+    try {
+      window = await sessionMessages(client, sessionId, sinceMs);
+    } catch {
+      return null;
+    }
   }
-  try {
-    return { files: toolChangedFiles(messages ?? await sessionMessages(client, sessionId, sinceMs), directory), stat: null };
-  } catch {
-    return null;
+  const range = turnRange(window);
+  if (range) {
+    try {
+      const entries = (await client.getSessionDiff(sessionId, range) ?? []).filter((e) => e?.file);
+      if (entries.length) return { files: entries.map((e) => e.file), stat: formatDiffStat(entries) };
+    } catch {
+      // Fall back to the tool calls.
+    }
   }
+  return { files: toolChangedFiles(window, directory), stat: null };
 }

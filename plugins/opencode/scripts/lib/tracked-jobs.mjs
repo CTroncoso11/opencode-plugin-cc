@@ -5,7 +5,7 @@ import { ensureDir, appendLine, writeJson } from "./fs.mjs";
 import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath, JOB_FIELD_DEFAULTS } from "./state.mjs";
 import { worktreeChanges } from "./git.mjs";
 import { formatModel } from "./opencode-server.mjs";
-import { usageForSession } from "./usage.mjs";
+import { sessionMessages, sumUsage } from "./usage.mjs";
 import { sessionDiffChanges } from "./session-diff.mjs";
 
 const SESSION_ID_ENV = "OPENCODE_COMPANION_SESSION_ID";
@@ -106,12 +106,15 @@ export async function runTrackedJob(workspacePath, job, runner) {
  * @param {{ client: object, sessionId: string, response: object, before: string|null, request: { model?: string|null, agentName?: string }, directory?: string, sinceMs?: number }} outcome
  */
 export async function recordOutcome(workspace, jobId, { client, sessionId, response, before, request, directory = workspace, sinceMs = 0 }) {
-  const filesChanged = before ? await worktreeChanges(directory, before) : await sessionDiffChanges(client, sessionId, { directory, sinceMs });
+  const messages = await sessionMessages(client, sessionId, sinceMs).catch(() => null);
+  const filesChanged = before
+    ? await worktreeChanges(directory, before)
+    : await sessionDiffChanges(client, sessionId, { directory, sinceMs, ...(messages ? { messages } : {}) });
   upsertJob(workspace, {
     id: jobId,
     model: formatModel(response?.model) ?? request.model ?? null,
     agent: response?.agent ?? request.agentName,
     filesChanged,
-    usage: await usageForSession(client, sessionId, sinceMs).catch(() => null),
+    usage: messages ? sumUsage(messages) : null,
   });
 }

@@ -116,7 +116,8 @@ export async function serveV2(t, {
     if (path === `/api/session/${sessionID}/interrupt`) return json({ interrupted: true });
     if (path === `/api/session/${sessionID}/message`) {
       if (url.searchParams.has("cursor") && url.searchParams.has("order")) return json({ error: "Cursor cannot be combined with order" }, 400);
-      return json({ data: [assistant(true)], cursor: { next: null, previous: null } });
+      const user = { id: "msg_user", type: "user", time: { created: now }, text: "prompt" };
+      return json({ data: admitted ? [assistant(true), user] : [assistant(true)], cursor: { next: null, previous: null } });
     }
     if (path === `/api/session/${sessionID}/diff`) return json({ data: diff });
     if (path === "/api/experimental/job" && jobs) return json({ data: jobs });

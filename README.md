@@ -127,8 +127,10 @@ sh ~/.claude/plugins/cache/ctroncoso-opencode-plugin-cc/opencode/*/scripts/run.s
 ```
 
 `setup` and `doctor` warn when the OpenCode server is a newer minor or major
-release than the bundled `@opencode/client`. `setup` tries the provider list a
-second time after a short wait and prints the error when it still fails.
+release than the bundled `@opencode/client`; a newer major server cannot be
+used, and they say so. `setup` tries the provider list a second time after a
+short wait and prints the error when it still fails, also when the server is
+down or cannot be reached.
 
 If the plugin is installed but disabled, enable it from the **Installed** tab (or run
 `/plugin enable opencode@ctroncoso-opencode-plugin-cc`), then `/reload-plugins`.
@@ -373,17 +375,20 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - Every finished job prints the same report: status, agent, model, duration,
   OpenCode session, workspace, files changed (`git diff --stat` of what changed
   during the job), then the output. Outside git, the files come from OpenCode's
-  session diff, or else from the files its write, edit and patch tools changed.
+  session diff over the job's own prompts (earlier prompts of a resumed session
+  are not counted), or else from the files its write, edit and patch tools changed.
   When the session started background jobs (shells, subagents), the report
   lists them under `### OpenCode Background Jobs`.
 - `status` shows live progress for a running task: step count, current tool,
-  files touched, tokens and cost so far, plus the session's background jobs.
+  files its write tools touched, tokens and cost so far, plus the session's
+  background jobs. When the task ends, `progress` holds the final totals.
 - `status --json` has a stable, versioned shape (`schemaVersion: 2`); see
   `plugins/opencode/skills/opencode-result-handling/SKILL.md`.
 - `prune` removes old jobs with their logs and result files:
   `prune [--days <n>] [--max-jobs <n>] [--dry-run] [--all] [--json]`. Without
   flags it uses the `retention` setting (`days`, `maxJobs`; 0 means no limit).
-  Running jobs, and jobs whose isolated worktree still exists, are kept. After a
+  Running jobs, and jobs whose isolated worktree still exists, are kept, by
+  `prune` and by the `retention.maxJobs` cap applied on every job update. After a
   task run, a light prune with the `retention` setting runs at most once an hour.
 
 ### Settings
@@ -425,7 +430,9 @@ is needed. Status, diagnostics, and hooks do not start a service just to inspect
 
 V2 prompt admission returns an inbox acknowledgement, not model output. The
 companion watches the session on the SDK event stream and checks session outcome,
-active execution, and pending inbox state as soon as an event arrives. Polling
+active execution, and pending inbox state when an event arrives (tool and step
+events at most once a second; the stream subscribes only to the event types
+that matter). Polling
 stays as the fallback: every 10 s while the stream is live
 (`OPENCODE_EVENT_FALLBACK_POLL_MS`), every 5 s without it
 (`OPENCODE_COMPLETION_POLL_MS`). A completed tool-call step is **not** a

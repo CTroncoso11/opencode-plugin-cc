@@ -6,9 +6,9 @@ import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { serveV2, cli } from "./v2-fixture.mjs";
 import { resolveOpencodeBinary } from "../plugins/opencode/scripts/lib/process.mjs";
 import { watchSession, eventSessionId } from "../plugins/opencode/scripts/lib/session-events.mjs";
-import { formatDiffStat, sessionDiffChanges, toolChangedFiles } from "../plugins/opencode/scripts/lib/session-diff.mjs";
+import { formatDiffStat, sessionDiffChanges, toolChangedFiles, turnRange } from "../plugins/opencode/scripts/lib/session-diff.mjs";
 import {
-  collectProgress, describeProgress, describeBackgroundJobs, describeActivity, mergeBackgroundJobs,
+  collectProgress, describeProgress, describeBackgroundJobs, describeActivity, mergeBackgroundJobs, messageReader,
 } from "../plugins/opencode/scripts/lib/progress.mjs";
 import { bundledClientVersion, parseVersion, versionWarning } from "../plugins/opencode/scripts/lib/version-check.mjs";
 import { renderStatus, renderResult } from "../plugins/opencode/scripts/lib/render.mjs";
@@ -26,7 +26,10 @@ function eventQueue() {
       wake?.();
     },
     client: {
-      async *subscribeEvents({ signal }) {
+      options: null,
+      async *subscribeEvents(options) {
+        const { signal } = options;
+        this.options = options;
         while (!signal.aborted) {
           if (queue.length === 0) {
             await new Promise((resolve) => {
@@ -56,11 +59,29 @@ describe("session events", () => {
       setTimeout(() => events.push({ type: "session.execution.succeeded", data: { sessionID: "ses_a" } }), 60);
       await watch.next(10);
       const waited = Date.now() - started;
-      assert.ok(waited >= 60 && waited < 2_000, `woke after ${waited} ms`);
+      assert.ok(waited >= 60 && waited < 900, `woke after ${waited} ms`);
+      assert.ok(events.client.options.types.includes("session.idle"));
+      assert.ok(!events.client.options.types.includes("session.text.delta"), "only wake events are subscribed");
 
       const settle = Date.now();
       await watch.next(10);
       assert.ok(Date.now() - settle < 1_000, "re-checks quickly after a terminal event");
+    } finally {
+      watch.close();
+    }
+  });
+
+  it("activity events wake the loop at most once a second", async () => {
+    const events = eventQueue();
+    const watch = watchSession(events.client, "ses_a");
+    try {
+      events.push({ type: "server.connected", data: {} });
+      await watch.next(10);
+      const started = Date.now();
+      for (let i = 0; i < 5; i++) events.push({ type: "session.tool.called", data: { sessionID: "ses_a" } });
+      await watch.next(10);
+      const waited = Date.now() - started;
+      assert.ok(waited >= 900 && waited < 3_000, `woke after ${waited} ms`);
     } finally {
       watch.close();
     }
@@ -115,16 +136,37 @@ describe("files changed outside git", () => {
     assert.deepEqual(await sessionDiffChanges(server.client, server.sessionID), { files: [], stat: null });
   });
 
-  it("reads changed files from session.diff and reports them", async (t) => {
+  it("reads changed files from session.diff over the job's turns and reports them", async (t) => {
     const server = await serveV2(t, { diff: [{ file: "notes.txt", additions: 2, deletions: 0, status: "added" }] });
-    assert.deepEqual((await sessionDiffChanges(server.client, server.sessionID)).files, ["notes.txt"]);
-    assert.equal(await sessionDiffChanges({ getSessionDiff: async () => { throw new Error("down"); } }, "s"), null);
+    assert.deepEqual(await sessionDiffChanges(server.client, server.sessionID), { files: [], stat: null }, "no turn yet, no diff");
+    assert.equal(await sessionDiffChanges({ getMessagePage: async () => { throw new Error("down"); } }, "s"), null);
 
     const run = cli(t, server.baseUrl);
     const result = await run("task", "Write notes");
     assert.equal(result.exitCode, 0, result.stderr);
     assert.match(result.stdout, /- \*\*Files Changed\*\*: 1 file changed, 2 insertions\(\+\)/);
     assert.match(result.stdout, /notes\.txt \| \+2 -0/);
+    const diff = server.calls.find((c) => c.path.endsWith("/diff"));
+    assert.equal(diff.query.get("from"), "msg_user");
+    assert.equal(diff.query.get("to"), "msg_user");
+  });
+
+  it("limits session.diff to the turns since the job started", async () => {
+    const messages = [
+      { id: "u1", type: "user", time: { created: 100 } },
+      { id: "a1", type: "assistant", time: { created: 101 } },
+      { id: "u3", type: "user", time: { created: 300 } },
+      { id: "u2", type: "user", time: { created: 200 } },
+    ];
+    assert.deepEqual(turnRange(messages), { from: "u1", to: "u3" });
+    assert.equal(turnRange([{ id: "a", type: "assistant" }]), null);
+    let range;
+    const client = {
+      getMessagePage: async () => ({ data: messages, cursor: { next: null } }),
+      getSessionDiff: async (_id, r) => { range = r; return [{ file: "b.txt", additions: 1 }]; },
+    };
+    assert.deepEqual((await sessionDiffChanges(client, "s", { sinceMs: 150 })).files, ["b.txt"]);
+    assert.deepEqual(range, { from: "u2", to: "u3" });
   });
 });
 
@@ -138,15 +180,41 @@ describe("live progress and background jobs", () => {
     const server = await serveV2(t, { jobs: [backgroundJob] });
     const message = {
       type: "assistant", time: { created: Date.now() },
-      content: [{ type: "tool", tool: "edit", state: { input: { filePath: "src/a.js" } } }],
+      content: [{ type: "tool", tool: "edit", state: { status: "completed", input: { filePath: "src/a.js" } } }],
     };
-    const { progress, backgroundJobs } = await collectProgress(server.client, server.sessionID, { message });
+    const readMessages = async () => [{ ...message, cost: 0.5 }];
+    const { progress, backgroundJobs } = await collectProgress(server.client, server.sessionID, { message, readMessages });
     assert.equal(progress.steps, 1);
     assert.equal(progress.tool, "edit: src/a.js");
-    assert.deepEqual(progress.files, ["src/fixed.js"]);
-    assert.equal(progress.costUSD, 0);
+    assert.deepEqual(progress.files, ["src/a.js"]);
+    assert.equal(progress.costUSD, 0.5);
+    assert.ok(!server.calls.some((c) => c.path.endsWith("/diff")), "progress does not read the session diff");
     assert.equal(backgroundJobs[0].title, "npm test");
     assert.equal(backgroundJobs[0].status, "running");
+  });
+
+  it("re-reads only the messages from the oldest unfinished one on", async () => {
+    const list = [
+      { id: "m3", type: "assistant", time: { created: 300 } },
+      { id: "m2", type: "user", time: { created: 200 } },
+    ];
+    const older = [{ id: "m1", type: "assistant", time: { created: 100, completed: 150 } }];
+    const pages = [];
+    const client = {
+      getMessagePage: async (_id, { cursor }) => {
+        pages.push(cursor ?? "first");
+        return cursor ? { data: older, cursor: { next: null } } : { data: list, cursor: { next: "c2" } };
+      },
+    };
+    const read = messageReader(client, "s");
+    assert.deepEqual((await read()).map((m) => m.id).sort(), ["m1", "m2", "m3"]);
+    assert.deepEqual(pages, ["first", "c2"]);
+    list[0] = { ...list[0], time: { created: 300, completed: 400 }, cost: 1 };
+    pages.length = 0;
+    const second = await read();
+    assert.deepEqual(pages, ["first"], "older finished messages are not read again");
+    assert.equal(second.find((m) => m.id === "m3").cost, 1);
+    assert.equal(second.length, 3);
   });
 
   it("marks saved background jobs that OpenCode no longer lists as ended", () => {
@@ -189,6 +257,9 @@ describe("live progress and background jobs", () => {
     const status = JSON.parse((await run("status", jobID, "--json")).stdout);
     assert.equal(status.schemaVersion, 2);
     assert.equal(status.job.backgroundJobs[0].title, "npm test");
+    assert.deepEqual(status.job.progress.files, ["src/fixed.js"], "the final progress matches the report");
+    assert.equal(status.job.progress.steps, 1);
+    assert.equal(status.job.progress.tool, null);
     const result = await run("result", jobID);
     assert.match(result.stdout, /- shell running: npm test/);
   });
@@ -201,7 +272,8 @@ describe("setup and doctor", () => {
     assert.equal(versionWarning("2.6.9", "2.6.3"), null);
     assert.equal(versionWarning("2.5.0", "2.6.3"), null);
     assert.match(versionWarning("2.7.0", "2.6.3"), /newer than the bundled @opencode\/client 2\.6\.3/);
-    assert.match(versionWarning("3.0.0", "2.6.3"), /newer/);
+    assert.match(versionWarning("3.0.0", "2.6.3"), /newer major release .* cannot use it\. .*OpenCode 2\.x server/);
+    assert.equal(versionWarning("3.0.0", "3.1.0"), null);
     assert.equal(versionWarning(null, "2.6.3"), null);
   });
 
@@ -219,6 +291,26 @@ describe("setup and doctor", () => {
     const ok = await cli(t, flaky.baseUrl, { OPENCODE_SETUP_RETRY_MS: "10" })("setup");
     assert.match(ok.stdout, /Configured Providers\*\*: deepseek/);
     assert.match(ok.stdout, /Warning\*\*: OpenCode server 2\.99\.0 is newer/);
+  });
+
+  it("setup reports an unreachable server instead of sending the user to /connect", withBinary, async (t) => {
+    const result = await cli(t, "http://127.0.0.1:1", { OPENCODE_SETUP_RETRY_MS: "10" })("setup");
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.match(result.stdout, /Server Running\*\*: No/);
+    assert.match(result.stdout, /Could not list providers/);
+    assert.doesNotMatch(result.stdout, /\/connect/);
+  });
+
+  it("setup and doctor warn about a newer major server the plugin cannot use", withBinary, async (t) => {
+    const server = await serveV2(t, { version: "3.0.0" });
+    const run = cli(t, server.baseUrl, { OPENCODE_SETUP_RETRY_MS: "10" });
+    const setup = JSON.parse((await run("setup", "--json")).stdout);
+    assert.equal(setup.serverRunning, false);
+    assert.equal(setup.serverVersion, "3.0.0");
+    assert.match(setup.versionWarning, /newer major release/);
+    const checks = JSON.parse((await run("doctor", "--json")).stdout).checks;
+    assert.match(checks.find((c) => c.name === "opencode-server").detail, /OpenCode 3\.0\.0 answers/);
+    assert.equal(checks.find((c) => c.name === "opencode-client").status, "WARN");
   });
 
   it("doctor warns when the server is newer than the client", withBinary, async (t) => {
@@ -290,6 +382,21 @@ describe("prune", () => {
     cleanupTmpDir(keptTree);
   });
 
+  it("the job cap of every job update keeps jobs whose worktree still exists", () => {
+    const tree = createTmpDir("cap-tree");
+    const old = new Date(Date.now() - DAY).toISOString();
+    lib.saveState(workspace, {
+      config: {}, settings: { retention: { maxJobs: 1 } },
+      jobs: [
+        { id: "task-gone", status: "completed", updatedAt: old, worktree: { path: path.join(tree, "missing") } },
+        { id: "task-tree", status: "completed", updatedAt: old, worktree: { path: tree } },
+      ],
+    });
+    lib.upsertJob(workspace, { id: "task-new", status: "queued" });
+    assert.deepEqual(lib.loadState(workspace).jobs.map((j) => j.id).sort(), ["task-new", "task-tree"]);
+    cleanupTmpDir(tree);
+  });
+
   it("the job cap follows retention.maxJobs; 0 means no limit", () => {
     assert.equal(lib.jobLimit({ settings: { retention: { maxJobs: 3 } } }), 3);
     assert.equal(lib.jobLimit({ settings: { retention: { maxJobs: 0 } } }), Infinity);
@@ -317,5 +424,57 @@ describe("prune", () => {
     assert.equal(parsed.workspaces[0].keptJobs, 1);
     const text = await run("prune", "--all");
     assert.match(text.stdout, /Removed 0 job\(s\)/);
+  });
+});
+
+describe("progress hook", () => {
+  let dataDir;
+  const saved = process.env.OPENCODE_COMPANION_DATA;
+
+  before(() => {
+    dataDir = createTmpDir("opencode-progress");
+    process.env.OPENCODE_COMPANION_DATA = dataDir;
+  });
+
+  after(() => {
+    if (saved === undefined) delete process.env.OPENCODE_COMPANION_DATA;
+    else process.env.OPENCODE_COMPANION_DATA = saved;
+    cleanupTmpDir(dataDir);
+  });
+
+  it("measures one at a time, off the wait loop, and leaves a final progress", async () => {
+    const { listJobHooks, createJobContext } = await import("../plugins/opencode/scripts/lib/job-hooks.mjs");
+    const { upsertJob } = await import("../plugins/opencode/scripts/lib/state.mjs");
+    const { findJob } = await import("../plugins/opencode/scripts/lib/job-control.mjs");
+    await import("../plugins/opencode/scripts/lib/job-hooks/runtime.mjs");
+    const hook = listJobHooks().find((h) => h.id === "runtime");
+
+    const workspace = createTmpDir("progress-workspace");
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let reads = 0;
+    const client = {
+      getMessagePage: async () => {
+        reads++;
+        await gate;
+        return { data: [{ id: "a", type: "assistant", time: { created: 1, completed: 2 }, cost: 0.25 }], cursor: { next: null } };
+      },
+      listJobs: async () => [],
+    };
+    upsertJob(workspace, { id: "task-hook", status: "running" });
+    const ctx = createJobContext({ job: { id: "task-hook" }, workspace, client, sessionId: "s", options: { taskText: "x" } });
+    hook.onBeforePrompt(ctx);
+    const started = Date.now();
+    for (let i = 0; i < 3; i++) await hook.onProgress(ctx, {});
+    assert.ok(Date.now() - started < 200, "onProgress does not wait for a measurement");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(reads, 1, "one measurement at a time");
+    release();
+    await hook.onAfterRun(ctx, { ok: true });
+    assert.equal(reads, 2, "one final measurement, no queued one");
+    const progress = findJob(workspace, "task-hook").progress;
+    assert.equal(progress.costUSD, 0.25);
+    assert.equal(progress.steps, 1);
+    cleanupTmpDir(workspace);
   });
 });

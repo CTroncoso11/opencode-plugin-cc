@@ -264,14 +264,24 @@ export function jobLimit(state) {
 }
 
 /**
- * Keep at most `limit` jobs, dropping the oldest finished ones first. Active
- * jobs (and any job `pinned` accepts) are always kept, however many there are.
+ * Jobs that are never pruned: active ones, and ones whose isolated worktree
+ * still exists (its changes may not be applied yet).
+ * @param {object} job
+ * @returns {boolean}
+ */
+export function isPinnedJob(job) {
+  return ACTIVE_STATUSES.has(job.status) || !!(job.worktree?.path && fs.existsSync(job.worktree.path));
+}
+
+/**
+ * Keep at most `limit` jobs, dropping the oldest unpinned ones first. Pinned
+ * jobs are always kept, however many there are.
  * @param {object[]} jobs
  * @param {number} [limit]
  * @param {(job: object) => boolean} [pinned]
  * @returns {object[]}
  */
-export function pruneJobs(jobs, limit = MAX_JOBS, pinned = (job) => ACTIVE_STATUSES.has(job.status)) {
+export function pruneJobs(jobs, limit = MAX_JOBS, pinned = isPinnedJob) {
   if (jobs.length <= limit) return jobs;
   const time = (job) => new Date(job.updatedAt).getTime() || 0;
   const removable = jobs.filter((job) => !pinned(job)).sort((a, b) => time(b) - time(a));

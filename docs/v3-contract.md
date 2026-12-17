@@ -249,7 +249,8 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 1. connect, snapshot, create or resume the session, then build `ctx`;
 2. `onBeforePrompt(ctx)` - may change `ctx.prompt` or call `ctx.abort`;
 3. the prompt is sent; `onProgress(ctx, snapshot)` runs after every check that is
-   not final: on each session event (tool call, step end, ...) and at least every
+   not final: on session events (tool call, step end, ...; at most once a second,
+   at once for an event that ends a run) and at least every
    `OPENCODE_EVENT_FALLBACK_POLL_MS` (10 s) while the event stream is live, else
    every `OPENCODE_COMPLETION_POLL_MS` (5 s).
    `snapshot` is `{ terminal, outcome, message, text, finish, error, lastUpdatedAt }`;

@@ -1,7 +1,7 @@
 // Live progress of a running task and the OpenCode background jobs of its session.
 
 import { sessionMessages, sumUsage } from "./usage.mjs";
-import { sessionDiffChanges } from "./session-diff.mjs";
+import { toolChangedFiles } from "./session-diff.mjs";
 import { connect } from "./opencode-server.mjs";
 import { upsertJob } from "./state.mjs";
 
@@ -96,31 +96,64 @@ export function mergeBackgroundJobs(previous, current) {
   return [...current, ...gone].slice(0, MAX_BACKGROUND_JOBS);
 }
 
+const OPEN_TYPES = new Set(["assistant", "shell", "compaction"]);
+
+/**
+ * A reader of a running session's messages created at or after `sinceMs`.
+ * Finished messages are kept between reads, so each read fetches only the
+ * messages from the oldest unfinished one on.
+ * @param {Parameters<typeof sessionMessages>[0]} client
+ * @param {string} sessionId
+ * @param {number} [sinceMs]
+ * @returns {() => Promise<object[]>}
+ */
+export function messageReader(client, sessionId, sinceMs = 0) {
+  const known = new Map();
+  let from = sinceMs;
+  const created = (message) => message.time?.created ?? 0;
+  return async () => {
+    for (const message of await sessionMessages(client, sessionId, from)) known.set(message.id, message);
+    const all = [...known.values()];
+    const open = all.filter((message) => OPEN_TYPES.has(message.type) && !message.time?.completed);
+    from = Math.max(sinceMs, ...(open.length ? [Math.min(...open.map(created))] : all.map(created)));
+    return all;
+  };
+}
+
+/**
+ * @param {import("./usage.mjs").SessionUsage|null} usage
+ * @param {string[]|null} files
+ * @param {string|null} [tool]
+ * @returns {JobProgress}
+ */
+export function progressFromUsage(usage, files, tool = null) {
+  return {
+    updatedAt: new Date().toISOString(),
+    steps: usage?.steps ?? null,
+    tool,
+    files,
+    tokens: usage?.tokens ?? null,
+    costUSD: usage?.costUSD ?? null,
+  };
+}
+
 /**
  * Measure a running task: steps, tokens and cost so far, the current tool,
- * the files touched and the session's background jobs.
+ * the files its write tools touched and the session's background jobs.
  * @param {object} client
  * @param {string} sessionId
- * @param {{ sinceMs?: number, message?: object, directory?: string }} [options] - `message` is the last assistant message
+ * @param {{ sinceMs?: number, message?: object, directory?: string, readMessages?: () => Promise<object[]> }} [options] - `message` is the last assistant message
  * @returns {Promise<{ progress: JobProgress, backgroundJobs: BackgroundJob[]|null }>}
  */
-export async function collectProgress(client, sessionId, { sinceMs = 0, message, directory } = {}) {
+export async function collectProgress(client, sessionId, { sinceMs = 0, message, directory, readMessages } = {}) {
   const [messages, backgroundJobs] = await Promise.all([
-    sessionMessages(client, sessionId, sinceMs).catch(() => null),
+    (readMessages ? readMessages() : sessionMessages(client, sessionId, sinceMs)).catch(() => null),
     fetchBackgroundJobs(client, sessionId),
   ]);
-  const usage = messages ? sumUsage(messages) : null;
-  const changes = await sessionDiffChanges(client, sessionId, { directory, sinceMs, ...(messages ? { messages } : {}) });
   const activity = message ? describeActivity(message) : null;
+  const tool = activity?.kind === "tool" ? `${activity.tool}${activity.command ? `: ${activity.command}` : ""}` : null;
   return {
-    progress: {
-      updatedAt: new Date().toISOString(),
-      steps: usage?.steps ?? null,
-      tool: activity?.kind === "tool" ? `${activity.tool}${activity.command ? `: ${activity.command}` : ""}` : null,
-      files: changes?.files ?? null,
-      tokens: usage?.tokens ?? null,
-      costUSD: usage?.costUSD ?? null,
-    },
+    progress: progressFromUsage(messages ? sumUsage(messages) : null, messages ? toolChangedFiles(messages, directory) : null, tool),
     backgroundJobs,
   };
 }

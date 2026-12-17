@@ -99,6 +99,6 @@ Errors are one line on stderr, prefixed with `opencode-companion <subcommand>:`.
 
 - `status <task-id>` shows a running task's live progress (step, current tool, files touched, tokens and cost so far) and its OpenCode background jobs; use it instead of reading the log.
 - `prune [--days <n>] [--max-jobs <n>] [--dry-run] [--all] [--json]` removes old finished jobs with their logs. Run it only when the user asks to clean up; a light prune already runs after task runs.
-- `setup` and `doctor` print a warning when the OpenCode server is newer than the bundled client; pass it on to the user.
+- `setup` and `doctor` print a warning when the OpenCode server is newer than the bundled client (a newer major server cannot be used); pass it on to the user.
 
 For progress inspection or failure handling, invoke the inline `opencode:opencode-result-handling` skill so its plugin paths resolve too. Report dispatch failures without substituting a Claude implementation.
