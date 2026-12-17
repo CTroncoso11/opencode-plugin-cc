@@ -23,12 +23,9 @@ test("installer prepares the marketplace without installing or enabling plugins,
   const unrelated = { env: { EXISTING: "keep" }, enabledPlugins: { "other@marketplace": true, "disabled@marketplace": false } };
   fs.writeFileSync(settingsPath, JSON.stringify({ ...unrelated, enabledPlugins: { ...unrelated.enabledPlugins, [pluginID]: false } }));
 
-  // Only skip network-dependent dependency installation. All filesystem changes
-  // run through the real installer, not a mocked persistence layer.
-  const bin = path.join(home, "bin");
-  fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-  const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: config, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  // The marketplace folder is not a git checkout, so the installer keeps it and
+  // needs no network. All filesystem changes run through the real installer.
+  const env = { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: config };
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await runCommand("bash", [path.resolve("install.sh")], { env });
     assert.equal(result.exitCode, 0, result.stderr);
@@ -43,6 +40,7 @@ test("installer prepares the marketplace without installing or enabling plugins,
     }
     const marketplaces = JSON.parse(fs.readFileSync(path.join(config, "plugins/known_marketplaces.json"), "utf8"));
     assert.equal(marketplaces["ctroncoso-opencode-plugin-cc"].installLocation, marketplace);
+    assert.deepEqual(marketplaces["ctroncoso-opencode-plugin-cc"].source, { source: "github", repo: "CTroncoso11/opencode-plugin-cc", ref: "release" });
     assert.match(result.stdout, /\/plugin install opencode@ctroncoso-opencode-plugin-cc/);
     if (attempt === 0) {
       fs.writeFileSync(installedPath, '{"version":2,"plugins":{"other@marketplace":[]}}\n');

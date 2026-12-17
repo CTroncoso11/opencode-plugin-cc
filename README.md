@@ -26,8 +26,9 @@ Do not add it to OpenCode's `plugins` configuration.
 - [Claude Code](https://claude.com/claude-code)
 - [OpenCode V2](https://opencode.ai/v2/docs/) in your PATH
 - A configured AI provider in OpenCode (open OpenCode and use `/connect`)
-- Node.js **22.6 or later** (always needed by the installer and npm), or Bun **1.4 or later**
-  to run the companion; plus npm, Git and a POSIX `sh` (Git Bash on Windows)
+- Node.js **22 or later**, or Bun **1.4 or later**, to run the companion; plus Git and
+  a POSIX `sh` (Git Bash on Windows). Releases are compiled: you do not need npm,
+  TypeScript or `node_modules`. The optional installer script needs Node.js 22.6.
 
 If you already have V2, keep your existing installation and configuration.
 For a new installation:
@@ -44,7 +45,7 @@ This repository is a Claude Code **plugin marketplace** with one plugin.
 | Item | Value |
 | --- | --- |
 | Marketplace name | `ctroncoso-opencode-plugin-cc` |
-| Marketplace source | GitHub `CTroncoso11/opencode-plugin-cc` (branch `main`) |
+| Marketplace source | GitHub `CTroncoso11/opencode-plugin-cc`, branch `release` (compiled releases) |
 | Manifest | [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) |
 | Plugin | `opencode` (folder `plugins/opencode`, manifest `plugins/opencode/.claude-plugin/plugin.json`) |
 | Plugin ID | `opencode@ctroncoso-opencode-plugin-cc` |
@@ -56,12 +57,14 @@ This repository is a Claude Code **plugin marketplace** with one plugin.
 The same steps work on macOS, Linux and Windows. Inside Claude Code:
 
 ```text
-/plugin marketplace add CTroncoso11/opencode-plugin-cc
+/plugin marketplace add CTroncoso11/opencode-plugin-cc#release
 /plugin install opencode@ctroncoso-opencode-plugin-cc
 /reload-plugins
 /opencode:setup
 ```
 
+`#release` is the branch that holds the latest compiled release. `main` holds the
+sources, which need a build, so do not add the marketplace without `#release`.
 Choose the installation scope in the plugin panel (for example,
 **Install for you (user scope)**). `/opencode:setup` checks OpenCode, its
 service and its providers.
@@ -69,13 +72,16 @@ service and its providers.
 From the terminal, outside a session, the same steps are:
 
 ```bash
-claude plugin marketplace add CTroncoso11/opencode-plugin-cc
+claude plugin marketplace add CTroncoso11/opencode-plugin-cc#release
 claude plugin install opencode@ctroncoso-opencode-plugin-cc
 ```
 
-Alternative: the installer script clones the marketplace, prepares the locked
-`@opencode/client` dependency with npm and registers the marketplace (SSH first,
-then HTTPS). It does **not** install or enable the plugin.
+Without a GitHub SSH key, set `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` first, so
+Claude Code clones over HTTPS.
+
+Alternative: the installer script clones the `release` branch (or the ref in
+`OPENCODE_PLUGIN_REF`) and registers the marketplace, SSH first, then HTTPS. It
+does **not** install or enable the plugin.
 
 ```bash
 ! curl -fsSL https://raw.githubusercontent.com/CTroncoso11/opencode-plugin-cc/main/install.sh | bash
@@ -83,19 +89,28 @@ then HTTPS). It does **not** install or enable the plugin.
 
 Then run `/plugin install opencode@ctroncoso-opencode-plugin-cc` and `/reload-plugins`.
 
-### Install from a local clone
+### Install one version
 
-Use this to test changes before you push them:
+Every release has a tag `opencode--v<version>` on the `release` branch. Add the
+marketplace at that tag to stay on that version:
+
+```text
+/plugin marketplace add CTroncoso11/opencode-plugin-cc#opencode--v2.3.0
+```
+
+The [GitHub Releases](https://github.com/CTroncoso11/opencode-plugin-cc/releases)
+also have `opencode-plugin-cc-v<version>.zip`, the same compiled marketplace, and
+`SHA256SUMS`. To install without git access:
 
 ```bash
-git clone git@github.com:CTroncoso11/opencode-plugin-cc.git
-cd opencode-plugin-cc
-npm --prefix plugins/opencode ci --omit=dev --ignore-scripts --workspaces=false
-claude plugin marketplace add "$(pwd)"
+sha256sum -c SHA256SUMS
+unzip opencode-plugin-cc-v2.3.0.zip -d opencode-plugin-cc
+claude plugin marketplace add ./opencode-plugin-cc
 claude plugin install opencode@ctroncoso-opencode-plugin-cc
 ```
 
-Then run `/reload-plugins` in Claude Code.
+The `source-v<version>` tags mark the sources of a release on `main`. They have no
+compiled files; do not install from them.
 
 ### Update
 
@@ -104,6 +119,44 @@ Then run `/reload-plugins` in Claude Code.
 /plugin update opencode@ctroncoso-opencode-plugin-cc
 /reload-plugins
 ```
+
+Claude Code gives you a new copy when the plugin version changes. To update
+without these commands, turn on auto-update for the marketplace under
+**Marketplaces** in `/plugin`. A marketplace added at a `opencode--v<version>` tag
+never moves; remove it and add a newer tag, or `#release`.
+
+Release notes are in [CHANGELOG.md](CHANGELOG.md) and on the GitHub Releases page.
+
+### Move from the `main` branch marketplace
+
+Versions up to 2.2.0 were installed from `main`. Switch to the compiled
+releases once; `--keep-data` keeps your jobs and settings:
+
+```bash
+claude plugin uninstall opencode@ctroncoso-opencode-plugin-cc --keep-data
+claude plugin marketplace remove ctroncoso-opencode-plugin-cc
+claude plugin marketplace add CTroncoso11/opencode-plugin-cc#release
+claude plugin install opencode@ctroncoso-opencode-plugin-cc
+```
+
+### Install from a local clone
+
+Use this to test changes before you push them. A clone of `main` must be built
+first:
+
+```bash
+git clone git@github.com:CTroncoso11/opencode-plugin-cc.git
+cd opencode-plugin-cc
+npm ci
+npm run build
+claude plugin marketplace add "$(pwd)"
+claude plugin install opencode@ctroncoso-opencode-plugin-cc
+```
+
+Then run `/reload-plugins` in Claude Code. A marketplace added from a local
+folder loads the plugin in place, so a rebuild takes effect at the next
+`/reload-plugins`. Maintainers: see [docs/release.md](docs/release.md) to cut a
+release and [docs/build.md](docs/build.md) for the toolchain.
 
 ### Move from armedi's or tasict's marketplace
 
@@ -145,14 +198,9 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 
 ### Release a new version
 
-1. Raise `version` in `.claude-plugin/marketplace.json` (marketplace and plugin
-   entry), `plugins/opencode/.claude-plugin/plugin.json`, `package.json` and
-   `plugins/opencode/package.json` (and their lockfiles).
-2. Run `npm run check`, `npm run test:bun` and `claude plugin validate .`.
-3. Push to `main`, then push the tag `v<version>`. The release workflow checks
-   that the tag matches the plugin version, builds the bundles and attaches the
-   compiled plugin to a GitHub release. Users run the update steps above.
-   See [docs/build.md](docs/build.md).
+release-please opens a release PR from the Conventional Commits on `main`.
+Merging it tags the sources, builds the plugin and publishes it on the `release`
+branch and as a GitHub Release. See [docs/release.md](docs/release.md).
 
 ## Commands
 
@@ -430,9 +478,10 @@ The old V1 idle/pgrep/strict-terminal environment settings are no longer used.
   `opencode service start`. For an unhealthy service, use
   `opencode service restart`.
 - **No providers:** open OpenCode and use `/connect`, then rerun setup.
-- **Missing `@opencode/client`:** run
-  `npm ci --omit=dev --ignore-scripts --workspaces=false` in the plugin folder
-  (`plugins/opencode` of the marketplace, or the cached copy), or rerun the installer.
+- **"no compiled files (dist/)" or missing `@opencode/client`:** the plugin
+  was installed from `main`, which has only sources. Switch to the compiled
+  release as in [Move from the `main` branch marketplace](#move-from-the-main-branch-marketplace).
+  In a clone of `main`, run `npm ci` and `npm run build` at the repository root.
 - **Permission requested:** configure a narrow V2 `permissions` rule for the
   reported action/resource; the companion deliberately does not auto-approve.
 - **Plugin not loading:** run
@@ -455,8 +504,9 @@ sh plugins/opencode/scripts/run.sh setup --json
 sh plugins/opencode/scripts/run.sh doctor --json
 ```
 
-Runtime dependencies and a standalone lockfile live in `plugins/opencode/` so
-the cached Claude Code plugin can run independently of this repository.
+The installed plugin runs the bundles in `plugins/opencode/dist/`, which carry
+their dependencies, so it needs no `node_modules`. In a clone, the root
+`package-lock.json` holds every dependency; `npm ci` at the root installs them.
 
 ## License
 
