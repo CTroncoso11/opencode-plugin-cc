@@ -2,9 +2,10 @@
 
 import path from "node:path";
 import { ensureDir, appendLine, writeJson } from "./fs.mjs";
-import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath } from "./state.mjs";
+import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath, JOB_FIELD_DEFAULTS } from "./state.mjs";
 import { worktreeChanges } from "./git.mjs";
 import { formatModel } from "./opencode-server.mjs";
+import { usageForSession } from "./usage.mjs";
 
 const SESSION_ID_ENV = "OPENCODE_COMPANION_SESSION_ID";
 
@@ -34,6 +35,7 @@ export function createJobRecord(workspacePath, type, meta = {}) {
     status: "pending",
     sessionId: getClaudeSessionId(),
     workspace: workspacePath,
+    ...structuredClone(JOB_FIELD_DEFAULTS),
     ...meta,
   };
   upsertJob(workspacePath, job);
@@ -100,10 +102,10 @@ export async function runTrackedJob(workspacePath, job, runner) {
  * Outside git, OpenCode's own session diff gives the changed file names.
  * @param {string} workspace
  * @param {string} jobId
- * @param {{ client: object, sessionId: string, response: object, before: string|null, request: { model?: string|null, agentName?: string } }} outcome
+ * @param {{ client: object, sessionId: string, response: object, before: string|null, request: { model?: string|null, agentName?: string }, directory?: string, sinceMs?: number }} outcome
  */
-export async function recordOutcome(workspace, jobId, { client, sessionId, response, before, request }) {
-  let filesChanged = await worktreeChanges(workspace, before);
+export async function recordOutcome(workspace, jobId, { client, sessionId, response, before, request, directory = workspace, sinceMs = 0 }) {
+  let filesChanged = await worktreeChanges(directory, before);
   if (!filesChanged && !before) {
     try {
       const diff = await client.getSessionDiff(sessionId);
@@ -117,5 +119,6 @@ export async function recordOutcome(workspace, jobId, { client, sessionId, respo
     model: formatModel(response?.model) ?? request.model ?? null,
     agent: response?.agent ?? request.agentName,
     filesChanged,
+    usage: await usageForSession(client, sessionId, sinceMs).catch(() => null),
   });
 }

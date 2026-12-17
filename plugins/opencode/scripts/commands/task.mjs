@@ -41,7 +41,7 @@ export async function run(argv) {
       : null;
   await connectChecked(workspace, model);
 
-  const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null };
+  const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, flags: options };
   const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request });
 
   if (options.background) {

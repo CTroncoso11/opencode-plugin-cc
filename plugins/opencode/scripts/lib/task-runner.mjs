@@ -3,18 +3,21 @@
 import { connect, extractResponseText } from "./opencode-server.mjs";
 import { snapshotWorktree } from "./git.mjs";
 import { upsertJob } from "./state.mjs";
+import { findJob } from "./job-control.mjs";
 import { runTrackedJob, recordOutcome } from "./tracked-jobs.mjs";
+import { createJobContext, listJobHooks, runJobHooks } from "./job-hooks.mjs";
 
 /**
  * @param {string} workspace
  * @param {string} jobId
- * @param {{ taskText: string, agentName: string, isWrite: boolean, resumeSessionId: string|null, model: string|null }} request
+ * @param {{ taskText: string, agentName: string, isWrite: boolean, resumeSessionId: string|null, model: string|null, flags?: object }} request
  */
 export async function runTask(workspace, jobId, request) {
   return runTrackedJob(workspace, { id: jobId }, async ({ report, log }) => {
     report("starting", "Connecting to OpenCode server...");
-    const client = await connect({ cwd: workspace });
-    const before = await snapshotWorktree(workspace);
+    const directory = findJob(workspace, jobId)?.worktree?.path ?? workspace;
+    const client = await connect({ cwd: directory });
+    const before = await snapshotWorktree(directory);
     upsertJob(workspace, { id: jobId, worktreeBefore: before });
 
     let sessionId = request.resumeSessionId;
@@ -27,17 +30,32 @@ export async function runTask(workspace, jobId, request) {
     }
     upsertJob(workspace, { id: jobId, opencodeSessionId: sessionId });
 
-    report("investigating", "Sending task to OpenCode...");
-    log(`Agent: ${request.agentName}, Model: ${request.model ?? "agent default"}, Write: ${request.isWrite}, Prompt: ${request.taskText.length} chars`);
-    const response = await client.sendPrompt(sessionId, request.taskText, {
-      agent: request.agentName,
-      model: request.model ?? undefined,
-      readOnly: !request.isWrite,
-    });
+    const ctx = createJobContext({ job: findJob(workspace, jobId), workspace, directory, client, sessionId, options: request, log });
+    let afterRunStarted = false;
+    try {
+      await runJobHooks("onBeforePrompt", ctx);
+      report("investigating", "Sending task to OpenCode...");
+      log(`Agent: ${request.agentName}, Model: ${request.model ?? "agent default"}, Write: ${request.isWrite}, Prompt: ${ctx.prompt.length} chars`);
+      const startedAt = Date.now();
+      const response = await client.sendPrompt(sessionId, ctx.prompt, {
+        agent: request.agentName,
+        model: request.model ?? undefined,
+        readOnly: !request.isWrite,
+        signal: ctx.signal,
+        onProgress: listJobHooks("onProgress").length > 0 ? (snapshot) => runJobHooks("onProgress", ctx, snapshot) : undefined,
+      });
 
-    report("finalizing", "Collecting results...");
-    await recordOutcome(workspace, jobId, { client, sessionId, response, before, request });
-    const text = extractResponseText(response);
-    return { rendered: text, summary: text.slice(0, 500) };
+      report("finalizing", "Collecting results...");
+      await recordOutcome(workspace, jobId, {
+        client, sessionId, response, before, request, directory, sinceMs: request.resumeSessionId ? startedAt : 0,
+      });
+      const outcome = { ok: true, text: extractResponseText(response), response };
+      afterRunStarted = true;
+      await runJobHooks("onAfterRun", ctx, outcome);
+      return { rendered: outcome.text, summary: outcome.text.slice(0, 500) };
+    } catch (error) {
+      if (!afterRunStarted) await runJobHooks("onAfterRun", ctx, { ok: false, error }).catch(() => {});
+      throw error;
+    }
   });
 }

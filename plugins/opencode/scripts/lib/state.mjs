@@ -16,6 +16,34 @@ const MAX_JOBS = 50;
 export const ACTIVE_STATUSES = new Set(["pending", "queued", "running", "starting", "investigating", "finalizing"]);
 
 /**
+ * Fields every new job record starts with, besides id, type, status,
+ * sessionId and workspace. Packs fill them in; readers must accept null.
+ * @typedef {object} JobRecordFields
+ * @property {string|null} title - short label shown in status and reports
+ * @property {import("./usage.mjs").SessionUsage|null} usage - tokens, cost and steps of the run
+ * @property {{ maxCostUSD?: number, maxSteps?: number, maxFiles?: number, maxLines?: number, timeoutMs?: number }|null} limits - watchdog limits
+ * @property {string|null} stopReason - why a hook stopped the run
+ * @property {{ path: string, branch: string, base: string }|null} worktree - the isolated git worktree the job ran in
+ * @property {{ cmd: string, passed: boolean|null, attempts: number, output: string }|null} verify - the verify command's last outcome
+ * @property {object[]} inbox - questions or messages waiting for an answer
+ * @property {string|null} parentJobId - the job this one follows up, fans out from or retries
+ * @property {string|null} recipe - the recipe name the job came from
+ * @property {string[]} files - files attached to the prompt with --file
+ */
+export const JOB_FIELD_DEFAULTS = Object.freeze({
+  title: null,
+  usage: null,
+  limits: null,
+  stopReason: null,
+  worktree: null,
+  verify: null,
+  inbox: Object.freeze([]),
+  parentJobId: null,
+  recipe: null,
+  files: Object.freeze([]),
+});
+
+/**
  * Derive the opencode-companion's own plugin data directory from the script's
  * install path. Claude Code installs plugins at
  *   <root>/plugins/cache/<owner>-<repo>/<plugin>/<version>/scripts/lib/state.mjs

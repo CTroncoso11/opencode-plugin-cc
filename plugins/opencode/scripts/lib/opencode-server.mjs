@@ -157,10 +157,8 @@ export function createClient(baseUrl, opts = {}) {
     getSession: (sessionID) => native.session.get({ sessionID }, requestOptions()),
     abortSession: (sessionID) => native.session.interrupt({ sessionID, resume: false }, { signal: AbortSignal.timeout(10_000) }),
     getSessionDiff: (sessionID) => native.session.diff({ sessionID }, requestOptions()),
-    getMessages: async (sessionID, options = {}) => {
-      const page = await native.message.list({ sessionID, order: "desc", ...options }, requestOptions());
-      return page.data;
-    },
+    getMessagePage: (sessionID, options = {}) => native.message.list({ sessionID, order: "desc", ...options }, requestOptions()),
+    getMessages: async (sessionID, options = {}) => (await client.getMessagePage(sessionID, options)).data,
     listAgents: () => native.agent.list({ location }, requestOptions()),
     listProviders: () => native.provider.list({ location }, requestOptions()),
     listModels: () => native.model.list({ location }, { signal: AbortSignal.timeout(10_000) }),
@@ -225,8 +223,10 @@ export function createClient(baseUrl, opts = {}) {
       return client.waitForSession(sessionID, startedAt);
     },
 
-    waitForSession: async (sessionID, startedAt) => {
-      const signal = AbortSignal.timeout(PROMPT_TIMEOUT_MS);
+    // `signal` stops the wait early; `onProgress` sees every non-terminal poll.
+    waitForSession: async (sessionID, startedAt, { signal: stop, onProgress } = {}) => {
+      const timeout = AbortSignal.timeout(PROMPT_TIMEOUT_MS);
+      const signal = stop ? AbortSignal.any([timeout, stop]) : timeout;
       try {
         while (true) {
           signal.throwIfAborted();
@@ -237,6 +237,7 @@ export function createClient(baseUrl, opts = {}) {
             }
             return result.message;
           }
+          if (onProgress) await onProgress(result);
           const pending = await native.permission.list({ sessionID }, { signal });
           if (pending.length) {
             throw new Error(`OpenCode needs permission for ${pending[0].action}: ${pending[0].resources.join(", ")}. Configure a narrow allow rule and retry; no global permissions were changed.`);
@@ -245,13 +246,13 @@ export function createClient(baseUrl, opts = {}) {
         }
       } catch (error) {
         await client.abortSession(sessionID).catch(() => {});
-        throw error;
+        throw stop?.aborted ? stop.reason : error;
       }
     },
 
     sendPrompt: async (sessionID, text, options = {}) => {
       const admitted = await client.sendPromptAsync(sessionID, text, options);
-      return client.waitForSession(sessionID, admitted.time.created);
+      return client.waitForSession(sessionID, admitted.time.created, options);
     },
   };
   return client;
