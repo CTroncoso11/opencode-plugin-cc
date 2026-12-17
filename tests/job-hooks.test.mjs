@@ -10,6 +10,12 @@ let workspace;
 let lib;
 let serveV2;
 
+const ENV_KEYS = [
+  "OPENCODE_COMPANION_DATA", "OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME",
+  "OPENCODE_COMPLETION_POLL_MS", "OPENCODE_PROMPT_TIMEOUT_MS",
+];
+const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+
 before(async () => {
   dataDir = createTmpDir("opencode-hooks");
   workspace = createTmpDir("hooks-workspace");
@@ -29,6 +35,10 @@ before(async () => {
 });
 
 after(() => {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   cleanupTmpDir(dataDir);
   cleanupTmpDir(workspace);
 });

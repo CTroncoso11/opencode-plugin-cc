@@ -8,16 +8,19 @@ import {
 import { cli, serveV2 } from "./v2-fixture.mjs";
 
 let tmpDir;
+let savedData;
 const workspace = "/test/config-workspace";
 
 beforeEach(() => {
   tmpDir = createTmpDir();
   setupTestEnv(tmpDir);
+  savedData = process.env.OPENCODE_COMPANION_DATA;
   delete process.env.OPENCODE_COMPANION_DATA;
   delete process.env[MODEL_ENV];
 });
 
 afterEach(() => {
+  if (savedData !== undefined) process.env.OPENCODE_COMPANION_DATA = savedData;
   cleanupTmpDir(tmpDir);
 });
 

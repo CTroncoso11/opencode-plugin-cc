@@ -10,6 +10,7 @@ import {
 
 let repo;
 let dataDir;
+let savedData;
 
 const git = (...args) => runCommand("git", args, { cwd: repo });
 const write = (dir, file, text) => {
@@ -21,6 +22,7 @@ const read = (file) => fs.readFileSync(path.join(repo, file), "utf8");
 beforeEach(async () => {
   dataDir = createTmpDir("opencode-wt-data");
   setupTestEnv(dataDir);
+  savedData = process.env.OPENCODE_COMPANION_DATA;
   delete process.env.OPENCODE_COMPANION_DATA;
   repo = fs.realpathSync(createTmpDir("wt-repo"));
   for (const args of [["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "T"], ["config", "core.autocrlf", "false"]]) {
@@ -33,6 +35,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  if (savedData !== undefined) process.env.OPENCODE_COMPANION_DATA = savedData;
   cleanupTmpDir(repo);
   cleanupTmpDir(dataDir);
 });
