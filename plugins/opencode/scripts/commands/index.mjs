@@ -27,9 +27,12 @@ export const COMMANDS = {
   apply: await import("./apply.mjs"),
   cost: await import("./cost.mjs"),
   discard: await import("./discard.mjs"),
+  followup: await import("./followup.mjs"),
   models: await import("./models.mjs"),
   prune: await import("./prune.mjs"),
   run: await import("./run.mjs"),
+  statusline: await import("./statusline.mjs"),
+  "sync-rules": await import("./sync-rules.mjs"),
   undo: await import("./undo.mjs"),
 };
 

@@ -43,6 +43,16 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 - Pass the watchdog flags unchanged when the user gives them: `--max-cost <usd>`, `--max-steps <n>`, `--max-files <n>`, `--max-lines <n>` and `--timeout <duration>` (`90s`, `10m`, `1h30m`; a plain number is seconds; at most `24d`). The settings `budgets.perJobUSD`, `budgets.dailyUSD` and `limits.*` give defaults (`config --set budgets.dailyUSD=5`). The daily budget also stops `review` and skips the stop review gate. A task that passes a limit is stopped and fails with a stop reason that starts with `budget:`, `size:` or `timeout:`. A size or cost limit passed between two checks is listed in the report as passed after the run.
 - Pass `--summary` when the user asks for a short report, or when the full report would be long and Claude only needs the outcome; pass `--full` to override a `reportMode: "summary"` setting. A summary report keeps the `## Job:` header, adds a `Full Report` line with the path of the full report file and the short lines of other report sections, and shows only the first lines of the output. A task keeps the choice: later `wait-and-result` and `result` calls use it unless they pass `--summary` or `--full` themselves. Read that file only when the details are needed.
 - Pass the safety flags the user gives unchanged: `--isolate` (run in a new git worktree on branch `opencode/<task-id>`; the repository stays untouched), `--allow-path '<glob>'` once per glob, each in single quotes so the shell does not expand it (edits elsewhere are denied; `*` also matches `/`, a glob without `/` matches at any depth, and a leading `./` anchors it at the repository root), `--allow-protected` (permit edits to `.env*`, lockfiles, migrations and the `protectedPaths` setting, which are denied by default) and `--allow-secrets`. Never add `--allow-secrets` or `--allow-protected` yourself.
+- `--title <text>` names the job in status, the report and notifications. Pass it when the user gives one, or a short label of your own when several jobs run at once. The prompt text itself never appears in status.
+- `--recipe <name>` wraps the prompt in a saved template and sets its default agent and model (explicit `--agent` and `--model` win). Built-in recipes: `tests`, `bugfix`, `refactor`, `docs`; the `recipes` setting adds or replaces recipes. Pass the target as the prompt, for example "the date parser in src/date.js".
+- `--file <path>` (repeatable) attaches a file or folder to the prompt. Paths are relative to `--cwd` and must lie inside the workspace; a file may be at most 2 MiB. Prefer it to pasting file contents into the prompt.
+- `--notify` shows a desktop notification when the job ends, also when it fails before OpenCode starts (the `notify` setting makes it the default). Use it for long background jobs. `review` takes `--notify` and `--title` too.
+
+To continue a finished task with a new message, use `followup` instead of `task` (it keeps the job's session, agent, model and title, and takes the other task options; an explicit `--agent` / `--model` or a `--recipe` replaces the inherited agent and model):
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" followup <task-id> --background --prompt-file "<scratchpad>/opencode-followup.md"
+```
 
 ## Safety
 
@@ -116,6 +126,11 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" review --cwd "<repo>" --focus "error h
 ```
 
 Return its `## Job:` report verbatim.
+
+## Other subcommands
+
+- `sync-rules --cwd "<repo>"` copies the repository's `CLAUDE.md` and `.claude/CLAUDE.md` (with `@path` imports inside the repository inlined) into a managed block of `AGENTS.md`, so OpenCode follows the same rules. Text outside the block is kept. `--check` exits 1 when the block is out of date, `--dry-run` prints the result, `--remove` deletes the block, `--source <path>` (repeatable) and `--target <path>` choose other files. Run it only when the user asks; `AGENTS.md` is usually committed.
+- `statusline` prints one line (active jobs, today's spend) for a status bar; see the README.
 
 ## Exit codes
 

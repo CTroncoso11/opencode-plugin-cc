@@ -16,6 +16,11 @@ const DEFAULT_MODELS = [
   model("env", "model"),
   model("saved", "model"),
 ];
+const DEFAULT_AGENTS = [
+  { id: "build", mode: "primary", hidden: false },
+  { id: "plan", mode: "primary", hidden: false, model: { providerID: "cfg", id: "agent-model" } },
+  { id: "explore", mode: "subagent", hidden: false },
+];
 
 export const authorization = `Basic ${Buffer.from("opencode:fixture").toString("base64")}`;
 
@@ -25,7 +30,7 @@ export async function serveV2(t, {
   outcome = "succeeded", permission = false, active = false, stall = false, text = "Final V2 output",
   status = [{ file: "src/app.js", additions: 3, deletions: 1, status: "modified" }],
   base = { name: "main", ref: "refs/heads/main", source: "default" },
-  models = DEFAULT_MODELS, onPrompt = () => {}, events = false, jobs = null, version = "2.0.26", providers = null, providerFailures = 0,
+  models = DEFAULT_MODELS, agents = DEFAULT_AGENTS, onPrompt = () => {}, events = false, jobs = null, version = "2.0.26", providers = null, providerFailures = 0,
   messages = null, stats = null, projects = [], snapshotFiles = null,
   diff = [{ file: "src/fixed.js", additions: 1, deletions: 0 }],
 } = {}) {
@@ -73,7 +78,7 @@ export async function serveV2(t, {
       if (providerFailures-- > 0) return json({ error: "starting" }, 503);
       return json({ data: providers.map((id) => ({ id })) });
     }
-    if (path === "/api/agent") return json({ data: [{ id: "plan", model: { providerID: "cfg", id: "agent-model" } }] });
+    if (path === "/api/agent") return agents ? json({ data: agents }) : json({ error: "unavailable" }, 500);
     if (path === "/api/session" && req.method === "POST") return json({ data: { ...session, ...body } });
     if (path === "/api/model") return models ? json({ data: models }) : json({ error: "unavailable" }, 500);
     if (path === `/api/session/${sessionID}/agent` || path === `/api/session/${sessionID}/model`) {

@@ -79,7 +79,7 @@ export async function run(argv) {
   if (adversary?.model && adversary.model !== model) await validateModel(client, adversary.model);
   const request = { agentName: REVIEW_PROMPT.agent, model: model ?? null };
   const review = { scope, focus, cache: null, adversarial: null };
-  const job = createJobRecord(workspace, "review", { base: options.base, agent: request.agentName, model: request.model, routing, review });
+  const job = createJobRecord(workspace, "review", { base: options.base, agent: request.agentName, model: request.model, routing, review, title: options.title ?? null, notify: options.notify === true });
   const saveReview = (fields) => upsertJob(workspace, { id: job.id, review: Object.assign(review, fields) });
   const finishWithoutSession = (fields) => upsertJob(workspace, {
     id: job.id, filesChanged: { files: [], stat: null, lines: 0 }, usage: emptyUsage(), ...fields,

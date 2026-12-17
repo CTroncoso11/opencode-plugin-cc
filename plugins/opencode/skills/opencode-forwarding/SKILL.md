@@ -34,9 +34,14 @@ The prompt you receive has routing controls and task text.
 | `--allow-path <glob>` (may repeat) | OpenCode may edit only matching paths | `--allow-path '<glob>'` for each, in single quotes |
 | `--allow-protected` | Permit edits to protected files (`.env*`, lockfiles, migrations) | `--allow-protected` |
 | `--allow-secrets` | Send a prompt that looks like it has secrets | `--allow-secrets` |
+| `--title <text>` | Job title shown in status and the report | `--title '<text>'` |
+| `--recipe <name>` | Start from a saved recipe (`tests`, `bugfix`, `refactor`, `docs` or a configured one) | `--recipe <name>` |
+| `--file <path>` (may repeat) | Attach a file or folder of the target folder to the prompt | `--file "<path>"` for each |
+| `--notify` | Desktop notification when the job ends | `--notify` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - Put each `--allow-path` glob in single quotes (`--allow-path 'src/*.ts'`), or the shell expands `*` into file names before the companion sees it. If a glob itself contains `'`, do not run anything; return `ERROR: <your agent name> cannot pass a glob that contains a single quote.`
+- Put a `--title` text in single quotes; write each `'` inside it as `'\''`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
   `ERROR: <your agent name> needs the target folder: put --cwd <absolute path> in the prompt.`
 - Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the `commandModels` setting, the saved default (`config --set-model`) or the OpenCode agent's model. A `--model` the user gives may be a provider/model or a profile name; pass it unchanged.

@@ -12,7 +12,7 @@ const TRICKY_PROMPT = [
 ].join("\n");
 
 const JOB_VIEW_KEYS = [
-  "id", "type", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
+  "id", "type", "title", "parentJobId", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
   "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage",
   "logFile", "progressPreview", "breadcrumb", "progress", "backgroundJobs",
 ];

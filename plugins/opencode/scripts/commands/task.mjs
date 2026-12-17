@@ -50,7 +50,7 @@ export async function run(argv) {
     : options["resume-last"]
       ? latestTaskSession(loadState(workspace).jobs, getClaudeSessionId())?.opencodeSessionId ?? null
       : null;
-  await connectChecked(workspace, model);
+  await connectChecked(workspace, model, { agent: options.agent });
 
   const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, profile: routing.profile, flags: options };
   const isolation = await taskIsolation(workspace, { isolate: options.isolate === true, resumeSessionId });

@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { usageError } from "./errors.mjs";
 import { opencodeServiceCommand } from "./process.mjs";
 import { watchSession } from "./session-events.mjs";
+import { promptFiles } from "./attachments.mjs";
 
 const REQUEST_TIMEOUT_MS = Number(process.env.OPENCODE_REQUEST_TIMEOUT_MS) || 1_800_000;
 const PROMPT_TIMEOUT_MS = Number(process.env.OPENCODE_PROMPT_TIMEOUT_MS) || 14_400_000;
@@ -89,8 +90,29 @@ export function formatModel(ref) {
 /** Every model type the server can list; without `types` it lists chat models only. */
 export const MODEL_TYPES = ["chat", "decision", "image", "video", "realtime", "embedding", "transcription", "speech"];
 
-const MODEL_LIST_TRIES = 12;
-const MODEL_LIST_INTERVAL_MS = 250;
+const LIST_TRIES = 12;
+const LIST_INTERVAL_MS = 250;
+
+const listData = (listed) => (Array.isArray(listed) ? listed : listed?.data) ?? [];
+
+/**
+ * Read a server list (models, agents) until it stops changing. In a
+ * workspace the server has not loaded yet, the first answers are empty or
+ * partial.
+ * @param {() => Promise<{ data?: object[] }|object[]>} read
+ * @param {object[]|null} [first] - a list already read
+ * @returns {Promise<{ data: object[], settled: boolean }>} `settled` is false when the list never became stable
+ */
+async function listSettled(read, first = null) {
+  let previous = first;
+  for (let i = 0; i < LIST_TRIES; i++) {
+    if (previous) await delay(LIST_INTERVAL_MS);
+    const data = listData(await read());
+    if (previous && data.length > 0 && data.length === previous.length) return { data, settled: true };
+    previous = data;
+  }
+  return { data: previous ?? [], settled: false };
+}
 
 /**
  * The server's model list once it stops changing. In a workspace the server
@@ -99,15 +121,8 @@ const MODEL_LIST_INTERVAL_MS = 250;
  * @param {{ types?: string[], first?: object[] }} [options] - `first`: a list already read
  * @returns {Promise<{ data: object[], settled: boolean }>} `settled` is false when the list never became stable
  */
-export async function listModelsSettled(client, { types, first } = {}) {
-  let previous = first ?? null;
-  for (let i = 0; i < MODEL_LIST_TRIES; i++) {
-    if (previous) await delay(MODEL_LIST_INTERVAL_MS);
-    const data = (await client.listModels({ types })).data ?? [];
-    if (previous && data.length > 0 && data.length === previous.length) return { data, settled: true };
-    previous = data;
-  }
-  return { data: previous ?? [], settled: false };
+export function listModelsSettled(client, { types, first } = {}) {
+  return listSettled(() => client.listModels({ types }), first);
 }
 
 /**
@@ -142,6 +157,27 @@ export async function validateModel(client, model) {
     throw usageError(`Model "${ref.providerID}/${ref.id}" has no variant "${ref.variant}". Variants: ${variants.join(", ")}.`);
   }
   return true;
+}
+
+/**
+ * Check an agent name against the server's agents. An agent missing from the
+ * first answer is checked again once the list is complete. Skipped when the
+ * list cannot be read, so validation never blocks a working setup.
+ * @param {{ listAgents: () => Promise<{ data?: object[] }|object[]> }} client
+ * @param {string} agent
+ */
+export async function validateAgent(client, agent) {
+  const known = (list) => list.some((a) => a.id === agent);
+  let agents;
+  try {
+    agents = listData(await client.listAgents());
+    if (!known(agents)) agents = (await listSettled(() => client.listAgents(), agents)).data;
+  } catch {
+    return;
+  }
+  if (agents.length === 0 || known(agents)) return;
+  const usable = agents.filter((a) => !a.hidden && a.mode !== "subagent").map((a) => a.id).sort();
+  throw usageError(`Unknown agent "${agent}". Agents: ${usable.join(", ")}.`);
 }
 
 export function extractResponseText(message) {
@@ -182,8 +218,7 @@ export function createClient(baseUrl, opts = {}) {
   const agentModel = async (agent) => {
     if (!agent) return undefined;
     try {
-      const agents = await client.listAgents();
-      return (Array.isArray(agents) ? agents : agents?.data)?.find((a) => a.id === agent)?.model;
+      return listData(await client.listAgents()).find((a) => a.id === agent)?.model;
     } catch {
       return undefined; // fall back to the server default
     }
@@ -263,7 +298,8 @@ export function createClient(baseUrl, opts = {}) {
       await client.prepareSession(sessionID, options);
       // Keep default steering delivery so the task is consumed alongside any
       // pending Plan reminder, rather than leaving only the reminder runnable.
-      return native.session.prompt({ sessionID, text }, requestOptions());
+      const files = options.files?.length ? { files: promptFiles(options.files) } : {};
+      return native.session.prompt({ sessionID, text, ...files }, requestOptions());
     },
 
     // session.command returns 204. The built-in command admits its own prompt

@@ -82,7 +82,8 @@ Add one line to `scripts/commands/index.mjs`, in alphabetical order inside the
 - `schema.listOptions` are repeatable: `--file a --file b` gives
   `options.file = ["a", "b"]`. `schema.validators` is an optional list of
   `(options, positional, workspace) => void` functions that may throw
-  `usageError`; they run after the workspace is resolved.
+  `usageError`. They run after the workspace is resolved and may fill in
+  options (for example defaults from a recipe).
 
 ### Extension folders
 
@@ -370,6 +371,7 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 | `sessionId` | the OpenCode session |
 | `options` | the task request: `taskText`, `agentName`, `isWrite`, `model`, `resumeSessionId`, `flags` |
 | `prompt` | the text that will be sent |
+| `files` | absolute paths attached to the prompt (`--file`); `onBeforePrompt` may add to it |
 | `signal` | an `AbortSignal`, aborted by `abort` |
 | `stopReason` | set by `abort` |
 | `abort(reason)` | stops the run: saves `job.stopReason`, interrupts the session, and the job fails with `reason` as its error. The first reason wins. |
@@ -379,6 +381,12 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 
 A hook that throws fails the job with that error. Hooks for side effects that
 must never fail a job (notify, audit) must catch their own errors.
+
+`onJobFinished(listener)` in `lib/tracked-jobs.mjs` calls `listener(job,
+workspace)` with the stored record each time `runTrackedJob` ends a job, task
+or review: completed, failed at any step (also before the session exists, for
+example when the server is down), or cancelled. Listener errors are ignored.
+Use it for side effects that must see every ending, such as `--notify`.
 
 ## Job record fields
 

@@ -162,10 +162,11 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | Command | Purpose |
 | --- | --- |
 | `/opencode:review` | Review local changes; supports `--base <ref>`, `--scope auto\|working-tree\|branch\|staged`, `--focus "<text>"`, `--adversarial`, `--no-cache`, `--model` and `--summary` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets` and the watchdog limits below |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets`, `--title`, `--recipe`, `--file`, `--notify` and the watchdog limits below |
 | `/opencode:cost` | Spend per day, model and workspace (`--days <n>`, `--since <date>`, `--all`, `--json`) |
 | `/opencode:undo` | Revert a task's changes, or apply or discard an isolated task's worktree |
-| `/opencode:status` | Running/recent jobs for the current repository |
+| `/opencode:followup` | Send a new message to a finished task's OpenCode session (same agent, model and title) |
+| `/opencode:status` | Running/recent jobs for the current repository; `--all`, `--status`, `--title`, `--limit` |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
 | `/opencode:setup` | Check installation/service/providers and toggle the review gate |
@@ -566,6 +567,32 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   `undo <task-id>` (`--dry-run`, `--json`) move an isolated task's changes or
   revert a task; see "Safety" above. `apply` and `undo` exit with 1 when a file
   conflicts.
+- `followup <task-id> <message>` (or `--prompt-file`) continues a finished
+  task's session from any folder. It keeps the job's agent, model and title,
+  accepts the other `task` options, and records the new job's `parentJobId`.
+  An explicit `--agent` / `--model`, or the agent and model of a `--recipe`,
+  replace the inherited ones. As with `task`, a relative `--prompt-file` is
+  read from the current folder, and a relative `--file` starts at `--cwd`.
+- `task --title <text>` names the job (also `review --title`). Status, the
+  report and notifications show it; the prompt text never appears in status.
+- `task --recipe <name>` wraps the prompt in a template and sets the recipe's
+  default agent and model (explicit `--agent` / `--model` win). An agent the
+  server does not know is a usage error (exit 3), from a recipe or `--agent`. Built-in:
+  `tests`, `bugfix`, `refactor`, `docs`. Add or replace recipes with the
+  `recipes` setting; `{{task}}` in a recipe prompt marks where the task text
+  goes (otherwise it is appended):
+  `config --set 'recipes.review-api={"prompt":"Review the API of {{task}}","agent":"plan"}'`.
+- `task --file <path>` (repeatable) attaches a file or folder to the prompt.
+  Relative paths start at `--cwd`; every path must be inside the workspace,
+  and a file may be at most 2 MiB.
+- `task --notify` and `review --notify` show a desktop notification when the
+  job ends, also when it fails before OpenCode starts working (server down,
+  session not created). Windows uses a toast through Windows PowerShell, macOS
+  `osascript`, Linux `notify-send`. The `notify` setting turns it on for every
+  task and review. It is best effort: a missing notifier never fails a job.
+- `status --all` lists every Claude session's jobs in every workspace.
+  `--status <status[,status]>` (a status, or `active` / `finished`),
+  `--title <text>` and `--limit <n>` filter the list.
 - `review` runs OpenCode's built-in `/review`. `--scope staged` reviews only
   the staged changes and `--focus "<text>"` steers the review; both use the
   companion's review prompt. When OpenCode detects no base branch, `auto` and
@@ -582,7 +609,9 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - Unknown options are errors. Errors are one line on stderr.
 - Every finished job prints the same report: status, agent, model, duration,
   OpenCode session, workspace, files changed (`git diff --stat` of what changed
-  during the job), then the output. Outside git, the files come from OpenCode's
+  during the job), then title, recipe, parent job, attached files, the
+  `opencode://session/<id>` deep link and the `followup` command, then the
+  output. Outside git, the files come from OpenCode's
   session diff over the job's own prompts (earlier prompts of a resumed session
   are not counted), or else from the files its write, edit and patch tools changed.
   When the session started background jobs (shells, subagents), the report
@@ -648,6 +677,67 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --summary --cwd /path/to/repo --pr
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set reportMode=summary
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" result <task-id> --full
 ```
+
+### Status line
+
+`statusline` prints one line for a status bar, from local job state only (it
+never calls the OpenCode server):
+
+```text
+OpenCode: 1 running | today $0.42/$5.00 (6 jobs, 1 failed)
+```
+
+It counts the active jobs of the workspace (`--all`: every workspace) and the
+jobs and cost of today across all workspaces, against the global
+`budgets.dailyUSD` when it is set. When the workspace sets its own
+`budgets.dailyUSD`, the jobs and cost of today are those of that workspace.
+An active job whose companion process is gone (crash, reboot) shows as
+`stale` until `status` or `heal` settles it. `--json` prints the numbers. When Claude Code pipes its status-line
+JSON on stdin, the workspace comes from `workspace.current_dir`.
+
+To show it in Claude Code, add a `statusLine` entry to `~/.claude/settings.json`
+with the absolute path of the installed plugin's launcher (Claude Code does not
+expand `${CLAUDE_PLUGIN_ROOT}` there):
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "sh \"/home/me/.claude/plugins/cache/<marketplace>/opencode/<version>/scripts/run.sh\" statusline"
+  }
+}
+```
+
+Claude Code runs only one status-line command. To keep another one, such as
+claude-hud, call both from a small script and print both lines:
+
+```sh
+#!/bin/sh
+input=$(cat)
+printf '%s' "$input" | <your current status-line command>
+printf '%s' "$input" | sh "/path/to/opencode/scripts/run.sh" statusline
+```
+
+### Shared rules (AGENTS.md)
+
+OpenCode reads `AGENTS.md`; Claude Code reads `CLAUDE.md`. `sync-rules` copies
+`CLAUDE.md` and `.claude/CLAUDE.md` into a managed block of `AGENTS.md`, so
+OpenCode follows the same project rules:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" sync-rules --cwd /path/to/repo           # create or update the block
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" sync-rules --cwd /path/to/repo --check   # exit 1 when out of date (CI)
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" sync-rules --cwd /path/to/repo --remove  # delete the block
+```
+
+The block starts with `<!-- BEGIN opencode-companion sync-rules ... -->` and
+ends with `<!-- END opencode-companion sync-rules -->`; text outside it is kept.
+A line that is only `@path` (a Claude Code import) is replaced by that file
+when it is inside the repository. An import of the target itself (a
+`CLAUDE.md` that is `@AGENTS.md` plus Claude-only rules) is left out, and a
+source that is the target (a `CLAUDE.md` symlink to `AGENTS.md`) is skipped. `--source <path>` (repeatable) and
+`--target <path>` choose other files; `--dry-run` prints the result instead
+of writing it.
 
 ## V2 service and job lifecycle
 

@@ -1,6 +1,6 @@
 ---
 description: Run an OpenCode code review against local git state
-argument-hint: '[--wait|--background] [--summary|--full] [--base <ref>] [--scope auto|working-tree|branch|staged] [--focus "<text>"] [--adversarial] [--no-cache] [--model <provider/model|profile>]'
+argument-hint: '[--wait|--background] [--summary|--full] [--base <ref>] [--scope auto|working-tree|branch|staged] [--focus "<text>"] [--adversarial] [--no-cache] [--model <provider/model|profile>] [--title <text>] [--notify]'
 disable-model-invocation: true
 allowed-tools: Read, Glob, Grep, Bash(sh:*), Bash(git:*), AskUserQuestion
 ---
@@ -42,6 +42,7 @@ Argument handling:
 - `--adversarial` runs a second review that challenges the changes and the first review. Its model is the `adversarial` profile (`config --set profiles.adversarial=<provider/model>`), else the first `escalate` profile with a different model, else the review's own model. The report adds `## Adversarial Review` and the adversarial model and session. If the second review fails, the first review is kept and the report adds `Adversarial Review: failed: <reason>`; that review is not cached.
 - The same changes, target, model, focus and adversarial model reuse the last review (the report shows `Review Cache: hit` and nothing is sent to OpenCode). `--no-cache` forces a fresh review.
 - Free text (positional or `--prompt-file`) is rejected with exit code 3; use `--focus`. For a review with fully custom instructions, use `/opencode:delegate --agent plan`.
+- `--title <text>` names the review job in status, the report and notifications; `--notify` shows a desktop notification when the review ends. Both are forwarded unchanged with the other arguments.
 - Always pass `--cwd "<repo>"`, where `<repo>` is the absolute path of the repository the user is working in. The Bash tool's working directory may be a different folder.
 - `--summary` prints a short report and writes the full one to the file named in its `Full Report` line; `--full` overrides a `reportMode: "summary"` setting. Pass them through unchanged.
 

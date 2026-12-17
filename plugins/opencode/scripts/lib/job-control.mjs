@@ -2,6 +2,7 @@
 
 import { tailLines } from "./fs.mjs";
 import { ACTIVE_STATUSES, jobLogPath, listWorkspaceStates, loadState } from "./state.mjs";
+import { jobTitle } from "./job-filters.mjs";
 
 const FINISHED_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
@@ -101,6 +102,8 @@ export function toJobView(job, workspacePath) {
   return {
     id: job.id,
     type: job.type ?? null,
+    title: jobTitle(job),
+    parentJobId: job.parentJobId ?? null,
     status: job.status ?? null,
     phase: job.phase ?? null,
     agent: job.agent ?? null,
@@ -115,7 +118,7 @@ export function toJobView(job, workspacePath) {
     elapsed: job.elapsed ?? null,
     filesChanged: job.filesChanged ?? null,
     errorMessage: job.errorMessage ?? null,
-    logFile: job.logFile ?? jobLogPath(workspacePath, job.id),
+    logFile: job.logFile ?? jobLogPath(job.workspace ?? workspacePath, job.id),
     progressPreview: job.progressPreview ?? null,
     breadcrumb: job.breadcrumb ?? null,
     progress: job.progress ?? null,
@@ -145,10 +148,11 @@ function inferPhase(job, workspacePath) {
 }
 
 /**
- * Build a status snapshot for display.
+ * Build a status snapshot for display. Each job is enriched with its own
+ * `workspace` when it has one, so jobs of several workspaces can be listed.
  * @param {object[]} jobs
  * @param {string} workspacePath
- * @param {{ sessionId?: string }} opts
+ * @param {{ sessionId?: string, limit?: number|null }} opts - `limit` caps the jobs listed, newest first
  * @returns {{ running: object[], latestFinished: object|null, recent: object[] }}
  */
 export function buildStatusSnapshot(jobs, workspacePath, opts = {}) {
@@ -157,13 +161,13 @@ export function buildStatusSnapshot(jobs, workspacePath, opts = {}) {
     filtered = jobs.filter((j) => j.sessionId === opts.sessionId);
   }
 
-  const sorted = sortJobsNewestFirst(filtered);
-  const enriched = sorted.map((j) => enrichJob(j, workspacePath));
+  const sorted = sortJobsNewestFirst(filtered).slice(0, opts.limit ?? undefined);
+  const enriched = sorted.map((j) => enrichJob(j, j.workspace ?? workspacePath));
 
   const running = enriched.filter(isActiveJob);
   const finished = enriched.filter((j) => !isActiveJob(j));
   const latestFinished = finished[0] ?? null;
-  const recent = finished.slice(0, 5);
+  const recent = opts.limit ? finished : finished.slice(0, 5);
 
   return { running, latestFinished, recent };
 }
