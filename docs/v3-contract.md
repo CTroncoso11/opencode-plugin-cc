@@ -180,18 +180,35 @@ lists the stored values of each scope.
 
 - `recordAudit(workspace, jobId)` appends a finished job to
   `<state root>/audit.jsonl` once (the job gets `auditedAt`); it never throws.
-  `runTrackedJob`, `cancel` and auto-heal call it.
+  `runTrackedJob`, `cancel` and auto-heal call it. `appendAudit(workspace,
+  record)` appends a job-shaped record with no job (the stop review gate, type
+  `gate`).
+- `recordOutcome(workspace, jobId, { client, sessionId, response?, before,
+  request, directory?, sinceMs? })` (lib/tracked-jobs.mjs) stores model, agent,
+  usage and `filesChanged` of every finished run, also failed ones (no
+  `response`). `recordJobOutcome(workspace, job, client, response?)` does the
+  same from a stored job record (cancel, auto-heal). Without `response` it
+  first waits up to `OPENCODE_SETTLE_TIMEOUT_MS` (5 s) for the interrupted
+  session to go idle, because OpenCode stores a step's cost when the step ends;
+  tests set it low.
 - `readAudit({ workspace?, sinceMs?, untilMs? })` reads one workspace's log, or
   every workspace's without `workspace`; `spentSince(ms)` sums `costUSD` of all
   workspaces; `startOfDay()` is local midnight.
 - `sessionUsage(client, sessionID, sinceMs, model)` is `usageForSession` plus
   `cacheSavingsUSD` (null when prices are unknown); `recordOutcome` uses it.
 - `formatUSD`, `formatCount`, `modelPrice`, `serverSpend` (per-day
-  `client.sessionStats`), `workspaceProjects` (`client.listProjects`).
+  `client.sessionStats`), `serverSpendByProject`, `workspaceProjects`
+  (`client.listProjects`).
+- `lib/changes.mjs`: `jobChanges({ directory, before, client, sessionId,
+  sinceMs })` returns `{ files, stat, lines, source }` (`source` is `git`,
+  `session` or `tools`); `job.filesChanged` has this shape.
 - `lib/limits.mjs`: `parseDuration`, `resolveLimits(flags, config)`,
-  `measureChanges`, `limitBreaches`. Watchdog stop reasons start with
-  `budget:`, `size:` or `timeout:`; limits passed after the last check are saved
-  as `job.limitWarnings`.
+  `measureChanges` (= `jobChanges`), `limitBreaches`, `dailyBudget(workspace)`
+  (`{ dailyUSD, spentUSD, reason }`; task, review and the stop gate check it).
+  Watchdog stop reasons start with `budget:`, `size:` or `timeout:`
+  (`watchdogStopKind` and `statusLabel` in lib/job-control.mjs); limits passed
+  after the last check are saved as `job.limitWarnings`. `limits.timeoutMs` and
+  `--timeout` are at most `MAX_TIMEOUT_MS` (24 days, lib/config.mjs).
 
 ## lib/usage.mjs
 

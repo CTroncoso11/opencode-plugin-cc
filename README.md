@@ -332,16 +332,20 @@ job starts (exit code 3), and the report shows the model OpenCode really used.
 - A job that runs a long time costs one short Haiku turn per 8-minute wait round.
 - Every job report has a `### Usage` section: cost in USD, input, output,
   reasoning and cache tokens, steps, and the cache hit rate with the estimated
-  saving from cache reads (from the model's prices on the server).
+  saving from cache reads (from the model's prices on the server). Failed,
+  cancelled and auto-healed jobs keep their usage too. A cost under $0.0001
+  shows as `<$0.0001`.
 - `/opencode:cost` shows the spend per day, model and workspace. It reads the
   plugin's audit log and the OpenCode server's session statistics, which also
-  count sessions that the plugin did not start.
+  count sessions that the plugin did not start. With `--all`, both parts list
+  the spend per workspace.
 
 ### Limits and budgets
 
 `task` takes watchdog limits. A task that passes one is interrupted and fails
 with a stop reason (`budget: ...`, `size: ...` or `timeout: ...`), shown in the
-report's `### Limits` section.
+report's `### Limits` section. Status and the report show such a job as
+`failed (stopped: budget)`, `failed (stopped: size)` or `failed (stopped: timeout)`.
 
 | Flag | Setting default | Stops the task when |
 | --- | --- | --- |
@@ -349,17 +353,24 @@ report's `### Limits` section.
 | `--max-steps <n>` | `limits.maxSteps` | the job has more assistant steps |
 | `--max-files <n>` | `limits.maxFiles` | more files changed |
 | `--max-lines <n>` | `limits.maxLines` | more lines changed (added plus removed) |
-| `--timeout <duration>` | `limits.timeoutMs` | the run takes longer (`90s`, `10m`, `1h30m`; a plain number is seconds); replaces the 4-hour default |
-| (setting only) | `budgets.dailyUSD` | today's spend of finished plugin jobs, in all workspaces, plus this job passes the budget; a task does not start when the budget is already used |
+| `--timeout <duration>` | `limits.timeoutMs` | the run takes longer (`90s`, `10m`, `1h30m`, `1d2h`; units from `d` down to `ms`, each once; a plain number is seconds; at most `24d`); replaces the 4-hour default |
+| (setting only) | `budgets.dailyUSD` | today's spend of finished plugin jobs and stop review gates, in all workspaces, plus this job passes the budget; a task or review does not start, and the stop review gate is skipped, when the budget is already used |
 
 A setting of 0 means no limit. The watchdog checks cost, steps and changed files
-every `OPENCODE_WATCHDOG_INTERVAL_MS` (10 s). A limit passed after the last check
-does not stop the job; the report lists it as passed after the run.
+every `OPENCODE_WATCHDOG_INTERVAL_MS` (10 s), and the timeout on every progress
+poll. A limit passed after the last check does not stop the job; the report
+lists it as passed after the run.
+
+In a git repository the changed files and lines come from git. Outside git they
+come from OpenCode's session diff or, when that is empty, from the session's
+edit and write tool calls; changes made by shell commands are then not counted.
+The `### Limits` section says so in a `Size check` line.
 
 Every finished job (task or review, completed, failed or cancelled) adds one
 JSON line to the workspace's audit log, `audit.jsonl` in the workspace's state
 directory: job id, type, title, workspace, model, agent, outcome, stop reason,
 cost, tokens, steps, changed files, duration, parent job and OpenCode session.
+Each stop review gate adds a line of type `gate` with no job id.
 
 ### Parallel jobs
 
@@ -470,6 +481,7 @@ MSYS_NO_PATHCONV=1 opencode api get /api/session/<session-id>/message
 | `OPENCODE_PROMPT_TIMEOUT_MS` | `14400000` | Session completion timeout; interrupts the session on expiry |
 | `OPENCODE_COMPLETION_POLL_MS` | `5000` | Session completion poll interval |
 | `OPENCODE_WATCHDOG_INTERVAL_MS` | `10000` | Minimum time between watchdog checks of cost, steps and changed files |
+| `OPENCODE_SETTLE_TIMEOUT_MS` | `5000` | How long a failed or cancelled job waits for its interrupted session to go idle before its usage is read |
 | `OPENCODE_COMPANION_DATA` | Self-derived | Override plugin data directory |
 
 `companion config --json` prints resolved settings, including the default model
