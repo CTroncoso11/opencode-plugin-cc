@@ -1,7 +1,7 @@
 ---
 description: Answer a question or permission request that an OpenCode job waits on
 argument-hint: '<job-id-prefix> <answer> [--item <id>] [--field <key>=<value>] [--reject]'
-allowed-tools: Bash(sh:*)
+allowed-tools: Bash
 ---
 
 Reply to what a `waiting-input` OpenCode job asks, then keep waiting for its result. Replace `<repo>` with the absolute path of the repository the user is working in (a job ID is found in any workspace).
@@ -12,8 +12,8 @@ If `$ARGUMENTS` has no job ID or no answer, run `status --cwd "<repo>"`, show th
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" answer --cwd "<repo>" $ARGUMENTS
 ```
 
-- A permission request takes `once`, `always` or `reject`, optionally followed by a reason.
-- A question takes an option number, an option label, or free text when the question allows it. A multi-select takes a comma-separated list. A question with several fields takes `--field <key>=<value>` per field.
+- A permission request takes `once`, `always` or `reject`, optionally followed by a reason (`allow always` also means `always`). `always` saves the approval in OpenCode for this project, so it stays after the job; send it only when the user says `always`.
+- A question takes an option label, an option number, or free text when the question allows it. An option named by a number (for example `3`) is matched by its name, not by its position. A multi-select takes a comma-separated list. A question with several fields takes `--field <key>=<value>` per field.
 - `--reject [reason]` refuses a permission request or dismisses a question. `--item <id>` picks one of several waiting items.
 
 Return the command output verbatim.

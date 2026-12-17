@@ -191,17 +191,23 @@ remain available while a task runs.
 
 ### Permissions and review gate
 
-The companion **never rewrites global OpenCode permissions**. Other configured
-permissions remain in effect.
+The companion **never rewrites global OpenCode permissions** on its own. Other
+configured permissions remain in effect. The one exception is a reply you send:
+`answer <job> always` saves that approval in OpenCode for the project, and it
+stays after the job (remove it in OpenCode).
 
-Background tasks (`task --background`, which `/opencode:delegate` and the
-subagents use) relay OpenCode's questions and permission requests. When OpenCode
+Background tasks (`task --background`, which `/opencode:delegate` uses) relay
+OpenCode's questions and permission requests. When OpenCode
 asks something, the job's status becomes `waiting-input` and its `inbox` lists
 each question (with its options) or permission request (action and resources).
 `status` and `result` show them, `wait-and-result` returns at once with exit
 code 5, and `/opencode:answer <job> <answer>` (companion `answer`) replies; the
 job then continues. `task --background --no-questions` denies the question tool
 as before, so OpenCode decides on its own; permission requests are still relayed.
+`task --background --unattended` relays nothing: questions are denied and a
+permission request fails the job at once, as in a foreground task. The
+`opencode-worker` and `opencode-investigator` subagents run unattended, because
+nobody answers inside a Workflow; put `--interactive` in their prompt to relay.
 
 Foreground tasks cannot wait for an answer: they deny questions, and when an
 operation requests approval the companion interrupts the session and reports the
@@ -384,9 +390,11 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `status --json` has a stable, versioned shape (`schemaVersion: 2`); see
   `plugins/opencode/skills/opencode-result-handling/SKILL.md`.
 - `answer <job> <answer>` replies to what a `waiting-input` job waits on. A
-  permission request takes `once`, `always` or `reject` (words after it are the
-  reason). A question takes an option number, an option label, or free text when
-  the question allows it; a multi-select takes a comma-separated list. A question
+  permission request takes `once`, `always` (also `allow always`) or `reject`
+  (words after it are the reason); `always` saves a project approval in OpenCode
+  that outlives the job. A question takes an option label, an option number, or
+  free text when the question allows it (an option named by a number matches by
+  name first); a multi-select takes a comma-separated list. A question
   with several fields takes `--field <key>=<value>` (repeatable) or a JSON
   object. `--reject [reason]` refuses a permission or dismisses a question,
   `--item <id>` picks one of several waiting items (default: the first), and

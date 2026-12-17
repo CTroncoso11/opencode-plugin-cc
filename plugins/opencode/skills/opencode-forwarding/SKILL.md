@@ -26,6 +26,7 @@ The prompt you receive has routing controls and task text.
 | `--resume` | Continue the latest OpenCode task session in that folder | `--resume-last` |
 | `--resume-job <task-id>` | Continue the session of that one task | `--resume-job <task-id>` |
 | `--fresh` | Start a new session | (no option) |
+| `--interactive` | The caller answers OpenCode's questions and permission requests | leave out `--unattended` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
@@ -45,10 +46,11 @@ trap 'rm -f "$f"' EXIT
 cat > "$f" <<'OPENCODE_TASK_EOF'
 <task text>
 OPENCODE_TASK_EOF
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --cwd "<target folder>" <options> --prompt-file "$f"
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --unattended --cwd "<target folder>" <options> --prompt-file "$f"
 )
 ```
 
+- With `--interactive` in the prompt, remove `--unattended` from the command; otherwise keep it.
 - Exit 0: stdout has `OpenCode task started in background: <task-id>`. Keep the task ID and go to step 2.
 - Any other exit code: return `ERROR: OpenCode task was not started: <the stderr line>` and stop. Do not retry.
 - No exit code (the call failed or timed out): return `ERROR: the OpenCode start command gave no result; check /opencode:status before you start it again.` and stop.
@@ -64,7 +66,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 4
 - Exit 0: the job completed. Go to "Return".
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
 - Exit 2, or the call timed out: the job is still running. Run the same call again with the same task ID.
-- Exit 5 and stdout starts with `## Job:`: OpenCode waits for an answer (a question or a permission request). You cannot answer it. Go to "Return"; the caller answers with the `answer` command shown in the report and waits for the job itself.
+- Exit 5 and stdout starts with `## Job:` (only with `--interactive`): OpenCode waits for an answer (a question or a permission request). You cannot answer it. Go to "Return"; the caller answers with the `answer` command shown in the report and waits for the job itself.
 - Any other result (exit 3 or 4, or exit 1 without a report): return `ERROR: waiting for OpenCode task <task-id> failed: <the stderr line>` and stop.
 
 Run step 2 at most 20 times. If the job is still running after the 20th call, return these two lines and stop (the job keeps running in OpenCode):

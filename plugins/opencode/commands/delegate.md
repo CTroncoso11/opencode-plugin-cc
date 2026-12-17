@@ -1,6 +1,6 @@
 ---
 description: Delegate investigation, implementation, or follow-up work directly to OpenCode
-argument-hint: "[--background|--wait] [--resume|--resume-job <task-id>|--fresh] [--model <provider/model>] [--agent <build|plan>] [what OpenCode should investigate, solve, or continue]"
+argument-hint: "[--background|--wait] [--no-questions|--unattended] [--resume|--resume-job <task-id>|--fresh] [--model <provider/model>] [--agent <build|plan>] [what OpenCode should investigate, solve, or continue]"
 allowed-tools: Skill Read AskUserQuestion Bash
 ---
 

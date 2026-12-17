@@ -230,7 +230,7 @@ left out.
 | id | order | content |
 | --- | --- | --- |
 | `header` | 100 | `## Job: <id>` and the field list |
-| `output` | 200 | `### Output` or `### Error` |
+| `output` | 200 | `### Output` or `### Error`; left out while the job waits for input |
 | `changed-files` | 300 | `### Changed Files` |
 
 Use orders between the base sections, for example 150 for header extras, 250
@@ -299,7 +299,11 @@ records without the fields.
 
 A job paused on such an item has status `waiting-input` (an active status);
 `result`, `wait-and-result` and `printJobReport` exit with `EXIT.WAITING` (5)
-for it. Only detached task runs relay input (`lib/job-hooks/interactive.mjs`).
+for it. Only detached task runs without `--unattended` relay input
+(`lib/job-hooks/interactive.mjs`). `lib/inbox-state.mjs` `saveInbox` checks and
+writes the inbox under the state lock and keeps the last answered item IDs in
+`answeredInput`, so a stale poll cannot bring an answered item back. `cancel`
+and the end of a run clear `inbox`.
 
 `status --json` (`toJobView`) has a fixed key list that a test checks. Adding a
 key there is a schema change: bump `STATUS_SCHEMA_VERSION` in
@@ -335,6 +339,8 @@ Flags (exact names):
 | `--all` | boolean | every job or workspace, not only this session's |
 | `--status` | job status | filter jobs by status |
 | `--limit` | count | how many jobs to list |
+| `--no-questions` | boolean | `task`: keep the question tool denied in a background run |
+| `--unattended` | boolean | `task`: relay nothing; questions denied, a permission request fails the job |
 
 `--model` also accepts a profile name (`configuredModel` resolves it).
 
