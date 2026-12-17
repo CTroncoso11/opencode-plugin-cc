@@ -5,7 +5,8 @@ import { ensureDir, appendLine, writeJson } from "./fs.mjs";
 import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath, JOB_FIELD_DEFAULTS } from "./state.mjs";
 import { worktreeChanges } from "./git.mjs";
 import { formatModel } from "./opencode-server.mjs";
-import { usageForSession } from "./usage.mjs";
+import { sessionUsage } from "./cost.mjs";
+import { recordAudit } from "./audit.mjs";
 
 const SESSION_ID_ENV = "OPENCODE_COMPANION_SESSION_ID";
 
@@ -94,6 +95,8 @@ export async function runTrackedJob(workspacePath, job, runner) {
     }
     log(`[failed] Job ${job.id} failed: ${err.message}`);
     throw err;
+  } finally {
+    recordAudit(workspacePath, job.id);
   }
 }
 
@@ -119,6 +122,6 @@ export async function recordOutcome(workspace, jobId, { client, sessionId, respo
     model: formatModel(response?.model) ?? request.model ?? null,
     agent: response?.agent ?? request.agentName,
     filesChanged,
-    usage: await usageForSession(client, sessionId, sinceMs).catch(() => null),
+    usage: await sessionUsage(client, sessionId, sinceMs, response?.model ?? request.model),
   });
 }

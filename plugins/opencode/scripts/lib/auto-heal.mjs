@@ -23,6 +23,7 @@ import { upsertJob, jobDataPath } from "./state.mjs";
 import { connect, createClient, formatModel } from "./opencode-server.mjs";
 import { isActiveJob } from "./job-control.mjs";
 import { worktreeChanges } from "./git.mjs";
+import { recordAudit } from "./audit.mjs";
 
 /**
  * Query V2 session completion without starting an unavailable service.
@@ -138,6 +139,7 @@ export async function autoHealJob(workspace, job, opts = {}) {
     const errorMessage = probe.error || `OpenCode session ${probe.outcome || "failed"}`;
     if (dryRun) return { job, action: "would-fail", details: { errorMessage } };
     upsertJob(workspace, { id: job.id, status: "failed", errorMessage, completedAt: new Date(probe.completed).toISOString(), healed: true });
+    recordAudit(workspace, job.id);
     return { job: { ...job, status: "failed", errorMessage, healed: true }, action: "healed-failed", details: { errorMessage } };
   }
 
@@ -182,6 +184,7 @@ export async function autoHealJob(workspace, job, opts = {}) {
       model: formatModel(probe.message?.model) ?? job.model ?? null,
       agent: probe.message?.agent ?? job.agent ?? null,
     });
+    recordAudit(workspace, job.id);
     return {
       job: { ...job, status: "completed", completedAt: completedIso, result: summary, healed: true, finish: probe.finish },
       action: "healed-completed",

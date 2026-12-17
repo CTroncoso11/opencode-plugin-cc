@@ -42,6 +42,7 @@ export async function runTask(workspace, jobId, request) {
         model: request.model ?? undefined,
         readOnly: !request.isWrite,
         signal: ctx.signal,
+        timeoutMs: ctx.timeoutMs,
         onProgress: listJobHooks("onProgress").length > 0 ? (snapshot) => runJobHooks("onProgress", ctx, snapshot) : undefined,
       });
 

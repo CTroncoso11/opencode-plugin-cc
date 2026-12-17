@@ -24,7 +24,7 @@ export async function serveV2(t, {
   outcome = "succeeded", permission = false, active = false, stall = false, text = "Final V2 output",
   status = [{ file: "src/app.js", additions: 3, deletions: 1, status: "modified" }],
   base = { name: "main", ref: "refs/heads/main", source: "default" },
-  models = DEFAULT_MODELS, onPrompt = () => {},
+  models = DEFAULT_MODELS, onPrompt = () => {}, messages = null, stats = null, projects = [],
 } = {}) {
   const sessionID = "ses_fixture";
   const now = Date.now();
@@ -86,6 +86,10 @@ export async function serveV2(t, {
       return;
     }
     if (path === "/api/vcs/status") return json({ data: status });
+    if (path === "/api/project") return json(projects);
+    if (path === "/api/experimental/session/stats") {
+      return stats ? json({ data: stats(Object.fromEntries(url.searchParams)) }) : json({ error: "unavailable" }, 500);
+    }
     if (path === "/api/vcs/base") return json({ data: base });
     // The context route counts polls, so "idle" is only ever reported once
     // the final message is already served, whatever order requests arrive in.
@@ -107,7 +111,7 @@ export async function serveV2(t, {
     if (path === `/api/session/${sessionID}/interrupt`) return json({ interrupted: true });
     if (path === `/api/session/${sessionID}/message`) {
       if (url.searchParams.has("cursor") && url.searchParams.has("order")) return json({ error: "Cursor cannot be combined with order" }, 400);
-      return json({ data: [assistant(true)], cursor: { next: null, previous: null } });
+      return json({ data: messages ?? [assistant(true)], cursor: { next: null, previous: null } });
     }
     if (path === `/api/session/${sessionID}/diff`) return json({ data: [{ file: "src/fixed.js", additions: 1, deletions: 0 }] });
     return json({ error: `unknown route ${path}` }, 404);
