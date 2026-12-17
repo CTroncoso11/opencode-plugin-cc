@@ -1,17 +1,6 @@
 // Read-only git facts for review targets, the review cache and the stop gate.
 
-import { runCommand } from "./process.mjs";
-import { snapshotWorktree } from "./git.mjs";
-
-/**
- * @param {string} cwd
- * @param {string[]} args
- * @returns {Promise<string|null>} trimmed stdout, or null when git fails
- */
-async function gitOutput(cwd, args) {
-  const { stdout, exitCode } = await runCommand("git", args, { cwd });
-  return exitCode === 0 ? stdout.trim() : null;
-}
+import { gitOutput, snapshotWorktree, withPrivateIndex } from "./git.mjs";
 
 /**
  * The object id a revision names, or null when it names nothing.
@@ -41,23 +30,37 @@ export async function hasUncommittedChanges(cwd) {
 }
 
 /**
- * The tree the index (the staged changes) would commit. Only objects are
- * written; the index itself is not changed.
+ * The tree the index (the staged changes) would commit. The tree is written
+ * from a private copy of the index, so the user's index is never locked or
+ * rewritten.
  * @param {string} cwd
  * @returns {Promise<string|null>}
  */
-export async function stagedTree(cwd) {
-  return gitOutput(cwd, ["write-tree"]);
+export function stagedTree(cwd) {
+  return withPrivateIndex(cwd, (env) => gitOutput(cwd, ["write-tree"], { env }));
 }
 
 /**
- * The working tree's content and HEAD's tree. Equal trees mean git shows no
- * uncommitted change; `headTree` is null in a repository without commits.
+ * The working tree's content, HEAD and HEAD's tree. Equal trees mean git
+ * shows no uncommitted change; `head` and `headTree` are null in a repository
+ * without commits.
  * @param {string} cwd
- * @returns {Promise<{ tree: string, headTree: string|null }|null>} null outside git
+ * @returns {Promise<{ tree: string, head: string|null, headTree: string|null }|null>} null outside git
  */
 export async function worktreeFingerprint(cwd) {
   const tree = await snapshotWorktree(cwd);
   if (!tree) return null;
-  return { tree, headTree: await resolveRev(cwd, "HEAD^{tree}") };
+  const [head, headTree] = await Promise.all([resolveRev(cwd, "HEAD"), resolveRev(cwd, "HEAD^{tree}")]);
+  return { tree, head, headTree };
+}
+
+
+/**
+ * @param {string} cwd
+ * @param {string} a
+ * @param {string} b
+ * @returns {Promise<string|null>} the best common ancestor commit, or null
+ */
+export function mergeBase(cwd, a, b) {
+  return gitOutput(cwd, ["merge-base", "--end-of-options", a, b]);
 }

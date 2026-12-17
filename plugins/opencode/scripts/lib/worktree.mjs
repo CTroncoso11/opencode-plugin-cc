@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCommand } from "./process.mjs";
 import { snapshotWorktree, diffSnapshots } from "./git.mjs";
+import { resolveRev } from "./git-state.mjs";
 import { stateRoot } from "./state.mjs";
 
 /**
@@ -43,9 +44,8 @@ export function jobWorktreePath(repo, jobId) {
  * @returns {Promise<JobWorktree>}
  */
 export async function createJobWorktree(repo, jobId, base = "HEAD") {
-  const resolved = await runCommand("git", ["rev-parse", "--verify", "--quiet", `${base}^{commit}`], { cwd: repo });
-  if (resolved.exitCode !== 0) throw new Error(`Cannot create a worktree: "${base}" is not a commit in ${repo}.`);
-  const commit = resolved.stdout.trim();
+  const commit = await resolveRev(repo, `${base}^{commit}`);
+  if (!commit) throw new Error(`Cannot create a worktree: "${base}" is not a commit in ${repo}.`);
   const worktreePath = jobWorktreePath(repo, jobId);
   const branch = `opencode/${jobId}`;
   fs.mkdirSync(path.dirname(worktreePath), { recursive: true });

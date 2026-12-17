@@ -7,17 +7,45 @@ import path from "node:path";
 import { runCommand } from "./process.mjs";
 
 /**
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {{ env?: Record<string, string> }} [opts]
+ * @returns {Promise<string|null>} trimmed stdout, or null when git fails
+ */
+export async function gitOutput(cwd, args, opts = {}) {
+  const { stdout, exitCode } = await runCommand("git", args, { cwd, ...opts });
+  return exitCode === 0 ? stdout.trim() : null;
+}
+
+/**
  * Get the git repository root for a given directory.
  * @param {string} cwd
  * @returns {Promise<string|null>}
  */
-export async function getGitRoot(cwd) {
-  const { stdout, exitCode } = await runCommand(
-    "git",
-    ["rev-parse", "--show-toplevel"],
-    { cwd }
-  );
-  return exitCode === 0 ? stdout.trim() : null;
+export function getGitRoot(cwd) {
+  return gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
+}
+
+/**
+ * Run `fn` with a private copy of the repository's index, so git commands
+ * that write the index (add, write-tree) never touch the user's index or
+ * take its lock.
+ * @template T
+ * @param {string} cwd
+ * @param {(env: { GIT_INDEX_FILE: string }) => Promise<T>} fn
+ * @returns {Promise<T|null>} null outside a git repository
+ */
+export async function withPrivateIndex(cwd, fn) {
+  const indexPath = await gitOutput(cwd, ["rev-parse", "--git-path", "index"]);
+  if (indexPath === null) return null;
+  const realIndex = path.resolve(cwd, indexPath);
+  const privateIndex = path.join(os.tmpdir(), `opencode-companion-index-${crypto.randomUUID()}`);
+  try {
+    if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, privateIndex);
+    return await fn({ GIT_INDEX_FILE: privateIndex });
+  } finally {
+    fs.rmSync(privateIndex, { force: true });
+  }
 }
 
 /**
@@ -27,22 +55,12 @@ export async function getGitRoot(cwd) {
  * @param {string} cwd
  * @returns {Promise<string|null>} the tree id, or null outside a git repository
  */
-export async function snapshotWorktree(cwd) {
-  const indexPath = await runCommand("git", ["rev-parse", "--git-path", "index"], { cwd });
-  if (indexPath.exitCode !== 0) return null;
-  const realIndex = path.resolve(cwd, indexPath.stdout.trim());
-  const privateIndex = path.join(os.tmpdir(), `opencode-companion-index-${crypto.randomUUID()}`);
-  try {
-    // Start from the real index so unchanged files are not hashed again.
-    if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, privateIndex);
-    const env = { GIT_INDEX_FILE: privateIndex };
+export function snapshotWorktree(cwd) {
+  return withPrivateIndex(cwd, async (env) => {
     const add = await runCommand("git", ["add", "--all", "--", "."], { cwd, env });
     if (add.exitCode !== 0) return null;
-    const tree = await runCommand("git", ["write-tree"], { cwd, env });
-    return tree.exitCode === 0 ? tree.stdout.trim() : null;
-  } finally {
-    fs.rmSync(privateIndex, { force: true });
-  }
+    return gitOutput(cwd, ["write-tree"], { env });
+  });
 }
 
 /**
