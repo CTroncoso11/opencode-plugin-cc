@@ -1,5 +1,5 @@
 #!/bin/sh
-# Start the OpenCode companion with Bun (>= 1.4) when it is on PATH, else Node (>= 22).
+# Start the OpenCode companion with Bun (>= 1.4) when it is on PATH, else Node (>= 22.6).
 #
 #   sh run.sh <subcommand> [args...]     runs opencode-companion.mjs
 #   sh run.sh <script>.mjs [args...]     runs another entry point (hooks)
@@ -46,8 +46,8 @@ if use_bun; then
 fi
 
 node_version=$(node --version 2>/dev/null)
-if ! version_at_least "$node_version" 22 0; then
-  echo "opencode-companion: Node.js 22 or later, or Bun 1.4 or later, is required (node: ${node_version:-not found})." >&2
+if ! version_at_least "$node_version" 22 6; then
+  echo "opencode-companion: Node.js 22.6 or later, or Bun 1.4 or later, is required (node: ${node_version:-not found})." >&2
   exit 1
 fi
 # Sources may import TypeScript; Node 22.6 to 22.17 strips types only with this flag.
