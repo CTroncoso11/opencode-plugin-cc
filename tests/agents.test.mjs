@@ -55,6 +55,7 @@ describe("plugin agents", () => {
       assert.equal(fields.tools, "Bash");
       assert.equal(fields.model, "haiku");
       assert.equal(fields.effort, "low");
+      assert.ok(Number(fields.maxTurns) <= 12, "one blocking run call needs few turns");
       assert.equal(fields.omitClaudeMd, "true");
       assert.deepEqual(fields.skills, ["opencode-forwarding"]);
       assert.ok(String(fields.description).includes("--cwd"), "the description tells callers to pass --cwd");
@@ -81,7 +82,7 @@ describe("plugin agents", () => {
 });
 
 describe("forwarding skill commands", { skip: !SH && "sh is not on PATH" }, () => {
-  it("start a background job from a temp file, wait for it, and leave no temp file", async (t) => {
+  it("run the job from a temp file in one blocking call, wait for a running job, and leave no temp file", async (t) => {
     const { baseUrl, calls } = await serveV2(t);
     const data = createTmpDir("opencode-agent-data");
     const workspace = createTmpDir("opencode-agent-ws");
@@ -103,23 +104,29 @@ describe("forwarding skill commands", { skip: !SH && "sh is not on PATH" }, () =
       "a & b | c ; d %PATH% !bang! <in> >out \\",
       "OPENCODE_TASK_EOF is only a word here",
     ].join("\n");
+    const folder = workspace.replace(/\\/g, "/");
 
     const start = skillBlock("## Step 1", "bash")
       .replace("<task text>", () => task)
-      .replace("<target folder>", () => workspace.replace(/\\/g, "/"))
+      .replace("<target folder>", () => folder)
       .replace(" <options>", "");
-    const started = await runCommand(SH, ["-c", start], { env, cwd: tmp });
-    assert.equal(started.exitCode, 0, started.stderr);
-    const id = started.stdout.match(/OpenCode task started in background: (\S+)/)?.[1];
-    assert.ok(id, started.stdout);
+    const ran = await runCommand(SH, ["-c", start], { env, cwd: tmp });
+    assert.equal(ran.exitCode, 0, ran.stderr);
+    const id = ran.stderr.match(/OpenCode task started: (\S+)/)?.[1];
+    assert.ok(id, ran.stderr);
+    assert.match(ran.stdout, new RegExp(`^## Job: ${id}`));
+    assert.match(ran.stdout, /- \*\*Status\*\*: completed/);
     assert.deepEqual(fs.readdirSync(tmp), [], "the prompt file is deleted");
-
-    const wait = skillBlock("## Step 2", "bash").replace("<task-id>", id);
-    const waited = await runCommand(SH, ["-c", wait], { env });
-    assert.equal(waited.exitCode, 0, waited.stderr);
-    assert.match(waited.stdout, new RegExp(`^## Job: ${id}`));
-    assert.match(waited.stdout, /- \*\*Status\*\*: completed/);
     const prompts = calls.filter((c) => c.path.endsWith("/prompt")).map((c) => c.body.text);
     assert.deepEqual(prompts, [task], "the task text reaches OpenCode unchanged");
+
+    const script = path.join(PLUGIN, "scripts", "opencode-companion.mjs");
+    const started = await runCommand(process.execPath, [script, "task", "--background", "--cwd", folder, "Second task"], { env });
+    const second = started.stdout.match(/background: (\S+)/)?.[1];
+    assert.ok(second, started.stderr);
+    const wait = skillBlock("## Step 2", "bash").replace("<task-id>", second);
+    const waited = await runCommand(SH, ["-c", wait], { env });
+    assert.equal(waited.exitCode, 0, waited.stderr);
+    assert.match(waited.stdout, new RegExp(`^## Job: ${second}`));
   });
 });

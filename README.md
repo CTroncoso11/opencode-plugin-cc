@@ -155,8 +155,8 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 
 | Command | Purpose |
 | --- | --- |
-| `/opencode:review` | OpenCode's built-in `/review`; supports `--base <ref>`, `--scope` and `--model` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background` |
+| `/opencode:review` | OpenCode's built-in `/review`; supports `--base <ref>`, `--scope`, `--model` and `--summary` |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary` |
 | `/opencode:status` | Running/recent jobs for the current repository |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
@@ -182,7 +182,8 @@ For `/opencode:delegate --fresh implement the plan`, this means
 supplying the plan's path or its inline contents; `--fresh` changes session
 routing, not context preparation.
 
-Foreground delegation waits through bounded companion calls. Background delegation uses
+Foreground delegation is one blocking `run` call (up to 9.5 minutes), then
+bounded `wait-and-result` calls only for longer jobs. Background delegation uses
 a Claude background Bash waiter, whose completion notification returns the
 terminal report. Both modes retain companion job tracking and OpenCode sessions;
 no forwarding subagent or separate Monitor is needed. Status, result, and cancel
@@ -224,9 +225,13 @@ conversation, `/opencode:delegate` is still the simplest way.
 
 Each agent is a thin forwarder: Haiku at low effort, with only the Bash tool and
 no CLAUDE.md. It never reads the repository or does the work itself. It writes
-the task to a temporary file, starts one background companion job, waits in
-rounds of `wait-and-result --max-wait 480` (at most 20 rounds, inside the Bash
-10-minute limit), and returns the companion's `## Job:` report verbatim. It
+the task to a temporary file and runs it with one blocking `run` call, which
+starts a tracked companion job and waits for it for up to 570 seconds (inside
+the Bash 10-minute limit). Most jobs end in that call, so the agent needs 2-3
+turns (`maxTurns: 12`). A longer job is waited for in rounds of
+`wait-and-result --max-wait 570` (at most 8 rounds). The agent returns the
+companion's `## Job:` report verbatim. Put `--summary` in its prompt for a short
+report (see "Summary reports" below). It
 never starts a second job for the same request. Its errors are one line that
 starts with `ERROR:`. Both agents preload the internal `opencode-forwarding`
 skill, which holds this procedure in one place.
@@ -324,11 +329,13 @@ job starts (exit code 3), and the report shows the model OpenCode really used.
 ### Cost
 
 - The Claude side is small: a Haiku wrapper at low effort that makes one start
-  call and a few wait calls. A test run with three parallel jobs (two workers
+  blocking `run` call (a wait call only for jobs longer than 9.5 minutes). A test run with three parallel jobs (two workers
   and one investigator, started from a Sonnet session) cost about USD 0.07 in
   Claude tokens.
 - OpenCode bills its own provider (for example DeepSeek) for the real work.
-- A job that runs a long time costs one short Haiku turn per 8-minute wait round.
+- A job that runs a long time costs one short Haiku turn per 9.5-minute wait round.
+- `--summary` keeps long reports out of Claude's context: Claude reads the
+  outcome and only opens the full report file when it needs the details.
 
 ### Parallel jobs
 
@@ -347,8 +354,9 @@ later (`OPENCODE_COMPANION_RUNTIME=node|bun` forces one). The hooks use the
 same launcher. Background workers start with the same runtime as the companion.
 
 ```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --cwd /path/to/repo --prompt-file /tmp/prompt.md
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --cwd /path/to/repo --prompt-file /tmp/prompt.md
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 480
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 ```
 
@@ -363,12 +371,21 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `task --resume-last` continues the newest task session in the workspace;
   `task --resume-job <task-id>` continues the session of that one task (it must
   have finished and belong to the same workspace).
+- `run` (the same as `task --wait`) takes the `task` options, starts the task
+  as a tracked background worker, prints `OpenCode task started: <task-id>` on
+  stderr, and blocks until the job ends or `--max-wait` seconds pass (default
+  570, at most 600). Then it prints the report (exit 0 or 1), or one JSON line
+  with `task_id` and exit code 2; the job keeps running, and `wait-and-result`
+  picks it up. Without `--wait`, `task` runs in the foreground process.
 - `review` runs OpenCode's built-in `/review` and accepts no custom instructions
   (positional or `--prompt-file`); use `task --agent plan` for that.
 - Unknown options are errors. Errors are one line on stderr.
 - Every finished job prints the same report: status, agent, model, duration,
   OpenCode session, workspace, files changed (`git diff --stat` of what changed
   during the job), then the output.
+- `--summary` (on `task`, `run`, `review`, `result` and `wait-and-result`), or
+  the `reportMode: "summary"` setting, prints a summary report instead (see
+  below); `--full` prints the full report whatever the setting.
 - `status --json` has a stable, versioned shape (`schemaVersion: 1`); see
   `plugins/opencode/skills/opencode-result-handling/SKILL.md`.
 
@@ -394,11 +411,27 @@ Settings: `defaultModel`, `profiles`, `commandModels` (`task`, `review`,
 lists and objects are written as JSON; a list also accepts comma-separated
 words. See [docs/v3-contract.md](docs/v3-contract.md) for each type.
 
+### Summary reports
+
+A summary report keeps Claude's context small. The companion writes the full
+report to `<state dir>/jobs/<job-id>.report.md` and prints only the `## Job:`
+header, a `Usage` line (tokens, cost, steps), the stop reason, verify result
+and worktree branch when the job has them, a `Full Report` line with the file
+path, and the first 15 lines (at most 1500 characters) of the output, with the
+count of lines left out. Errors are shown the same way. Report sections from
+other modules appear when they define a `summary` renderer.
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --summary --cwd /path/to/repo --prompt-file /tmp/prompt.md
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set reportMode=summary
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" result <task-id> --full
+```
+
 | Exit code | Meaning |
 | --- | --- |
 | 0 | Success |
 | 1 | Job failed or was cancelled, or OpenCode returned an error |
-| 2 | Job still running (`wait-and-result` timed out, or `result` on an active job) |
+| 2 | Job still running (`run` or `wait-and-result` reached `--max-wait`, or `result` on an active job) |
 | 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model) |
 | 4 | Job not found, or the ID prefix is ambiguous |
 

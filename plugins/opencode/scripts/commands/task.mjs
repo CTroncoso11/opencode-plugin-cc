@@ -11,17 +11,19 @@ import { loadState, upsertJob, jobLogPath } from "../lib/state.mjs";
 import { isActiveJob, latestTaskSession } from "../lib/job-control.mjs";
 import { createJobRecord, getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { runTask } from "../lib/task-runner.mjs";
+import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait } from "../lib/job-wait.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "../..");
 const COMPANION_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "opencode-companion.mjs");
 
 export const schema = {
-  valueOptions: ["model", "agent", "prompt-file", "resume-job"],
+  valueOptions: ["model", "agent", "prompt-file", "resume-job", "max-wait"],
   booleanOptions: ["write", "background", "wait", "resume-last", "fresh"],
 };
 
 export async function run(argv) {
-  const { options, positional, workspace } = await commandContext(argv, schema);
+  const startedAt = Date.now();
+  const { options, positional, workspace } = await commandContext(argv, schema, "task");
 
   const taskText = readPrompt(options, positional);
   if (!taskText) {
@@ -30,6 +32,9 @@ export async function run(argv) {
   if ([options["resume-last"], options["resume-job"], options.fresh].filter(Boolean).length > 1) {
     throw usageError("Use only one of --resume-last, --resume-job and --fresh.");
   }
+  if (options.background && options.wait) throw usageError("Use only one of --background and --wait.");
+  if (options["max-wait"] !== undefined && !options.wait) throw usageError("--max-wait needs --wait (or the run subcommand).");
+  const maxWait = options.wait ? parseMaxWait(options["max-wait"], BLOCKING_WAIT_SECONDS) : 0;
 
   const isWrite = options.agent !== "plan";
   const agentName = options.agent ?? "build";
@@ -44,7 +49,7 @@ export async function run(argv) {
   const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, flags: options };
   const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request });
 
-  if (options.background) {
+  if (options.background || options.wait) {
     const logFile = jobLogPath(workspace, job.id);
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     // The worker reads the prompt from the job record, so the prompt never
@@ -58,6 +63,10 @@ export async function run(argv) {
     child.once("error", (err) => {
       upsertJob(workspace, { id: job.id, status: "failed", completedAt: new Date().toISOString(), errorMessage: `Worker did not start: ${err.message}` });
     });
+    if (options.wait) {
+      console.error(`OpenCode task started: ${job.id}`);
+      return awaitJobReport(workspace, job.id, { startedAt, deadline: startedAt + maxWait * 1000 });
+    }
     console.log(`OpenCode task started in background: ${job.id}`);
     console.log(`Workspace: ${workspace}`);
     return EXIT.OK;

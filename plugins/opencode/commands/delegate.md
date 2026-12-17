@@ -1,6 +1,6 @@
 ---
 description: Delegate investigation, implementation, or follow-up work directly to OpenCode
-argument-hint: "[--background|--wait] [--resume|--resume-job <task-id>|--fresh] [--model <provider/model>] [--agent <build|plan>] [what OpenCode should investigate, solve, or continue]"
+argument-hint: "[--background|--wait] [--summary|--full] [--resume|--resume-job <task-id>|--fresh] [--model <provider/model>] [--agent <build|plan>] [what OpenCode should investigate, solve, or continue]"
 allowed-tools: Skill Read AskUserQuestion Bash
 ---
 
@@ -12,6 +12,6 @@ Reference existing artifacts (plans, specs, issues, commits, diffs) by path or U
 
 Ask for a missing request or ambiguous required context before dispatching.
 
-Invoke `Skill` with `skill: "opencode:opencode-runtime"` and follow its direct dispatch and waiting flow. The skill runs inline and resolves plugin paths without creating a subagent. Write the prepared prompt to a file and pass it with `--prompt-file`, with the user's routing flags separately, and always pass `--cwd` with the repository's absolute path. Default to foreground waiting unless `--background` was requested.
+Invoke `Skill` with `skill: "opencode:opencode-runtime"` and follow its direct dispatch and waiting flow. The skill runs inline and resolves plugin paths without creating a subagent. Write the prepared prompt to a file and pass it with `--prompt-file`, with the user's routing flags separately, and always pass `--cwd` with the repository's absolute path. Default to foreground waiting (one blocking `run` call) unless `--background` was requested. Pass `--summary` or `--full` through unchanged.
 
 Return the companion's terminal OpenCode report verbatim, without commentary. If OpenCode is missing or unauthenticated, direct the user to `/opencode:setup`.

@@ -10,6 +10,8 @@ user-invocable: false
 
 Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted). Then come the output or the error, and the diff stat when files changed. The report is not a full session trace.
 
+A summary report (`--summary`, or the `reportMode: "summary"` setting) has the same `## Job:` header plus `Usage` and `Full Report` lines, and only the first lines of the output. The `Full Report` line names a file with the full report. Return the summary verbatim too; read that file only when the user or the next step needs the details. `result <id> --full` prints the full report again.
+
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions

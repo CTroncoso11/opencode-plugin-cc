@@ -117,6 +117,10 @@ extendOptions("task", {
 background worker reads the request from the job record, so hooks see the same
 flags in both modes as `ctx.options.flags`.
 
+`run` is `task --wait` and shares the `task` options: extend `task`, not `run`.
+`commandContext(argv, schema, command)` takes the subcommand whose extensions
+apply.
+
 ## lib/config.mjs
 
 Global settings live in `<plugin data dir>/config.json`. Workspace overrides
@@ -232,6 +236,11 @@ left out.
 | `header` | 100 | `## Job: <id>` and the field list |
 | `output` | 200 | `### Output` or `### Error` |
 | `changed-files` | 300 | `### Changed Files` |
+
+A section may also have `summary(job, resultData) -> string|null`. A summary
+report (`--summary` or `reportMode: "summary"`, `lib/report-summary.mjs`) prints
+the header, then the `summary` of each section that has one, then an excerpt of
+the output; `render` is not used there.
 
 Use orders between the base sections, for example 150 for header extras, 250
 for usage, cost, limits and verify, 350 and up for footers. Read data from the
