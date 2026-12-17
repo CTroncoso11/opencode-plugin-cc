@@ -7,6 +7,7 @@ import { snapshotWorktree } from "../lib/git.mjs";
 import { upsertJob } from "../lib/state.mjs";
 import { createJobRecord, runTrackedJob, recordOutcome } from "../lib/tracked-jobs.mjs";
 import { renderNativeReview } from "../lib/render.mjs";
+import { dailyBudget } from "../lib/limits.mjs";
 
 const REVIEW_SCOPES = new Set(["auto", "working-tree", "branch"]);
 
@@ -19,6 +20,25 @@ export const schema = {
   valueOptions: ["base", "scope", "model", "prompt-file"],
   booleanOptions: ["wait", "background"],
 };
+
+/**
+ * The review target: an explicit base, the working tree, or the branch base.
+ * @param {object} client
+ * @param {Record<string, unknown>} options
+ * @param {string} scope
+ * @returns {Promise<{ label: string, commandText: string }>}
+ */
+async function reviewTarget(client, options, scope) {
+  if (options.base) return { label: `branch diff against ${options.base}`, commandText: options.base };
+  if (scope === "working-tree" || (scope === "auto" && (await client.vcsStatus()).length > 0)) {
+    return { label: "working tree changes", commandText: "" };
+  }
+  const base = await client.vcsBase();
+  if (!base?.name) {
+    throw new Error("Unable to detect the repository review base. Pass --base <ref> or use --scope working-tree.");
+  }
+  return { label: `branch diff against ${base.name}`, commandText: base.name };
+}
 
 export async function run(argv) {
   const { options, positional, workspace } = await commandContext(argv, schema);
@@ -37,30 +57,32 @@ export async function run(argv) {
 
   try {
     await runTrackedJob(workspace, job, async ({ report, log }) => {
+      const { reason } = dailyBudget(workspace);
+      if (reason) {
+        upsertJob(workspace, { id: job.id, stopReason: reason });
+        log(`[stopped] ${reason}`);
+        throw new Error(reason);
+      }
       const before = await snapshotWorktree(workspace);
       upsertJob(workspace, { id: job.id, worktreeBefore: before });
       report("reviewing", "Creating review session...");
       const session = await client.createSession({ title: `Code Review ${job.id}`, ...REVIEW_SESSION });
       upsertJob(workspace, { id: job.id, opencodeSessionId: session.id });
+      const outcomeOf = (response) => ({ client, sessionId: session.id, response, before, request });
 
+      let response;
       let target;
-      if (options.base) {
-        target = { label: `branch diff against ${options.base}`, commandText: options.base };
-      } else if (scope === "working-tree" || (scope === "auto" && (await client.vcsStatus()).length > 0)) {
-        target = { label: "working tree changes", commandText: "" };
-      } else {
-        const base = await client.vcsBase();
-        if (!base?.name) {
-          throw new Error("Unable to detect the repository review base. Pass --base <ref> or use --scope working-tree.");
-        }
-        target = { label: `branch diff against ${base.name}`, commandText: base.name };
+      try {
+        target = await reviewTarget(client, options, scope);
+        report("reviewing", "Running OpenCode /review...");
+        log(`Built-in /review target: ${target.label}`);
+        response = await client.sendCommand(session.id, "review", target.commandText, { ...REVIEW_PROMPT, model });
+      } catch (error) {
+        await recordOutcome(workspace, job.id, outcomeOf(null)).catch(() => {});
+        throw error;
       }
-      report("reviewing", "Running OpenCode /review...");
-      log(`Built-in /review target: ${target.label}`);
-
-      const response = await client.sendCommand(session.id, "review", target.commandText, { ...REVIEW_PROMPT, model });
       report("finalizing", "Processing review output...");
-      await recordOutcome(workspace, job.id, { client, sessionId: session.id, response, before, request });
+      await recordOutcome(workspace, job.id, outcomeOf(response));
       const text = extractResponseText(response);
       return { rendered: renderNativeReview(text, target), summary: text.slice(0, 500) };
     });

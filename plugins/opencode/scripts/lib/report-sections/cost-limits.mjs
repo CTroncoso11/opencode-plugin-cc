@@ -26,6 +26,20 @@ export function renderUsage(usage) {
 }
 
 /**
+ * How far the size limits could be checked, when not with git.
+ * @param {object} job
+ * @returns {string|null}
+ */
+function sizeCheckNote(job) {
+  if (!job.limits?.maxFiles && !job.limits?.maxLines) return null;
+  if (!job.filesChanged) return "the changes could not be measured, so the file and line limits were not checked";
+  if (job.filesChanged.source === "tools") {
+    return "no git repository: counted from OpenCode's edit and write tools; changes made by shell commands are not counted";
+  }
+  return null;
+}
+
+/**
  * @param {object} job
  * @returns {string|null}
  */
@@ -33,6 +47,7 @@ export function renderLimits(job) {
   const set = describeLimits(job.limits);
   const stopped = isWatchdogReason(job.stopReason) ? job.stopReason : null;
   const warnings = Array.isArray(job.limitWarnings) ? job.limitWarnings : [];
+  const sizeNote = sizeCheckNote(job);
   if (!set && !stopped && warnings.length === 0) return null;
   return [
     "### Limits",
@@ -40,6 +55,7 @@ export function renderLimits(job) {
     ...(set ? [`- **Set**: ${set}`] : []),
     ...(stopped ? [`- **Stopped**: ${stopped}`] : []),
     ...warnings.map((warning) => `- **Passed after the run**: ${warning}`),
+    ...(sizeNote ? [`- **Size check**: ${sizeNote}`] : []),
   ].join("\n");
 }
 

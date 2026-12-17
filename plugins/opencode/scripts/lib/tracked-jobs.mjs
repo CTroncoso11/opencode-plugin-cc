@@ -1,14 +1,16 @@
 // Job lifecycle tracking and progress reporting for the OpenCode companion.
 
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { ensureDir, appendLine, writeJson } from "./fs.mjs";
 import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath, JOB_FIELD_DEFAULTS } from "./state.mjs";
-import { worktreeChanges } from "./git.mjs";
+import { jobChanges } from "./changes.mjs";
 import { formatModel } from "./opencode-server.mjs";
 import { sessionUsage } from "./cost.mjs";
 import { recordAudit } from "./audit.mjs";
 
 const SESSION_ID_ENV = "OPENCODE_COMPANION_SESSION_ID";
+const settleTimeout = () => Number(process.env.OPENCODE_SETTLE_TIMEOUT_MS ?? 5_000);
 
 /**
  * Get the current Claude session ID from environment.
@@ -101,27 +103,88 @@ export async function runTrackedJob(workspacePath, job, runner) {
 }
 
 /**
- * Store what the job really used and changed, once OpenCode has answered.
- * Outside git, OpenCode's own session diff gives the changed file names.
+ * The model of the session's newest assistant message, for a run that ended
+ * before OpenCode answered.
+ * @param {object} client
+ * @param {string} sessionId
+ * @returns {Promise<string|null>}
+ */
+async function lastModel(client, sessionId) {
+  try {
+    const { data = [] } = await client.getMessagePage(sessionId, { limit: 10 });
+    return formatModel(data.find((message) => message.type === "assistant")?.model);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Wait a short time for an interrupted session to go idle: OpenCode stores the
+ * cost of the step that was running only when that step ends.
+ * @param {object} client
+ * @param {string} sessionId
+ */
+async function settleSession(client, sessionId) {
+  const deadline = Date.now() + settleTimeout();
+  while (Date.now() < deadline) {
+    const result = await client.readSessionResult(sessionId, 0, AbortSignal.timeout(Math.max(1, deadline - Date.now()))).catch(() => null);
+    if (!result || result.terminal) return;
+    await delay(250);
+  }
+}
+
+/**
+ * Store what the job really used and changed: the model, its usage and the
+ * files it changed. Without `response` (a failed, cancelled or healed run) the
+ * session is first given a moment to settle, and the model comes from the
+ * request or the session.
  * @param {string} workspace
  * @param {string} jobId
- * @param {{ client: object, sessionId: string, response: object, before: string|null, request: { model?: string|null, agentName?: string }, directory?: string, sinceMs?: number }} outcome
+ * @param {{ client: object, sessionId: string, response?: object|null, before: string|null|undefined, request: { model?: string|null, agentName?: string|null }, directory?: string, sinceMs?: number }} outcome
  */
-export async function recordOutcome(workspace, jobId, { client, sessionId, response, before, request, directory = workspace, sinceMs = 0 }) {
-  let filesChanged = await worktreeChanges(directory, before);
-  if (!filesChanged && !before) {
-    try {
-      const diff = await client.getSessionDiff(sessionId);
-      filesChanged = { files: (diff ?? []).map((f) => f.file).filter(Boolean), stat: null };
-    } catch {
-      filesChanged = null;
-    }
-  }
+export async function recordOutcome(workspace, jobId, { client, sessionId, response = null, before, request, directory = workspace, sinceMs = 0 }) {
+  if (!response) await settleSession(client, sessionId);
+  const model = formatModel(response?.model) ?? request.model ?? await lastModel(client, sessionId);
+  const filesChanged = await jobChanges({ directory, before, client, sessionId, sinceMs }).catch(() => null);
   upsertJob(workspace, {
     id: jobId,
-    model: formatModel(response?.model) ?? request.model ?? null,
-    agent: response?.agent ?? request.agentName,
+    model,
+    agent: response?.agent ?? request.agentName ?? null,
     filesChanged,
-    usage: await sessionUsage(client, sessionId, sinceMs, response?.model ?? request.model),
+    usage: await sessionUsage(client, sessionId, sinceMs, model),
   });
+}
+
+/**
+ * When a stored job's usage starts: a resumed session counts only from the job.
+ * @param {object} job
+ * @returns {number} epoch ms, or 0 for the whole session
+ */
+export function jobUsageSince(job) {
+  return job.resumeSessionId ? Date.parse(job.createdAt) || 0 : 0;
+}
+
+/**
+ * recordOutcome for a stored job whose runner did not finish it (cancel,
+ * auto-heal). Never throws.
+ * @param {string} workspace
+ * @param {object} job
+ * @param {object} client
+ * @param {object|null} [response]
+ */
+export async function recordJobOutcome(workspace, job, client, response = null) {
+  if (!job?.opencodeSessionId) return;
+  try {
+    await recordOutcome(workspace, job.id, {
+      client,
+      sessionId: job.opencodeSessionId,
+      response,
+      before: job.worktreeBefore,
+      request: { model: job.model ?? null, agentName: job.agent ?? null },
+      directory: job.worktree?.path ?? workspace,
+      sinceMs: jobUsageSince(job),
+    });
+  } catch {
+    // The job keeps what it already recorded.
+  }
 }

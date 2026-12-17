@@ -7,6 +7,7 @@ import { connect } from "../lib/opencode-server.mjs";
 import { loadState, upsertJob } from "../lib/state.mjs";
 import { isActiveJob, resolveCancelableJob } from "../lib/job-control.mjs";
 import { recordAudit } from "../lib/audit.mjs";
+import { recordJobOutcome } from "../lib/tracked-jobs.mjs";
 
 export const schema = {};
 
@@ -32,20 +33,21 @@ export async function run(argv) {
     }
   }
 
-  if (job.opencodeSessionId) {
-    try {
-      const client = await connect({ start: false, cwd: workspace });
-      await client.abortSession(job.opencodeSessionId);
-    } catch {
-      // Server may not be running
-    }
-  }
-
   if (job.pid && job.pid !== process.pid && isProcessAlive(job.pid)) {
     try {
       process.kill(job.pid, "SIGTERM");
     } catch {
       // Process may already be gone
+    }
+  }
+
+  if (job.opencodeSessionId) {
+    try {
+      const client = await connect({ start: false, cwd: workspace });
+      await client.abortSession(job.opencodeSessionId);
+      await recordJobOutcome(workspace, job, client);
+    } catch {
+      // Server may not be running
     }
   }
 

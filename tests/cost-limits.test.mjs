@@ -12,7 +12,7 @@ let runCommand;
 
 const ENV_KEYS = [
   "OPENCODE_COMPANION_DATA", "OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME",
-  "OPENCODE_COMPLETION_POLL_MS", "OPENCODE_PROMPT_TIMEOUT_MS", "OPENCODE_WATCHDOG_INTERVAL_MS",
+  "OPENCODE_COMPLETION_POLL_MS", "OPENCODE_PROMPT_TIMEOUT_MS", "OPENCODE_WATCHDOG_INTERVAL_MS", "OPENCODE_SETTLE_TIMEOUT_MS",
 ];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 
@@ -24,6 +24,7 @@ before(async () => {
   process.env.OPENCODE_COMPLETION_POLL_MS = "10";
   process.env.OPENCODE_PROMPT_TIMEOUT_MS = "5000";
   process.env.OPENCODE_WATCHDOG_INTERVAL_MS = "0";
+  process.env.OPENCODE_SETTLE_TIMEOUT_MS = "100";
   ({ serveV2, cli } = await import("./v2-fixture.mjs"));
   ({ runCommand } = await import("../plugins/opencode/scripts/lib/process.mjs"));
   const scripts = "../plugins/opencode/scripts";
@@ -38,6 +39,8 @@ before(async () => {
     ...await import(`${scripts}/lib/render.mjs`),
     ...await import(`${scripts}/lib/config.mjs`),
     ...await import(`${scripts}/lib/report-sections/cost-limits.mjs`),
+    ...await import(`${scripts}/lib/changes.mjs`),
+    ...await import(`${scripts}/lib/auto-heal.mjs`),
   };
   await import(`${scripts}/lib/job-hooks/cost-limits.mjs`);
 });
@@ -100,6 +103,20 @@ describe("limits", () => {
     lib.validateLimitFlags({ "max-cost": "0.25", "max-steps": "3", "max-lines": "40", timeout: "5m" });
   });
 
+  it("rejects repeated or unordered units, endless costs and timeouts a timer cannot hold", (t) => {
+    assert.equal(lib.parseDuration("1m1m"), null);
+    assert.equal(lib.parseDuration("2h1d"), null);
+    assert.equal(lib.parseDuration("1d2h"), 93_600_000);
+    assert.equal(lib.parseDuration("5m500ms"), 300_500);
+    assert.throws(() => lib.validateLimitFlags({ "max-cost": "Infinity" }), /--max-cost/);
+    assert.throws(() => lib.validateLimitFlags({ timeout: "1m1m" }), /--timeout needs a duration/);
+    assert.throws(() => lib.validateLimitFlags({ timeout: "30d" }), /--timeout can be at most 24d/);
+    lib.validateLimitFlags({ timeout: "24d" });
+    assert.deepEqual(lib.resolveLimits({}, { limits: { timeoutMs: 2 ** 40 } }), { timeoutMs: lib.MAX_TIMEOUT_MS });
+    assert.ok(lib.MAX_TIMEOUT_MS + 60_000 < 2 ** 31);
+    assert.throws(() => lib.setConfigValue(workspaceDir(t), "limits.timeoutMs", 2 ** 31), /a whole number from 0 to/);
+  });
+
   it("takes flags first, then settings, and treats 0 as no limit", () => {
     const config = { budgets: { perJobUSD: 1 }, limits: { maxSteps: 50, maxFiles: 0, timeoutMs: 60_000 } };
     assert.deepEqual(lib.resolveLimits({ "max-cost": "0.5", timeout: "2m" }, config), { maxCostUSD: 0.5, maxSteps: 50, timeoutMs: 120_000 });
@@ -119,9 +136,26 @@ describe("limits", () => {
   });
 });
 
+describe("changes outside git", () => {
+  it("counts the completed edit and write tool calls", () => {
+    const dir = path.resolve("/ws");
+    const tool = (name, status, input, metadata) => ({ type: "tool", name, state: { status, input, ...(metadata ? { metadata } : {}) } });
+    const patch = "Index: b.js\n===================================================================\n--- b.js\n+++ b.js\n@@ -1,2 +1,2 @@\n keep\n-x\n+y\n";
+    const messages = [{ type: "assistant", content: [
+      tool("write", "completed", { path: path.join(dir, "a.txt"), content: "1\n2\n" }),
+      tool("edit", "completed", { path: path.join(dir, "b.js"), oldString: "x", newString: "y" }, { files: [{ file: "b.js", patch }] }),
+      tool("read", "completed", { path: path.join(dir, "c.txt") }),
+      tool("write", "error", { path: path.join(dir, "d.txt"), content: "z" }),
+    ] }];
+    assert.deepEqual(lib.toolChanges(messages, dir), { files: ["a.txt", "b.js"], stat: null, lines: 4 });
+    assert.equal(lib.patchLines(patch), 2);
+  });
+});
+
 describe("cost helpers", () => {
   it("formats amounts and prices cache savings from the model list", () => {
     assert.equal(lib.formatUSD(0), "$0.00");
+    assert.equal(lib.formatUSD(0.00001), "<$0.0001");
     assert.equal(lib.formatUSD(0.0003), "$0.0003");
     assert.equal(lib.formatUSD(0.05), "$0.05");
     assert.equal(lib.formatUSD(2.5), "$2.50");
@@ -176,6 +210,8 @@ describe("cost helpers", () => {
     assert.deepEqual(spend.byDay.map((d) => d.key), ["2026-01-01", "2026-01-02"]);
     assert.deepEqual(spend.byModel, [{ key: "p/m", costUSD: 1, steps: 4, tokens: 4 }]);
     assert.ok(requests.every((r) => r.project === "prj_1" && r.timezone === "UTC" && r.tools === "none"));
+    const byProject = await lib.serverSpendByProject(client, { from: 1, to: 2 });
+    assert.deepEqual(byProject.map((g) => [g.key, g.costUSD, g.sessions]), [["/other", 0.5, 1], ["/repo/", 0.5, 1]]);
   });
 });
 
@@ -205,6 +241,21 @@ describe("audit log", () => {
   });
 });
 
+describe("auto-heal", () => {
+  it("stores the usage of a job whose worker died", async (t) => {
+    const workspace = workspaceDir(t);
+    const fixture = await serveV2(t, { messages: [step(0.05)] });
+    const job = lib.createJobRecord(workspace, "task", { opencodeSessionId: fixture.sessionID, status: "running" });
+    lib.upsertJob(workspace, { id: job.id, startedAt: new Date(fixture.now).toISOString() });
+    const healed = await lib.autoHealJob(workspace, lib.findJob(workspace, job.id), fixture);
+    assert.equal(healed.action, "healed-completed");
+    assert.equal(lib.findJob(workspace, job.id).usage.costUSD, 0.05);
+    const [entry] = lib.readAudit({ workspace });
+    assert.equal(entry.costUSD, 0.05);
+    assert.equal(entry.model, "cfg/agent-model");
+  });
+});
+
 describe("report sections", () => {
   it("show usage, cache savings, limits and watchdog stops", () => {
     const job = {
@@ -220,6 +271,20 @@ describe("report sections", () => {
     assert.match(report, /- \*\*Stopped\*\*: budget: job cost/);
     assert.match(report, /- \*\*Passed after the run\*\*: size: 3 files/);
     assert.ok(report.indexOf("### Usage") > report.indexOf("### Error"));
+  });
+
+  it("label watchdog stops in the status line and the report", () => {
+    const job = { id: "task-2", type: "task", status: "failed", stopReason: "budget: x", errorMessage: "budget: x", elapsed: "1s" };
+    assert.match(lib.renderStatus({ running: [], latestFinished: job, recent: [] }), /task-2\*\* \(task\) — failed \(stopped: budget\) — 1s/);
+    assert.match(lib.renderResult(job, null), /- \*\*Status\*\*: failed \(stopped: budget\)/);
+    assert.match(lib.renderResult({ ...job, stopReason: "Protected path" }, null), /- \*\*Status\*\*: failed\n/);
+  });
+
+  it("say when the size limits could not be checked with git", () => {
+    const limits = { maxFiles: 2 };
+    assert.match(lib.renderLimits({ limits, filesChanged: null }), /Size check\*\*: the changes could not be measured/);
+    assert.match(lib.renderLimits({ limits, filesChanged: { files: [], source: "tools" } }), /Size check\*\*: no git repository/);
+    assert.doesNotMatch(lib.renderLimits({ limits, filesChanged: { files: [], source: "git" } }), /Size check/);
   });
 
   it("leave out empty usage and stop reasons of other packs", () => {
@@ -280,6 +345,18 @@ describe("watchdogs", () => {
     assert.deepEqual(job.filesChanged.files, ["a.txt", "b.txt", "c.txt"]);
   });
 
+  it("--max-files stops a run outside git, counted from OpenCode's edit tools", async (t) => {
+    const workspace = workspaceDir(t);
+    const write = (name) => ({
+      ...step(0),
+      content: [{ type: "tool", name: "write", state: { status: "completed", input: { path: path.join(workspace, name), content: "x\n" } } }],
+    });
+    const { job } = await runFixtureTask(t, { workspace, flags: { "max-files": "1" }, fixture: { active: true, diff: [], messages: [write("a.txt"), write("b.txt")] } });
+    assert.equal(job.stopReason, "size: 2 files changed, more than the limit of 1");
+    assert.deepEqual(job.filesChanged, { files: ["a.txt", "b.txt"], stat: null, lines: 2, source: "tools" });
+    assert.match(lib.renderResult(job, null), /- \*\*Status\*\*: failed \(stopped: size\)/);
+  });
+
   it("flags limits passed by a run that finished between checks", async (t) => {
     const workspace = await gitRepo(t);
     const write = () => fs.writeFileSync(path.join(workspace, "big.txt"), "1\n2\n3\n4\n");
@@ -320,9 +397,53 @@ describe("cost CLI", () => {
 
     assert.equal((await run("cost", "--days", "0")).exitCode, 3);
     assert.equal((await run("cost", "--days", "2", "--since", "2026-01-01")).exitCode, 3);
+    const impossible = await run("cost", "--since", "2026-02-31");
+    assert.equal(impossible.exitCode, 3);
+    assert.match(impossible.stderr, /--since needs a past date/);
     const bad = await run("task", "--max-cost", "free", "Do it");
     assert.equal(bad.exitCode, 3);
     assert.match(bad.stderr, /--max-cost needs an amount/);
+  });
+
+  it("splits the server spend by workspace with --all", async (t) => {
+    const stats = (query) => ({ sessions: 1, steps: 1, cost: query.project === "prj_a" ? 0.3 : 0, tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }, models: [] });
+    const { baseUrl } = await serveV2(t, { stats, projects: [{ id: "prj_a", canonical: "/work/a" }, { id: "prj_b", canonical: "/work/b" }] });
+    const out = await cli(t, baseUrl)("cost", "--all", "--days", "1");
+    assert.equal(out.exitCode, 0, out.stderr);
+    assert.match(out.stdout, /By workspace:\n- \/work\/a: \$0\.30 \(1 sessions, 1 steps\)\n- \/work\/b: \$0\.00 \(1 sessions, 1 steps\)/);
+  });
+
+  it("the daily budget also stops reviews, and a failed review keeps its usage", async (t) => {
+    const failing = await serveV2(t, { outcome: "failed", messages: [step(0.03)] });
+    const run = cli(t, failing.baseUrl);
+    const failed = await run("review");
+    assert.equal(failed.exitCode, 1);
+    assert.match(failed.stdout, /### Usage\n\n- \*\*Cost\*\*: \$0\.03/);
+    assert.equal(JSON.parse((await run("cost", "--json", "--days", "1")).stdout).plugin.costUSD, 0.03);
+
+    assert.equal((await run("config", "--set", "budgets.dailyUSD=0.01")).exitCode, 0);
+    const commands = failing.calls.filter((c) => c.path.endsWith("/command")).length;
+    const blocked = await run("review");
+    assert.equal(blocked.exitCode, 1);
+    assert.match(blocked.stdout, /- \*\*Status\*\*: failed \(stopped: budget\)/);
+    assert.match(blocked.stdout, /already reached the daily budget of \$0\.01/);
+    assert.equal(failing.calls.filter((c) => c.path.endsWith("/command")).length, commands);
+  });
+
+  it("cancel stores the usage of the cancelled job", async (t) => {
+    const { baseUrl } = await serveV2(t, { active: true, messages: [step(0.04)] });
+    const run = cli(t, baseUrl);
+    const started = await run("task", "--background", "Never finishes");
+    const jobID = started.stdout.match(/background: (\S+)/)[1];
+    for (let i = 0; i < 100; i++) {
+      if (JSON.parse((await run("status", jobID, "--json")).stdout).job.opencodeSessionId) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal((await run("cancel", jobID)).exitCode, 0);
+    const report = await run("result", jobID);
+    assert.match(report.stdout, /- \*\*Status\*\*: cancelled/);
+    assert.match(report.stdout, /### Usage\n\n- \*\*Cost\*\*: \$0\.04/);
+    assert.equal(JSON.parse((await run("cost", "--json", "--days", "1")).stdout).plugin.costUSD, 0.04);
   });
 
   it("says when the server statistics are not available", async (t) => {

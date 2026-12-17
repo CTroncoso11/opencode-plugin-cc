@@ -3,7 +3,7 @@ import { commandContext } from "../lib/cli.mjs";
 import { getConfig } from "../lib/config.mjs";
 import { connect } from "../lib/opencode-server.mjs";
 import { auditLogPath, readAudit, spentSince, startOfDay } from "../lib/audit.mjs";
-import { dayRanges, formatCount, formatUSD, serverSpend, summarizeAudit, workspaceProjects } from "../lib/cost.mjs";
+import { dayRanges, formatCount, formatUSD, localDate, serverSpend, serverSpendByProject, summarizeAudit, workspaceProjects } from "../lib/cost.mjs";
 
 const MAX_DAYS = 90;
 
@@ -23,7 +23,7 @@ function reportStart(options) {
   if (options.since !== undefined) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(options.since));
     const fromMs = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime() : NaN;
-    if (!Number.isFinite(fromMs) || fromMs > today) throw usageError(`--since needs a past date as YYYY-MM-DD, not "${options.since}".`);
+    if (!Number.isFinite(fromMs) || localDate(fromMs) !== String(options.since) || fromMs > today) throw usageError(`--since needs a past date as YYYY-MM-DD, not "${options.since}".`);
     const days = dayRanges(fromMs, today + 1).length;
     if (days > MAX_DAYS) throw usageError(`--since reaches back more than ${MAX_DAYS} days.`);
     return { fromMs, days };
@@ -55,6 +55,7 @@ export async function run(argv) {
     server = projects && projects.length === 0
       ? { costUSD: 0, sessions: 0, steps: 0, tokens: 0, byDay: [], byModel: [] }
       : await serverSpend(client, { days: dayRanges(fromMs, toMs), projects, timezone });
+    if (all) server.byWorkspace = await serverSpendByProject(client, { from: fromMs, to: toMs, timezone });
   } catch (error) {
     serverError = error.message;
   }
@@ -93,6 +94,7 @@ export async function run(argv) {
     lines.push(`Total: ${formatUSD(server.costUSD)} · ${server.sessions} session(s) · ${formatCount(server.steps)} steps · ${formatCount(server.tokens)} tokens`, "");
     lines.push("By day:", ...groupLines(server.byDay.filter((g) => g.steps > 0 || g.costUSD > 0), (g) => `${formatUSD(g.costUSD)} (${g.steps} steps)`), "");
     lines.push("By model:", ...groupLines(server.byModel, (g) => `${formatUSD(g.costUSD)} (${g.steps} steps, ${formatCount(g.tokens)} tokens)`), "");
+    if (all) lines.push("By workspace:", ...groupLines(server.byWorkspace, (g) => `${formatUSD(g.costUSD)} (${g.sessions} sessions, ${g.steps} steps)`), "");
   } else {
     lines.push(`Not available: ${serverError}`, "");
   }

@@ -1,30 +1,33 @@
 // Watchdog limits for task runs: cost, steps, changed files and lines, run time.
 
 import { usageError } from "./errors.mjs";
-import { runCommand } from "./process.mjs";
-import { snapshotWorktree } from "./git.mjs";
-import { formatDuration as formatElapsed } from "./job-control.mjs";
+import { formatDuration as formatElapsed, watchdogStopKind } from "./job-control.mjs";
 import { formatUSD } from "./cost.mjs";
+import { getConfig, MAX_TIMEOUT_MS } from "./config.mjs";
+import { spentSince, startOfDay } from "./audit.mjs";
+
+export { jobChanges as measureChanges } from "./changes.mjs";
 
 export const LIMIT_FLAGS = ["max-cost", "max-steps", "max-files", "max-lines", "timeout"];
 
 const formatDuration = (ms) => formatElapsed(ms).replace(/ 0[sm]$/, "");
 
-const UNIT_MS = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
-const PREFIXES = ["budget:", "size:", "timeout:"];
+const UNIT_MS = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1_000, ms: 1 };
+const AMOUNT = "(\\d+(?:\\.\\d+)?)";
+const DURATION = new RegExp(`^(?:${AMOUNT}d)?(?:${AMOUNT}h)?(?:${AMOUNT}m(?!s))?(?:${AMOUNT}s)?(?:${AMOUNT}ms)?$`);
 
 /**
  * Parse a duration such as "90s", "10m", "1h30m" or "500ms". A plain number
- * is seconds.
+ * is seconds. Units go from days down to milliseconds, each at most once.
  * @param {string} text
  * @returns {number|null} milliseconds, or null when the text is not a duration
  */
 export function parseDuration(text) {
   const value = String(text).trim().toLowerCase();
   if (/^\d+(\.\d+)?$/.test(value)) return Math.round(Number(value) * 1_000) || null;
-  if (!/^(\d+(\.\d+)?(ms|s|m|h|d))+$/.test(value)) return null;
-  let total = 0;
-  for (const [, amount, unit] of value.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h|d)/g)) total += Number(amount) * UNIT_MS[unit];
+  const match = DURATION.exec(value);
+  if (!match) return null;
+  const total = Object.values(UNIT_MS).reduce((sum, unit, i) => sum + Number(match[i + 1] ?? 0) * unit, 0);
   return Math.round(total) || null;
 }
 
@@ -36,18 +39,21 @@ const isWhole = (text) => /^\d+$/.test(String(text)) && Number(text) > 0;
  */
 export function validateLimitFlags(options) {
   const cost = options["max-cost"];
-  if (cost !== undefined && !(Number(cost) > 0)) throw usageError("--max-cost needs an amount in USD greater than 0, for example --max-cost 0.50.");
+  if (cost !== undefined && !(Number.isFinite(Number(cost)) && Number(cost) > 0)) throw usageError("--max-cost needs an amount in USD greater than 0, for example --max-cost 0.50.");
   for (const flag of ["max-steps", "max-files", "max-lines"]) {
     if (options[flag] !== undefined && !isWhole(options[flag])) throw usageError(`--${flag} needs a whole number greater than 0.`);
   }
-  if (options.timeout !== undefined && parseDuration(String(options.timeout)) === null) {
-    throw usageError(`--timeout needs a duration such as 90s, 10m or 1h30m, not "${options.timeout}".`);
+  if (options.timeout !== undefined) {
+    const timeoutMs = parseDuration(String(options.timeout));
+    if (timeoutMs === null) throw usageError(`--timeout needs a duration such as 90s, 10m or 1h30m, not "${options.timeout}".`);
+    if (timeoutMs > MAX_TIMEOUT_MS) throw usageError(`--timeout can be at most ${MAX_TIMEOUT_MS / 86_400_000}d.`);
   }
 }
 
 /**
  * The limits of one run: flags first, then the `limits` and `budgets.perJobUSD`
- * settings. A setting of 0 means no limit. Only the limits that apply are returned.
+ * settings. A setting of 0 means no limit. Only the limits that apply are
+ * returned. The timeout is capped at MAX_TIMEOUT_MS.
  * @param {Record<string, unknown>} flags
  * @param {{ limits?: object, budgets?: object }} config
  * @returns {{ maxCostUSD?: number, maxSteps?: number, maxFiles?: number, maxLines?: number, timeoutMs?: number }}
@@ -61,33 +67,24 @@ export function resolveLimits(flags = {}, config = {}) {
     maxLines: fromFlag("max-lines", Number) ?? config.limits?.maxLines,
     timeoutMs: fromFlag("timeout", parseDuration) ?? config.limits?.timeoutMs,
   };
+  if (candidates.timeoutMs > MAX_TIMEOUT_MS) candidates.timeoutMs = MAX_TIMEOUT_MS;
   return Object.fromEntries(Object.entries(candidates).filter(([, value]) => Number(value) > 0));
 }
 
 /**
- * Files and lines changed since a snapshot taken with snapshotWorktree.
- * Outside git, OpenCode's session diff is used.
- * @param {{ directory: string, before: string|null|undefined, client?: object, sessionId?: string }} where
- * @returns {Promise<{ files: string[], lines: number }|null>}
+ * The daily budget (`budgets.dailyUSD`) and what the plugin's jobs spent today
+ * in every workspace. `reason` is set when today's spend already reached it.
+ * @param {string} workspace
+ * @returns {{ dailyUSD: number|null, spentUSD: number, reason: string|null }}
  */
-export async function measureChanges({ directory, before, client, sessionId }) {
-  if (before) {
-    const after = await snapshotWorktree(directory);
-    if (!after) return null;
-    const numstat = await runCommand("git", ["diff", "--numstat", "--no-renames", before, after], { cwd: directory });
-    if (numstat.exitCode !== 0) return null;
-    const rows = numstat.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.split("\t"));
-    return {
-      files: rows.map((row) => row.slice(2).join("\t")),
-      lines: rows.reduce((sum, [added, removed]) => sum + (Number(added) || 0) + (Number(removed) || 0), 0),
-    };
-  }
-  if (!client || !sessionId) return null;
-  const diff = (await client.getSessionDiff(sessionId)) ?? [];
-  return {
-    files: diff.map((entry) => entry.file).filter(Boolean),
-    lines: diff.reduce((sum, entry) => sum + (entry.additions ?? 0) + (entry.deletions ?? 0), 0),
-  };
+export function dailyBudget(workspace) {
+  const configured = getConfig(workspace).budgets?.dailyUSD;
+  const dailyUSD = configured > 0 ? configured : null;
+  const spentUSD = dailyUSD ? spentSince(startOfDay()) : 0;
+  const reason = dailyUSD && spentUSD >= dailyUSD
+    ? `budget: today's spend ${formatUSD(spentUSD)} already reached the daily budget of ${formatUSD(dailyUSD)}`
+    : null;
+  return { dailyUSD, spentUSD, reason };
 }
 
 /**
@@ -130,7 +127,7 @@ export function timeoutReason(timeoutMs) {
  * @returns {boolean}
  */
 export function isWatchdogReason(reason) {
-  return typeof reason === "string" && PREFIXES.some((prefix) => reason.startsWith(prefix));
+  return watchdogStopKind(reason) !== null;
 }
 
 /**

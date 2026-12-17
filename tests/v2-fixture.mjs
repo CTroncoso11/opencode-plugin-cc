@@ -25,6 +25,7 @@ export async function serveV2(t, {
   status = [{ file: "src/app.js", additions: 3, deletions: 1, status: "modified" }],
   base = { name: "main", ref: "refs/heads/main", source: "default" },
   models = DEFAULT_MODELS, onPrompt = () => {}, messages = null, stats = null, projects = [],
+  diff = [{ file: "src/fixed.js", additions: 1, deletions: 0 }],
 } = {}) {
   const sessionID = "ses_fixture";
   const now = Date.now();
@@ -113,7 +114,7 @@ export async function serveV2(t, {
       if (url.searchParams.has("cursor") && url.searchParams.has("order")) return json({ error: "Cursor cannot be combined with order" }, 400);
       return json({ data: messages ?? [assistant(true)], cursor: { next: null, previous: null } });
     }
-    if (path === `/api/session/${sessionID}/diff`) return json({ data: [{ file: "src/fixed.js", additions: 1, deletions: 0 }] });
+    if (path === `/api/session/${sessionID}/diff`) return json({ data: diff });
     return json({ error: `unknown route ${path}` }, 404);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -140,6 +141,7 @@ export function cli(t, baseUrl, overrides = {}) {
     OPENCODE_COMPANION_DATA: workspace,
     OPENCODE_COMPLETION_POLL_MS: "10",
     OPENCODE_PROMPT_TIMEOUT_MS: "5000",
+    OPENCODE_SETTLE_TIMEOUT_MS: "100",
     OPENCODE_COMPANION_SESSION_ID: "cli-fixture",
     ...overrides,
   };

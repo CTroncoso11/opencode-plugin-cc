@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import { autoHealJob } from "../plugins/opencode/scripts/lib/auto-heal.mjs";
 import { formatModel, validateModel } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
 import { jobDataPath, loadState, updateState, upsertJob } from "../plugins/opencode/scripts/lib/state.mjs";
+import { readAudit } from "../plugins/opencode/scripts/lib/audit.mjs";
+import { setConfigValue } from "../plugins/opencode/scripts/lib/config.mjs";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { serveV2 } from "./v2-fixture.mjs";
 
@@ -132,6 +134,37 @@ test("stop gate sends the previous assistant message and blocks an unexpected an
   const block = await runStopHook(blocked.baseUrl, workspace, { last_assistant_message: "Edited auth." });
   assert.equal(block.exitCode, 0, block.stderr);
   assert.equal(JSON.parse(block.stdout).decision, "block");
+});
+
+test("stop gate spend goes to the audit log, and a used-up daily budget skips the gate", async (t) => {
+  const workspace = createTmpDir();
+  t.after(() => cleanupTmpDir(workspace));
+  const previous = process.env.OPENCODE_COMPANION_DATA;
+  process.env.OPENCODE_COMPANION_DATA = workspace;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENCODE_COMPANION_DATA;
+    else process.env.OPENCODE_COMPANION_DATA = previous;
+  });
+  updateState(workspace, (state) => {
+    state.config = { reviewGate: true };
+  });
+  const step = { id: "msg_cost", type: "assistant", time: { created: Date.now() }, cost: 0.02, tokens: { input: 5, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } };
+
+  const gate = await serveV2(t, { text: "ALLOW: no edits", messages: [step] });
+  assert.equal((await runStopHook(gate.baseUrl, workspace, { last_assistant_message: "Done." })).exitCode, 0);
+  const [entry] = readAudit({ workspace });
+  assert.equal(entry.type, "gate");
+  assert.equal(entry.costUSD, 0.02);
+  assert.equal(entry.outcome, "completed");
+  assert.equal(entry.opencodeSessionId, gate.sessionID);
+
+  setConfigValue(workspace, "budgets.dailyUSD", 0.01);
+  const skipped = await serveV2(t, { text: "ALLOW: no edits" });
+  const out = await runStopHook(skipped.baseUrl, workspace, { last_assistant_message: "Done." });
+  assert.equal(out.exitCode, 0, out.stderr);
+  assert.equal(out.stdout, "");
+  assert.match(out.stderr, /review was skipped: budget: today's spend \$0\.02 already reached the daily budget of \$0\.01/);
+  assert.equal(skipped.calls.some((c) => c.path.endsWith("/prompt")), false);
 });
 
 test("model validation names the bad part and skips when the list is unavailable", async (t) => {

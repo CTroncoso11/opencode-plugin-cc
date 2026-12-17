@@ -6,12 +6,14 @@ import { usageForSession } from "./usage.mjs";
 import { formatModel, parseModel } from "./opencode-server.mjs";
 
 /**
+ * Two decimals from $1, up to four below. A cost under $0.0001 shows as "<$0.0001".
  * @param {number|null|undefined} value
  * @returns {string}
  */
 export function formatUSD(value) {
   const amount = Number(value) || 0;
   if (amount === 0 || Math.abs(amount) >= 1) return `$${amount.toFixed(2)}`;
+  if (amount > 0 && amount < 0.00005) return "<$0.0001";
   return `$${amount.toFixed(4).replace(/(\.\d\d\d*?)0+$/, "$1")}`;
 }
 
@@ -160,6 +162,29 @@ function samePathKey(dir) {
 export async function workspaceProjects(client, workspace) {
   const key = samePathKey(workspace);
   return (await client.listProjects()).filter((p) => p.canonical && samePathKey(p.canonical) === key).map((p) => p.id);
+}
+
+/**
+ * Spend of every OpenCode project over one range, per project folder, most
+ * expensive first. Projects without spend are left out.
+ * @param {{ sessionStats: (input: object) => Promise<object>, listProjects: () => Promise<object[]> }} client
+ * @param {{ from: number, to: number, timezone?: string }} range
+ * @returns {Promise<{ key: string, costUSD: number, sessions: number, steps: number, tokens: number }[]>}
+ */
+export async function serverSpendByProject(client, { from, to, timezone }) {
+  const projects = (await client.listProjects()).filter((project) => project.id);
+  const groups = await Promise.all(projects.map(async (project) => {
+    const info = await client.sessionStats({ from, to, tools: "none", project: project.id, ...(timezone ? { timezone } : {}) });
+    return {
+      key: project.canonical ?? project.id,
+      costUSD: info.cost ?? 0,
+      sessions: info.sessions ?? 0,
+      steps: info.steps ?? 0,
+      tokens: totalTokens(info.tokens),
+    };
+  }));
+  return groups.filter((group) => group.costUSD > 0 || group.steps > 0)
+    .sort((a, b) => b.costUSD - a.costUSD || a.key.localeCompare(b.key));
 }
 
 /**

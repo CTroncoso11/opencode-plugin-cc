@@ -44,6 +44,22 @@ export function auditEntry(job) {
 }
 
 /**
+ * Append one line to a workspace's audit log, for spend that has no job
+ * record (the stop review gate). Never throws.
+ * @param {string} workspace
+ * @param {object} record - job-shaped: type, model, agent, status, usage, createdAt, completedAt, opencodeSessionId
+ * @returns {boolean} whether a line was written
+ */
+export function appendAudit(workspace, record) {
+  try {
+    appendLine(auditLogPath(workspace), JSON.stringify(auditEntry({ id: null, workspace, ...record })));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Append a finished job to its workspace's audit log, once per job. Never
  * throws: the audit log must not fail a job.
  * @param {string} workspace
@@ -60,8 +76,7 @@ export function recordAudit(workspace, jobId) {
       job = { ...found };
     });
     if (!job) return false;
-    appendLine(auditLogPath(workspace), JSON.stringify(auditEntry({ workspace, ...job })));
-    return true;
+    return appendAudit(workspace, job);
   } catch {
     return false;
   }
