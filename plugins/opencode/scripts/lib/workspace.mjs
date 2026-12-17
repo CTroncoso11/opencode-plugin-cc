@@ -12,6 +12,7 @@ import { usageError } from "./errors.mjs";
  * @returns {Promise<string>}
  */
 export async function resolveWorkspace(cwd) {
+  if (typeof cwd === "string" && !cwd.trim()) throw usageError("The workspace directory is empty; pass --cwd <dir>.");
   const dir = path.resolve(cwd || process.cwd());
   if (cwd && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
     throw usageError(`Workspace directory does not exist: ${dir}`);

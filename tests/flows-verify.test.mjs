@@ -256,6 +256,15 @@ describe("plan-first and verify through the CLI", () => {
     assert.match(notPlan.stderr, /not a --plan-first task/);
   });
 
+  it("refuses an empty --cwd instead of using the current folder", async (t) => {
+    const { baseUrl, calls } = await serveV2(t);
+    const run = cli(t, baseUrl);
+    const res = await run("review", "--cwd", "");
+    assert.equal(res.exitCode, 3);
+    assert.match(res.stderr, /workspace directory is empty/);
+    assert.equal(calls.length, 0);
+  });
+
   it("fails a CLI task whose verify fails, with the verify output in the report", async (t) => {
     const { baseUrl } = await serveV2(t);
     const run = cli(t, baseUrl);
