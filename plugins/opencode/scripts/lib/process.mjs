@@ -245,3 +245,55 @@ export function isProcessAlive(pid) {
     return err.code === "EPERM";
   }
 }
+
+/**
+ * Stop a process and every process it started.
+ * @param {import("node:child_process").ChildProcess} proc - spawned with `detached` outside Windows
+ */
+export function killProcessTree(proc) {
+  if (!proc.pid) return;
+  if (IS_WINDOWS) {
+    spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true })
+      .on("error", () => proc.kill());
+    return;
+  }
+  try {
+    process.kill(-proc.pid, "SIGKILL");
+  } catch {
+    proc.kill("SIGKILL");
+  }
+}
+
+/**
+ * Run a command line through the system shell and keep the end of its output.
+ * After `timeoutMs` the command and everything it started are killed.
+ * @param {string} cmd
+ * @param {string} cwd
+ * @param {{ timeoutMs: number, maxChars: number }} limits
+ * @returns {Promise<{ exitCode: number, output: string, timedOut: boolean }>}
+ */
+export function runShell(cmd, cwd, { timeoutMs, maxChars }) {
+  return new Promise((resolve) => {
+    let output = "";
+    let timedOut = false;
+    const proc = spawn(cmd, { cwd, shell: true, windowsHide: true, detached: !IS_WINDOWS, stdio: ["ignore", "pipe", "pipe"] });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(proc);
+    }, timeoutMs);
+    const collect = (chunk) => {
+      output = (output + chunk).slice(-maxChars * 2);
+    };
+    proc.stdout.on("data", collect);
+    proc.stderr.on("data", collect);
+    proc.on("error", (err) => {
+      clearTimeout(timer);
+      resolve({ exitCode: 1, output: String(err), timedOut });
+    });
+    proc.on("close", (code) => {
+      clearTimeout(timer);
+      const tail = output.slice(-maxChars).trim();
+      resolve({ exitCode: timedOut ? 1 : code ?? 1, output: timedOut ? `${tail}\nStopped after ${Math.round(timeoutMs / 1000)} s.`.trim() : tail, timedOut });
+    });
+  });
+}

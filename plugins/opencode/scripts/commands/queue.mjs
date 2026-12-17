@@ -7,15 +7,15 @@ import { generateJobId } from "../lib/state.mjs";
 import { startTaskWorker } from "../lib/task-launch.mjs";
 import { runJobs } from "../lib/job-wait.mjs";
 import {
-  withTaskOptions, taskRequest, checkModels, launchParent, newEntry, saveEntries, inspectEntry, verifyChild, deriveTitle,
+  withTaskOptions, taskRequest, checkModels, launchParent, createChildJob, saveEntries, settleChild, deriveTitle, parentMaxWait,
 } from "../lib/parallel.mjs";
 import {
-  readQueue, updateQueue, reconcileQueue, isRunnerAlive, enqueue, findItem, claimNextItem, updateItem,
+  updateQueue, reconcileQueue, isRunnerAlive, enqueue, findItem, claimNextItem, updateItem,
 } from "../lib/queue.mjs";
 import { schema as taskSchema } from "./task.mjs";
 
 export const schema = {
-  valueOptions: ["title", "verify", "job-id"],
+  valueOptions: ["title", "verify", "max-wait", "job-id"],
   booleanOptions: ["json", "wait", "stop-on-failure", "all"],
 };
 
@@ -41,7 +41,7 @@ async function add(workspace, options, words) {
   const title = String(options.title ?? deriveTitle(taskText, "Queued task"));
   const { item, position } = enqueue(workspace, { title, request });
   console.log(`Queued ${item.id} (position ${position}): ${title}`);
-  console.log("Run the queue with: queue run");
+  console.log(`Run the queue with: queue run --cwd "${workspace}"`);
   return EXIT.OK;
 }
 
@@ -93,6 +93,7 @@ function list(workspace, json) {
 }
 
 async function start(workspace, options) {
+  const maxWait = parentMaxWait(options);
   const claim = updateQueue(workspace, (queue) => {
     reconcileQueue(workspace, queue);
     if (isRunnerAlive(workspace, queue.runner)) return { busy: queue.runner };
@@ -100,9 +101,10 @@ async function start(workspace, options) {
     if (waiting === 0) return { empty: true };
     const runner = createJobRecord(workspace, "queue", {
       id: generateJobId("queue"),
-      title: `Queue of ${waiting} task(s)`,
+      title: queueTitle(0),
       request: { stopOnFailure: !!options["stop-on-failure"] },
       parallel: { kind: "queue", base: null, children: [] },
+      filesChanged: { files: [], stat: null },
     });
     queue.runner = runner.id;
     return { runner, waiting };
@@ -118,7 +120,7 @@ async function start(workspace, options) {
   return launchParent(workspace, claim.runner, {
     command: "queue",
     background: !options.wait,
-    coordinate: () => runQueue(workspace, claim.runner.id),
+    maxWait,
     started: [`OpenCode queue runner started${options.wait ? "" : " in background"}: ${claim.runner.id} (${claim.waiting} task(s) queued)`],
   });
 }
@@ -134,20 +136,16 @@ async function runQueue(workspace, runnerId) {
       while (!cancelled()) {
         const item = claimNextItem(workspace, runnerId);
         if (!item) break;
-        const child = createJobRecord(workspace, "task", {
-          title: item.title, agent: item.request.agentName, model: item.request.model, request: item.request, parentJobId: runnerId,
-        });
-        updateItem(workspace, item.id, { jobId: child.id });
-        entries.push(newEntry(entries.length + 1, child.id, { label: item.title, title: item.title, request: item.request }));
-        saveEntries(workspace, runnerId, entries);
-        report("running", `Running ${item.id} as ${child.id}`);
-        const [settled] = await runJobs(workspace, [child.id], {
+        const entry = createChildJob(workspace, runnerId, { label: item.title, title: item.title, request: item.request }, entries.length + 1);
+        updateItem(workspace, item.id, { jobId: entry.jobId });
+        entries.push(entry);
+        saveEntries(workspace, runnerId, entries, { title: queueTitle(entries.length) });
+        report("running", `Running ${item.id} as ${entry.jobId}`);
+        await runJobs(workspace, [entry.jobId], {
           start: (id) => startTaskWorker(workspace, id), concurrency: 1, shouldStop: cancelled,
         });
-        const job = await verifyChild(workspace, settled);
+        const job = await settleChild(workspace, runnerId, entries, entries.length - 1);
         updateItem(workspace, item.id, { status: job.status, finishedAt: job.completedAt ?? new Date().toISOString() });
-        entries[entries.length - 1] = await inspectEntry(workspace, entries[entries.length - 1]);
-        saveEntries(workspace, runnerId, entries);
         log(`${item.id} ${job.status}`);
         if (job.status !== "completed") {
           failed += 1;
@@ -167,4 +165,12 @@ async function runQueue(workspace, runnerId) {
     });
   }
   return findJob(workspace, runnerId)?.status === "completed" ? EXIT.OK : EXIT.FAILED;
+}
+
+/**
+ * @param {number} count - the tasks the runner took so far
+ * @returns {string}
+ */
+function queueTitle(count) {
+  return count > 0 ? `Queue run of ${count} task(s)` : "Queue run";
 }

@@ -1,8 +1,9 @@
 // Report sections for parent jobs: fanout tasks, best-of candidates and
-// queue runs, read from `job.parallel`.
+// queue runs, read from `job.parallel` and the child job records.
 
 import { registerReportSection } from "../render.mjs";
 import { formatDuration } from "../job-control.mjs";
+import { liveEntries } from "../parallel.mjs";
 
 const cell = (value) => String(value ?? "-").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 const money = (usd) => (typeof usd === "number" ? `$${usd.toFixed(4)}` : "-");
@@ -19,7 +20,7 @@ function outcome(e) {
   if (e.applied) return "applied";
   if (e.conflicts?.length > 0) return `conflict: ${e.conflicts.join(", ")}`;
   if (e.discarded) return "discarded";
-  if (e.worktree) return e.files.length > 0 ? "in worktree" : "no changes";
+  if (e.worktree) return e.files.length > 0 || e.status !== "completed" ? "in worktree" : "no changes";
   return "-";
 }
 
@@ -67,7 +68,7 @@ registerReportSection({
   order: 260,
   render: (job) => {
     const table = TABLES[job.parallel?.kind];
-    const entries = job.parallel?.children ?? [];
+    const entries = table ? liveEntries(job) : [];
     if (!table || entries.length === 0) return null;
     const overlaps = job.parallel.kind === "fanout" ? [...new Set(entries.flatMap((e) => e.overlaps ?? []))] : [];
     const total = entries.reduce((sum, e) => sum + (typeof e.costUSD === "number" ? e.costUSD : 0), 0);

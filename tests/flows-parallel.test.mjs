@@ -6,10 +6,11 @@ import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { cli, serveV2 } from "./v2-fixture.mjs";
 import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 import { parseTasksFile, readTasks } from "../plugins/opencode/scripts/commands/fanout.mjs";
-import { candidateRefs } from "../plugins/opencode/scripts/commands/best-of.mjs";
+import { candidateRefs, distinctCandidates, isFollowUp } from "../plugins/opencode/scripts/commands/best-of.mjs";
 import {
   statTotals, markOverlaps, forwardedFlags, withTaskOptions, deriveTitle, isApplicable,
 } from "../plugins/opencode/scripts/lib/parallel.mjs";
+import { runShell } from "../plugins/opencode/scripts/lib/process.mjs";
 import { extendOptions } from "../plugins/opencode/scripts/lib/args.mjs";
 
 async function gitRepo(t) {
@@ -41,7 +42,12 @@ describe("parallel helpers", () => {
     ]);
     assert.deepEqual(parseTasksFile("first\nline two\n---\nsecond\n----\n\n"), [{ prompt: "first\nline two" }, { prompt: "second" }]);
     assert.throws(() => parseTasksFile('[{"title": "no prompt"}]'), /needs a "prompt"/);
-    assert.throws(() => parseTasksFile("[oops"), /not valid JSON/);
+    assert.throws(() => parseTasksFile("[{oops"), /not valid JSON/);
+    assert.throws(() => parseTasksFile("[oops", { json: true }), /not valid JSON/);
+    assert.throws(() => parseTasksFile('{"prompt": "a"}'), /must be a list/);
+    assert.deepEqual(parseTasksFile("[ui] fix the button\n---\n[api] add a route"), [
+      { prompt: "[ui] fix the button" }, { prompt: "[api] add a route" },
+    ]);
     assert.throws(() => readTasks({}), /No tasks/);
     assert.throws(() => readTasks({ task: Array(17).fill("x") }), /At most 16/);
   });
@@ -50,6 +56,30 @@ describe("parallel helpers", () => {
     assert.deepEqual(candidateRefs(["a/b,c/d", "fast", "a/b"]), ["a/b", "c/d", "fast"]);
     assert.throws(() => candidateRefs(["a/b"]), /2 to 5/);
     assert.throws(() => candidateRefs(["a,b,c,d,e,f"]), /2 to 5/);
+    const spec = (label, model) => ({ label, request: { model } });
+    assert.throws(() => distinctCandidates([spec("cheap", "x/y"), spec("x/y", "x/y")]), /"cheap" and "x\/y" are the same model/);
+    assert.equal(distinctCandidates([spec("a", "x/y"), spec("b", "x/z")]).length, 2);
+    assert.equal(isFollowUp(["pick", "best-of-1", "2"], {}), true);
+    assert.equal(isFollowUp(["pick", "best-of", "1"], { models: ["a,b"] }), true, "a mistyped id is not a prompt");
+    assert.equal(isFollowUp(["pick", "the", "best", "name"], { models: ["a,b"] }), false);
+    assert.equal(isFollowUp(["diff", "best-of-1"], { models: ["a,b"], "prompt-file": "p.md" }), false);
+  });
+
+  it("reads one task from --prompt-file", (t) => {
+    const dir = createTmpDir("fanout-prompt");
+    t.after(() => cleanupTmpDir(dir));
+    const file = path.join(dir, "p.md");
+    fs.writeFileSync(file, "From the file\n");
+    assert.deepEqual(readTasks({ task: ["a"], "prompt-file": file }), [{ prompt: "a" }, { prompt: "From the file" }]);
+  });
+
+  it("stops a timed-out shell command and the processes it started", async () => {
+    const started = Date.now();
+    const result = await runShell(`"${process.execPath}" -e "setTimeout(() => {}, 30000)"`, process.cwd(), { timeoutMs: 500, maxChars: 100 });
+    assert.equal(result.timedOut, true);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.output, /Stopped after/);
+    assert.ok(Date.now() - started < 15_000, "the command was killed, not waited for");
   });
 
   it("sums diff stats, finds overlapping files and derives titles", () => {
@@ -95,6 +125,7 @@ test("fanout runs isolated tasks in parallel, reports them and applies them on r
   assert.match(started.stdout, /\| 1 \| write one\.txt=1 \| task-\S+ \| completed \| 1 file\(s\), \+1 -0 \| - \| \$0\.0000 \| in worktree \|/);
   assert.match(started.stdout, /fanout apply fanout-/);
   assert.equal(fs.existsSync(path.join(repo, "one.txt")), false, "nothing is applied without --apply");
+  assert.match(started.stdout, /- \*\*Files Changed\*\*: none/);
 
   const parent = await statusOf(run, id);
   assert.equal(parent.type, "fanout");
@@ -195,6 +226,7 @@ test("best-of runs one task on several models and applies the picked candidate",
   assert.equal(result.exitCode, 0, result.stderr);
   const id = jobId(result.stdout, "best-of");
   assert.match(result.stdout, /### Candidates \(2\)/);
+  assert.doesNotMatch(result.stdout, /- \*\*Model\*\*: agent default/);
   assert.match(result.stdout, /\| # \| Model \| Job \| Status \| Changes \| Verify \| Cost \| Tokens \| Duration \| Result \|/);
   assert.match(result.stdout, /\| 1 \| \S+ \| task-\S+ \| completed \| 1 file\(s\), \+1 -0 \| passed \|/);
   assert.match(result.stdout, /best-of pick best-of-/);
@@ -294,4 +326,109 @@ test("cancel also cancels the active jobs a parent started; the poller fails a j
   const polled = await jobPoller(workspace)(other.id);
   assert.equal(polled.status, "failed");
   assert.match(polled.errorMessage, /worker exited/);
+});
+
+test("a foreground fanout stops waiting at --max-wait; cancel keeps the report and the worktrees true", async (t) => {
+  const { baseUrl } = await serveV2(t, { active: true });
+  const run = cli(t, baseUrl);
+  const repo = await gitRepo(t);
+
+  const started = await run("fanout", "--cwd", repo, "--task", "first", "--task", "second", "--max-wait", "2");
+  assert.equal(started.exitCode, 2, started.stderr);
+  const id = jobId(started.stdout, "fanout");
+  const waiting = JSON.parse(started.stdout.trim().split("\n").pop());
+  assert.equal(waiting.status, "running");
+  assert.match(waiting.next, new RegExp(`wait-and-result ${id} --cwd`));
+  assert.equal((await statusOf(run, id)).status, "running", "the coordinator runs on after the foreground wait");
+
+  assert.deepEqual((await statusOf(run, id)).filesChanged, { files: [], stat: null }, "nothing is applied yet");
+
+  const cancelled = await run("cancel", id);
+  assert.equal(cancelled.exitCode, 0, cancelled.stderr);
+  assert.match(cancelled.stdout, /Also cancelled: task-/);
+  assert.match(cancelled.stdout, new RegExp(`fanout discard ${id}`));
+
+  const report = await run("result", id);
+  assert.match(report.stdout, /\| 1 \| first \| task-\S+ \| cancelled \|/);
+  assert.match(report.stdout, /\| 2 \| second \| task-\S+ \| cancelled \|/);
+  assert.match(report.stdout, /Next: `fanout diff/);
+
+  const discarded = await run("fanout", "discard", id, "--cwd", repo);
+  assert.equal(discarded.exitCode, 0, discarded.stderr);
+  assert.match(discarded.stdout, /Discarded task 1, task 2/);
+  assert.equal((await runCommand("git", ["worktree", "list"], { cwd: repo })).stdout.trim().split("\n").length, 1);
+  assert.equal((await runCommand("git", ["branch", "--list", "opencode/*"], { cwd: repo })).stdout.trim(), "");
+});
+
+test("--setup prepares each worktree before its task; a failed setup fails the task", async (t) => {
+  const { baseUrl } = await serveV2(t, { onPrompt: writingAgent });
+  const run = cli(t, baseUrl);
+  const repo = await gitRepo(t);
+  fs.writeFileSync(path.join(repo, ".gitignore"), "deps/\n");
+  await runCommand("git", ["add", "."], { cwd: repo });
+  await runCommand("git", ["commit", "-q", "-m", "ignore deps"], { cwd: repo });
+  const node = `"${process.execPath}"`;
+
+  const prepared = await run("fanout", "--cwd", repo, "--task", "write a.txt=1",
+    "--setup", `${node} -e "require('fs').mkdirSync('deps')"`,
+    "--verify", `${node} -e "require('fs').accessSync('deps')"`, "--apply");
+  assert.equal(prepared.exitCode, 0, prepared.stdout + prepared.stderr);
+  assert.match(prepared.stdout, /\| 1 \| write a\.txt=1 \| .* \| passed \| .* \| applied \|/);
+  assert.equal(fs.existsSync(path.join(repo, "deps")), false, "ignored setup output is not applied");
+
+  const broken = await run("fanout", "--cwd", repo, "--task", "write b.txt=1", "--setup", "exit 4");
+  assert.equal(broken.exitCode, 1);
+  assert.match(broken.stdout, /The setup command failed \(exit 4\)/);
+});
+
+test("follow-ups wait for running children; cancel stops them; child tasks are not resume candidates", async (t) => {
+  const data = createTmpDir("opencode-children");
+  const workspace = createTmpDir("children-ws");
+  const saved = process.env.OPENCODE_COMPANION_DATA;
+  process.env.OPENCODE_COMPANION_DATA = data;
+  t.after(() => {
+    if (saved === undefined) delete process.env.OPENCODE_COMPANION_DATA;
+    else process.env.OPENCODE_COMPANION_DATA = saved;
+    cleanupTmpDir(data);
+    cleanupTmpDir(workspace);
+  });
+  const { createJobRecord } = await import("../plugins/opencode/scripts/lib/tracked-jobs.mjs");
+  const { findJob, latestTaskSession } = await import("../plugins/opencode/scripts/lib/job-control.mjs");
+  const { loadState } = await import("../plugins/opencode/scripts/lib/state.mjs");
+  const { cancelChildJobs } = await import("../plugins/opencode/scripts/lib/job-cancel.mjs");
+  const { requireParent } = await import("../plugins/opencode/scripts/lib/parallel.mjs");
+
+  const own = createJobRecord(workspace, "task", { status: "completed", opencodeSessionId: "ses_own" });
+  const parent = createJobRecord(workspace, "fanout", { status: "failed" });
+  const child = createJobRecord(workspace, "task", { status: "running", parentJobId: parent.id, opencodeSessionId: "ses_child" });
+  assert.throws(() => requireParent(parent.id, workspace, "fanout"), (err) => err.exitCode === 2 && err.message.includes(child.id));
+  assert.equal(latestTaskSession(loadState(workspace).jobs, undefined)?.id, own.id);
+
+  assert.deepEqual(await cancelChildJobs(workspace, parent.id), [child.id]);
+  assert.equal(findJob(workspace, child.id).status, "cancelled");
+  assert.equal(requireParent(parent.id, workspace, "fanout").job.id, parent.id);
+});
+
+test("best-of reads a mistyped follow-up as an error, not as a new prompt", async (t) => {
+  const { baseUrl, calls } = await serveV2(t);
+  const run = cli(t, baseUrl);
+  const repo = await gitRepo(t);
+  const result = await run("best-of", "pick", "best-of", "1", "--models", "vendor/requested,cfg/agent-model", "--cwd", repo);
+  assert.equal(result.exitCode, 4);
+  assert.match(result.stderr, /No job found/);
+  assert.equal(calls.filter((c) => c.path.endsWith("/prompt")).length, 0);
+});
+
+test("fanout explains a folder that is not a repository or has no commits", async (t) => {
+  const { baseUrl } = await serveV2(t);
+  const run = cli(t, baseUrl);
+  const outside = createTmpDir("no-git");
+  t.after(() => cleanupTmpDir(outside));
+  assert.match((await run("fanout", "--cwd", outside, "--task", "x")).stderr, /is not a git repository/);
+  const empty = createTmpDir("empty-git");
+  t.after(() => cleanupTmpDir(empty));
+  await runCommand("git", ["init", "-q"], { cwd: empty });
+  const noCommits = await run("fanout", "--cwd", empty, "--task", "x");
+  assert.equal(noCommits.exitCode, 3);
+  assert.match(noCommits.stderr, /has no commits yet/);
 });

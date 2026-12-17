@@ -2,7 +2,9 @@
 
 import { setTimeout as delay } from "node:timers/promises";
 import { isProcessAlive } from "./process.mjs";
-import { upsertJob } from "./state.mjs";
+import { jobLogPath, upsertJob } from "./state.mjs";
+import { EXIT, usageError } from "./errors.mjs";
+import { printJobReport } from "./cli.mjs";
 import { findJob, isActiveJob } from "./job-control.mjs";
 import { healJobs } from "./auto-heal.mjs";
 
@@ -44,30 +46,89 @@ export function jobPoller(workspace) {
 /**
  * Start jobs with `start`, at most `concurrency` at a time, and wait until
  * none is active. Jobs that are no longer pending (failed early, cancelled)
- * are not started.
+ * are not started. `start` may be async (a job stays pending until its
+ * worker runs); `onSettled` runs without holding up the other jobs, and
+ * every call has finished when this returns.
  * @param {string} workspace
  * @param {string[]} jobIds
- * @param {{ start: (jobId: string) => void, concurrency?: number, onSettled?: (job: object) => void|Promise<void>, shouldStop?: () => boolean }} opts
+ * @param {{ start: (jobId: string) => void|Promise<void>, concurrency?: number, onSettled?: (job: object) => void|Promise<void>, shouldStop?: () => boolean }} opts
  * @returns {Promise<object[]>} the final job records, in the given order
  */
 export async function runJobs(workspace, jobIds, { start, concurrency = jobIds.length, onSettled, shouldStop }) {
   const poll = jobPoller(workspace);
   const waiting = [...jobIds];
   const running = new Set();
+  const pending = [];
   while ((waiting.length > 0 || running.size > 0) && !shouldStop?.()) {
     while (running.size < concurrency && waiting.length > 0) {
       const id = waiting.shift();
       if (findJob(workspace, id)?.status !== "pending") continue;
-      start(id);
+      pending.push(Promise.resolve().then(() => start(id)).catch(() => {}));
       running.add(id);
     }
     for (const id of [...running]) {
       const job = await poll(id);
       if (isActiveJob(job)) continue;
       running.delete(id);
-      await onSettled?.(job);
+      if (onSettled) pending.push(Promise.resolve().then(() => onSettled(job)).catch(() => {}));
     }
     if (running.size > 0) await delay(WAIT_POLL_MS);
   }
+  await Promise.all(pending);
   return jobIds.map((id) => findJob(workspace, id));
+}
+
+/**
+ * Wait until a job is no longer active, or until `deadline`.
+ * @param {string} workspace
+ * @param {string} jobId
+ * @param {number} deadline - epoch ms
+ * @returns {Promise<object|null>} the finished job, or null when it is still active
+ */
+export async function waitForJob(workspace, jobId, deadline) {
+  // A worker that died before saving its result leaves the job running;
+  // the poller asks the server whether the session finished.
+  const poll = jobPoller(workspace);
+  while (true) {
+    const job = await poll(jobId);
+    if (!isActiveJob(job)) return job ?? { id: jobId, status: "missing" };
+    if (Date.now() >= deadline) return null;
+    await delay(WAIT_POLL_MS);
+  }
+}
+
+/**
+ * --max-wait in seconds, 1 to 600.
+ * @param {Record<string, unknown>} options
+ * @param {number} fallback
+ * @returns {number}
+ */
+export function maxWaitSeconds(options, fallback) {
+  const seconds = Number(options["max-wait"] ?? fallback);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
+    throw usageError("--max-wait must be a whole number of seconds between 1 and 600.");
+  }
+  return seconds;
+}
+
+/**
+ * Wait for a job up to `seconds`, then print its report, or a JSON line
+ * saying it still runs.
+ * @param {string} workspace
+ * @param {string} jobId
+ * @param {number} seconds
+ * @returns {Promise<number>} the report's exit code, or EXIT.RUNNING
+ */
+export async function waitAndReport(workspace, jobId, seconds) {
+  const startTime = Date.now();
+  if (await waitForJob(workspace, jobId, startTime + seconds * 1000)) return printJobReport(workspace, jobId);
+  console.log(JSON.stringify({
+    status: "running",
+    elapsed: Math.floor((Date.now() - startTime) / 1000),
+    task_id: jobId,
+    workspace,
+    log_file: jobLogPath(workspace, jobId),
+    next: `wait-and-result ${jobId} --cwd "${workspace}"`,
+  }));
+  return EXIT.RUNNING;
 }

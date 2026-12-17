@@ -4,8 +4,8 @@
 import process from "node:process";
 import { isProcessAlive } from "./process.mjs";
 import { connect } from "./opencode-server.mjs";
-import { loadState, upsertJob } from "./state.mjs";
-import { isActiveJob } from "./job-control.mjs";
+import { upsertJob } from "./state.mjs";
+import { activeChildJobs } from "./job-control.mjs";
 
 /**
  * @param {string} workspace
@@ -39,10 +39,20 @@ export async function cancelJob(workspace, job, reason = "Cancelled by user") {
     errorMessage: reason,
   });
 
-  const cancelled = [job.id];
-  const children = (loadState(workspace).jobs ?? []).filter((j) => j.parentJobId === job.id && isActiveJob(j));
-  for (const child of children) {
-    cancelled.push(...await cancelJob(workspace, child, `Parent job ${job.id} was cancelled`));
+  return [job.id, ...await cancelChildJobs(workspace, job.id)];
+}
+
+/**
+ * Cancel the active jobs a parent started, also when the parent itself
+ * already stopped.
+ * @param {string} workspace
+ * @param {string} parentId
+ * @returns {Promise<string[]>} the ids of every job cancelled
+ */
+export async function cancelChildJobs(workspace, parentId) {
+  const cancelled = [];
+  for (const child of activeChildJobs(workspace, parentId)) {
+    cancelled.push(...await cancelJob(workspace, child, `Parent job ${parentId} was cancelled`));
   }
   return cancelled;
 }
