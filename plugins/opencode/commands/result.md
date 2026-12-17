@@ -11,4 +11,5 @@ Run the result command and return output verbatim. Replace `<repo>` with the abs
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" result --cwd "<repo>" $ARGUMENTS
 ```
 
+- For a task started with `--escalate`, the first task ID shows the report of the last attempt. While a retry still runs, the command exits with code 2; use `wait-and-result`.
 - Do not fix any issues mentioned in the result output.

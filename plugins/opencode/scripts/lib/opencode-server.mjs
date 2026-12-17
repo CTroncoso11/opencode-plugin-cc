@@ -2,6 +2,7 @@
 // the released client owns endpoint names, envelopes and event decoding.
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
+import { setTimeout as delay } from "node:timers/promises";
 import { usageError } from "./errors.mjs";
 import { opencodeServiceCommand } from "./process.mjs";
 import { watchSession } from "./session-events.mjs";
@@ -85,22 +86,50 @@ export function formatModel(ref) {
   return `${ref.providerID}/${ref.id}${variant}`;
 }
 
+/** Every model type the server can list; without `types` it lists chat models only. */
+export const MODEL_TYPES = ["chat", "decision", "image", "video", "realtime", "embedding", "transcription", "speech"];
+
+const MODEL_LIST_TRIES = 12;
+const MODEL_LIST_INTERVAL_MS = 250;
+
 /**
- * Check a model reference against the server's model list. Skipped when the
- * list cannot be read, so validation never blocks a working setup.
- * @param {{ listModels: () => Promise<{ data?: object[] }> }} client
+ * The server's model list once it stops changing. In a workspace the server
+ * has not loaded yet, the first answers list no models or only some providers.
+ * @param {{ listModels: (input?: { types?: string[] }) => Promise<{ data?: object[] }> }} client
+ * @param {{ types?: string[], first?: object[] }} [options] - `first`: a list already read
+ * @returns {Promise<{ data: object[], settled: boolean }>} `settled` is false when the list never became stable
+ */
+export async function listModelsSettled(client, { types, first } = {}) {
+  let previous = first ?? null;
+  for (let i = 0; i < MODEL_LIST_TRIES; i++) {
+    if (previous) await delay(MODEL_LIST_INTERVAL_MS);
+    const data = (await client.listModels({ types })).data ?? [];
+    if (previous && data.length > 0 && data.length === previous.length) return { data, settled: true };
+    previous = data;
+  }
+  return { data: previous ?? [], settled: false };
+}
+
+/**
+ * Check a model reference against the server's model list. A model that is
+ * missing from the first answer is checked again once the list is complete.
+ * Skipped when the list cannot be read, so validation never blocks a working setup.
+ * @param {{ listModels: (input?: { types?: string[] }) => Promise<{ data?: object[] }> }} client
  * @param {string} model
+ * @returns {Promise<boolean>} false when the list could not be read and the model was not checked
  */
 export async function validateModel(client, model) {
   const ref = parseModel(model);
+  const find = (models) => models.find((m) => m.providerID === ref.providerID && (m.id === ref.id || m.modelID === ref.id));
   let models;
   try {
-    models = (await client.listModels()).data;
+    models = (await client.listModels()).data ?? [];
+    if (!find(models)) models = (await listModelsSettled(client, { first: models })).data;
   } catch {
-    return;
+    return false;
   }
-  if (!Array.isArray(models) || models.length === 0) return;
-  const match = models.find((m) => m.providerID === ref.providerID && (m.id === ref.id || m.modelID === ref.id));
+  if (models.length === 0) return false;
+  const match = find(models);
   if (!match) {
     const providers = [...new Set(models.map((m) => m.providerID))].sort();
     const hint = providers.includes(ref.providerID)
@@ -112,6 +141,7 @@ export async function validateModel(client, model) {
   if (ref.variant && variants.length > 0 && !variants.includes(ref.variant)) {
     throw usageError(`Model "${ref.providerID}/${ref.id}" has no variant "${ref.variant}". Variants: ${variants.join(", ")}.`);
   }
+  return true;
 }
 
 export function extractResponseText(message) {
@@ -176,7 +206,8 @@ export function createClient(baseUrl, opts = {}) {
     getMessages: async (sessionID, options = {}) => (await client.getMessagePage(sessionID, options)).data,
     listAgents: () => native.agent.list({ location }, requestOptions()),
     listProviders: () => native.provider.list({ location }, requestOptions()),
-    listModels: () => native.model.list({ location }, { signal: AbortSignal.timeout(10_000) }),
+    listModels: ({ types } = {}) => native.model.list({ location, ...(types ? { types } : {}) }, { signal: AbortSignal.timeout(10_000) }),
+    defaultModel: async () => (await native.model.default({ location }, { signal: AbortSignal.timeout(10_000) })).data,
     vcsBase: async () => (await native.vcs.base({ location }, requestOptions())).data,
     vcsStatus: async () => (await native.vcs.status({ location }, requestOptions())).data ?? [],
     listJobs: (sessionID) => native.experimental.job.list({ sessionID, descendants: true }, { signal: AbortSignal.timeout(10_000) }),

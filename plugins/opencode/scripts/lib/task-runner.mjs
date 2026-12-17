@@ -10,14 +10,15 @@ import { createJobContext, listJobHooks, runJobHooks } from "./job-hooks.mjs";
 /**
  * @param {string} workspace
  * @param {string} jobId
- * @param {{ taskText: string, agentName: string, isWrite: boolean, resumeSessionId: string|null, model: string|null, flags?: object }} request
+ * @param {{ taskText: string, agentName: string, isWrite: boolean, resumeSessionId: string|null, model: string|null, flags?: object, worktreeBefore?: string|null }} request
+ *   `worktreeBefore` is the snapshot to count changed files from; without it the worktree is snapshotted now.
  */
 export async function runTask(workspace, jobId, request) {
   return runTrackedJob(workspace, { id: jobId }, async ({ report, log }) => {
     report("starting", "Connecting to OpenCode server...");
     const directory = findJob(workspace, jobId)?.worktree?.path ?? workspace;
     const client = await connect({ cwd: directory });
-    const before = await snapshotWorktree(directory);
+    const before = request.worktreeBefore ?? await snapshotWorktree(directory);
     upsertJob(workspace, { id: jobId, worktreeBefore: before });
 
     let sessionId = request.resumeSessionId;
@@ -35,7 +36,10 @@ export async function runTask(workspace, jobId, request) {
     const outcomeOf = (response) => ({ client, sessionId, response, before, request, directory, sinceMs });
     let afterRunStarted = false;
     try {
-      await runJobHooks("onBeforePrompt", ctx);
+      await runJobHooks("onBeforePrompt", ctx).catch((error) => {
+        if (error instanceof Error) error.beforePrompt = true;
+        throw error;
+      });
       report("investigating", "Sending task to OpenCode...");
       log(`Agent: ${request.agentName}, Model: ${request.model ?? "agent default"}, Write: ${request.isWrite}, Prompt: ${ctx.prompt.length} chars`);
       const response = await client.sendPrompt(sessionId, ctx.prompt, {

@@ -29,11 +29,11 @@ export async function run(argv) {
     }
     const { workspace } = located;
     await healJobs(workspace, [located.job]);
-    const job = toJobView(enrichJob(findJob(workspace, located.job.id) ?? located.job, workspace), workspace);
+    const job = enrichJob(findJob(workspace, located.job.id) ?? located.job, workspace);
     if (isActiveJob(job)) await addBreadcrumbs([job], workspace);
     await refreshBackgroundJobs(workspace, [job]);
     if (wantJson) {
-      console.log(JSON.stringify({ schemaVersion: STATUS_SCHEMA_VERSION, workspaceRoot: workspace, job }));
+      console.log(JSON.stringify({ schemaVersion: STATUS_SCHEMA_VERSION, workspaceRoot: workspace, job: toJobView(job, workspace) }));
     } else {
       const active = isActiveJob(job);
       console.log(renderStatus({ running: active ? [job] : [], latestFinished: active ? null : job, recent: [] }));

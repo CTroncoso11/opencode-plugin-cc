@@ -25,6 +25,7 @@ export const COMMANDS = {
   config: await import("./config.mjs"),
   // v3 commands (alphabetical)
   cost: await import("./cost.mjs"),
+  models: await import("./models.mjs"),
   prune: await import("./prune.mjs"),
 };
 

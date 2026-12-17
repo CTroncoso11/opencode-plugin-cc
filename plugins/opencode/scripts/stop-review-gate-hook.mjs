@@ -11,7 +11,8 @@ import path from "node:path";
 import { resolveWorkspace } from "./lib/workspace.mjs";
 import { loadState } from "./lib/state.mjs";
 import { isActiveJob } from "./lib/job-control.mjs";
-import { isServerRunning, connect, extractResponseText, formatModel } from "./lib/opencode-server.mjs";
+import { isServerRunning, connect, extractResponseText, formatModel, validateModel } from "./lib/opencode-server.mjs";
+import { configuredModel } from "./lib/config.mjs";
 import { dailyBudget } from "./lib/limits.mjs";
 import { appendAudit } from "./lib/audit.mjs";
 import { sessionUsage } from "./lib/cost.mjs";
@@ -81,6 +82,26 @@ async function auditGate(workspace, client, sessionId, { createdAt, response, st
   });
 }
 
+/**
+ * The configured gate model, or undefined for the plan agent's model. A
+ * setting the server cannot use (for example a removed profile) is skipped
+ * with a note, so it never blocks every stop.
+ * @param {object} client
+ * @param {string} workspace
+ * @returns {Promise<string|undefined>}
+ */
+async function gateModel(client, workspace) {
+  const { model, source } = configuredModel(undefined, { workspace, command: "gate" });
+  if (!model) return undefined;
+  try {
+    await validateModel(client, model);
+    return model;
+  } catch (err) {
+    logNote(`The review gate model from ${source} is not usable (${err.message}); the plan agent's model reviews instead.`);
+    return undefined;
+  }
+}
+
 function emitDecision(payload) {
   process.stdout.write(`${JSON.stringify(payload)}\n`);
 }
@@ -122,6 +143,7 @@ async function main() {
     session = await client.createSession({ title: "Stop Review Gate", readOnly: true, allowShell: true });
     response = await client.sendPrompt(session.id, buildStopReviewPrompt(input), {
       agent: "plan",
+      model: await gateModel(client, workspace),
       allowShell: true,
     });
     const verdict = parseStopReviewOutput(extractResponseText(response));

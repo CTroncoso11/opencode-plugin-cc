@@ -22,6 +22,7 @@ The prompt you receive has routing controls and task text.
 | --- | --- | --- |
 | `--cwd <path>`, or a line `cwd: <path>` | Target folder. Required. | `--cwd "<path>"` |
 | `--model <provider/model>` | Model for this run | `--model <provider/model>` |
+| `--escalate` or `--escalate=<profiles>` | Retry a failed run with the next profile | the same, unchanged |
 | `--agent build` or `--agent plan` | OpenCode agent (see your agent instructions) | `--agent <name>` |
 | `--resume` | Continue the latest OpenCode task session in that folder | `--resume-last` |
 | `--resume-job <task-id>` | Continue the session of that one task | `--resume-job <task-id>` |
@@ -64,6 +65,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 4
 
 - Exit 0: the job completed. Go to "Return".
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
+- With `--escalate`, a failed attempt hands over to a new job that retries it with the next profile. `wait-and-result`, `result` and `cancel` follow that new job by themselves; keep using the first task ID. Forward the list only as `--escalate=<profiles>`, with `=`.
 - Exit 2, or the call timed out: the job is still running. Run the same call again with the same task ID.
 - Any other result (exit 3 or 4, or exit 1 without a report): return `ERROR: waiting for OpenCode task <task-id> failed: <the stderr line>` and stop.
 

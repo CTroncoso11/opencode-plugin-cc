@@ -10,8 +10,9 @@ export const GLOBAL_VALUE_OPTIONS = ["cwd", "workspace"];
 const optionExtensions = new Map();
 
 /**
- * @typedef {{ valueOptions?: string[], booleanOptions?: string[], listOptions?: string[], validators?: Function[] }} OptionSchema
+ * @typedef {{ valueOptions?: string[], booleanOptions?: string[], listOptions?: string[], optionalValueOptions?: string[], validators?: Function[] }} OptionSchema
  * `listOptions` may be given more than once; their values collect in an array.
+ * `optionalValueOptions` are true alone and take a value only as `--key=value`.
  */
 
 /**
@@ -19,13 +20,14 @@ const optionExtensions = new Map();
  * the subcommand's own schema. `validate(options, positional)` runs after
  * parsing and may throw a usage error.
  * @param {string} command
- * @param {{ valueOptions?: string[], booleanOptions?: string[], listOptions?: string[], validate?: (options: Record<string, string|boolean|string[]>, positional: string[]) => void }} extension
+ * @param {{ valueOptions?: string[], booleanOptions?: string[], listOptions?: string[], optionalValueOptions?: string[], validate?: (options: Record<string, string|boolean|string[]>, positional: string[]) => void }} extension
  */
-export function extendOptions(command, { valueOptions = [], booleanOptions = [], listOptions = [], validate } = {}) {
-  const current = optionExtensions.get(command) ?? { valueOptions: [], booleanOptions: [], listOptions: [], validators: [] };
+export function extendOptions(command, { valueOptions = [], booleanOptions = [], listOptions = [], optionalValueOptions = [], validate } = {}) {
+  const current = optionExtensions.get(command) ?? { valueOptions: [], booleanOptions: [], listOptions: [], optionalValueOptions: [], validators: [] };
   current.valueOptions.push(...valueOptions);
   current.booleanOptions.push(...booleanOptions);
   current.listOptions.push(...listOptions);
+  current.optionalValueOptions.push(...optionalValueOptions);
   if (validate) current.validators.push(validate);
   optionExtensions.set(command, current);
 }
@@ -42,6 +44,7 @@ export function commandSchema(command, schema = {}) {
     valueOptions: [...(schema.valueOptions ?? []), ...(extension?.valueOptions ?? [])],
     booleanOptions: [...(schema.booleanOptions ?? []), ...(extension?.booleanOptions ?? [])],
     listOptions: [...(schema.listOptions ?? []), ...(extension?.listOptions ?? [])],
+    optionalValueOptions: [...(schema.optionalValueOptions ?? []), ...(extension?.optionalValueOptions ?? [])],
     validators: [...(schema.validators ?? []), ...(extension?.validators ?? [])],
   };
 }
@@ -58,6 +61,7 @@ export function parseArgs(argv, schema = {}) {
   const listSet = new Set(schema.listOptions ?? []);
   const valueSet = new Set([...GLOBAL_VALUE_OPTIONS, ...(schema.valueOptions ?? []), ...listSet]);
   const boolSet = new Set(schema.booleanOptions ?? []);
+  const optionalSet = new Set(schema.optionalValueOptions ?? []);
   const options = {};
   const positional = [];
 
@@ -79,6 +83,8 @@ export function parseArgs(argv, schema = {}) {
       options[key] = listSet.has(key) ? [...(options[key] ?? []), value] : value;
     } else if (boolSet.has(key) && eq === -1) {
       options[key] = true;
+    } else if (optionalSet.has(key)) {
+      options[key] = eq === -1 ? true : arg.slice(eq + 1);
     } else {
       throw usageError(`Unknown option --${key}. Use -- before text that starts with --.`);
     }

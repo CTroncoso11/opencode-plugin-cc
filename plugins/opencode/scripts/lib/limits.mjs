@@ -1,7 +1,7 @@
 // Watchdog limits for task runs: cost, steps, changed files and lines, run time.
 
 import { usageError } from "./errors.mjs";
-import { formatDuration as formatElapsed, watchdogStopKind } from "./job-control.mjs";
+import { formatDuration, watchdogStopKind } from "./job-control.mjs";
 import { formatUSD } from "./cost.mjs";
 import { getConfig, MAX_TIMEOUT_MS } from "./config.mjs";
 import { spentSince, startOfDay } from "./audit.mjs";
@@ -10,7 +10,7 @@ export { jobChanges as measureChanges } from "./session-diff.mjs";
 
 export const LIMIT_FLAGS = ["max-cost", "max-steps", "max-files", "max-lines", "timeout"];
 
-const formatDuration = (ms) => formatElapsed(ms).replace(/ 0[sm]$/, "");
+const shortDuration = (ms) => formatDuration(ms).replace(/ 0[sm]$/, "");
 
 const UNIT_MS = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1_000, ms: 1 };
 const AMOUNT = "(\\d+(?:\\.\\d+)?)";
@@ -118,7 +118,7 @@ export function limitBreaches(limits, { usage, size, dailyUSD, spentBeforeUSD = 
  * @returns {string}
  */
 export function timeoutReason(timeoutMs) {
-  return `timeout: the task ran longer than ${formatDuration(timeoutMs)}`;
+  return `timeout: the task ran longer than ${shortDuration(timeoutMs)}`;
 }
 
 /**
@@ -142,7 +142,7 @@ export function describeLimits(limits) {
     limits.maxSteps && `max steps ${limits.maxSteps}`,
     limits.maxFiles && `max files ${limits.maxFiles}`,
     limits.maxLines && `max lines ${limits.maxLines}`,
-    limits.timeoutMs && `timeout ${formatDuration(limits.timeoutMs)}`,
+    limits.timeoutMs && `timeout ${shortDuration(limits.timeoutMs)}`,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
 }

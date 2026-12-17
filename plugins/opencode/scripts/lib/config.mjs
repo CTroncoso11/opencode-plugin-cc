@@ -316,6 +316,7 @@ export function resolveProfile(ref, profiles) {
 /**
  * The model to use: --model, then OPENCODE_PLUGIN_MODEL, then the command's
  * entry in commandModels, then defaultModel. Each may be a profile name.
+ * The stop review gate uses only `gate.model`, then `commandModels.gate`.
  * Undefined means OpenCode uses the agent's configured model.
  * @param {string|boolean|undefined} explicit
  * @param {{ workspace?: string, command?: string }} [scope]
@@ -325,6 +326,11 @@ export function configuredModel(explicit, { workspace, command } = {}) {
   const config = getConfig(workspace);
   const pick = (ref, source) => ({ ...resolveProfile(ref, config.profiles), source });
   if (typeof explicit === "string" && explicit) return pick(explicit, "--model");
+  if (command === "gate") {
+    if (config.gate.model) return pick(config.gate.model, "config gate.model");
+    if (config.commandModels.gate) return pick(config.commandModels.gate, "config commandModels.gate");
+    return { model: undefined, source: "agent default", profile: null };
+  }
   if (process.env[MODEL_ENV]) return pick(process.env[MODEL_ENV], MODEL_ENV);
   if (command && config.commandModels[command]) return pick(config.commandModels[command], `config commandModels.${command}`);
   if (config.defaultModel) return pick(config.defaultModel, "config");

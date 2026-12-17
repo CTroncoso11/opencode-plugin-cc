@@ -184,7 +184,7 @@ export async function refreshBackgroundJobs(workspace, jobs, { persist = false }
   }));
 }
 
-function formatCount(n) {
+function shortCount(n) {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 }
 
@@ -205,7 +205,7 @@ export function describeProgress(progress) {
   }
   if (progress.tokens) {
     const input = progress.tokens.input + progress.tokens.cacheRead + progress.tokens.cacheWrite;
-    parts.push(`${formatCount(input)} in / ${formatCount(progress.tokens.output + progress.tokens.reasoning)} out tokens`);
+    parts.push(`${shortCount(input)} in / ${shortCount(progress.tokens.output + progress.tokens.reasoning)} out tokens`);
   }
   if (progress.costUSD != null) parts.push(`$${progress.costUSD.toFixed(4)}`);
   return parts.length ? parts.join(" · ") : null;

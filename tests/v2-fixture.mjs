@@ -36,6 +36,7 @@ export async function serveV2(t, {
     time: { created: now, updated: now },
   };
   let polls = 0;
+  let prompts = 0;
   let admitted = false;
   let commandAccepted = false;
   const calls = [];
@@ -85,6 +86,7 @@ export async function serveV2(t, {
     if (path === `/api/session/${sessionID}/prompt`) {
       if (!body.text || body.parts || body.agent || body.model) return json({ error: "invalid prompt" }, 400);
       admitted = true;
+      prompts++;
       await onPrompt(body.text);
       setTimeout(() => emit({ type: "session.execution.succeeded", data: { sessionID } }), 200);
       return json({ data: { id: "msg_user", sessionID, time: { created: now }, type: "user", payload: { text: body.text }, delivery: body.delivery ?? "steer" } });
@@ -105,10 +107,11 @@ export async function serveV2(t, {
     // The context route counts polls, so "idle" is only ever reported once
     // the final message is already served, whatever order requests arrive in.
     if (path === "/api/session/active") {
-      return json({ data: active || (admitted && polls < 2) ? { [sessionID]: { type: "running" } } : {} });
+      const busy = typeof active === "function" ? active(prompts) : active;
+      return json({ data: busy || (admitted && polls < 2) ? { [sessionID]: { type: "running" } } : {} });
     }
     if (path === `/api/session/${sessionID}`) {
-      return json({ data: { ...session, outcome, time: { ...session.time, idle: commandAccepted ? now + 10 : now + 3 } } });
+      return json({ data: { ...session, outcome: typeof outcome === "function" ? outcome(prompts) : outcome, time: { ...session.time, idle: commandAccepted ? now + 10 : now + 3 } } });
     }
     if (path === `/api/session/${sessionID}/context`) {
       if (stall) return; // Deliberately leave this HTTP response open.
