@@ -9,6 +9,7 @@ jobs:
   test:
     name: node ${{ matrix.node }} / client ${{ matrix.client }}
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.client == 'latest' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
     strategy:
       fail-fast: false
       matrix:

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { CLIENT_PACKAGE, checkClient, installedClientVersion, main, pinnedClientVersion } from "../.github/scripts/opencode-client.mjs";
+import { CLIENT_PACKAGE, checkClient, installedClientVersion, main, parsePin, pinnedClientVersion, satisfiesPin } from "../.github/scripts/opencode-client.mjs";
 import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 
 const SCRIPT = path.resolve(".github/scripts/opencode-client.mjs");
@@ -51,6 +51,27 @@ test("latest channel checks the expected version and notes a newer release than 
   const stale = checkClient({ channel: "latest", pinned: "2.6.3", installed: "2.6.3", expected: "2.7.0" });
   assert.equal(stale.ok, false);
   assert.throws(() => checkClient({ channel: "beta", pinned: "2.6.3", installed: "2.6.3" }), /Unknown channel/);
+  for (const expected of [undefined, null, ""]) {
+    assert.throws(() => checkClient({ channel: "latest", pinned: "2.6.3", installed: "2.7.0", expected }), /needs the expected version/);
+  }
+});
+
+test("a range pin accepts matching installs and notes only versions other than its base", () => {
+  assert.deepEqual(parsePin("^2.6.3"), { operator: "^", version: "2.6.3" });
+  assert.deepEqual(parsePin("=v2.6.3"), { operator: "", version: "2.6.3" });
+  assert.throws(() => parsePin(">=2.6.3 <3"), /Unsupported @opencode\/client pin/);
+  for (const [installed, spec, ok] of [
+    ["2.6.3", "2.6.3", true], ["2.6.4", "2.6.3", false],
+    ["2.6.3", "^2.6.3", true], ["2.9.0", "^2.6.3", true], ["2.6.2", "^2.6.3", false], ["3.0.0", "^2.6.3", false],
+    ["2.6.9", "~2.6.3", true], ["2.7.0", "~2.6.3", false],
+    ["0.6.9", "^0.6.3", true], ["0.7.0", "^0.6.3", false], ["0.0.4", "^0.0.3", false],
+    ["2.7.0-beta.1", "^2.6.3", false], ["2.6.3-beta.1", "2.6.3-beta.1", true], [null, "^2.6.3", false],
+  ]) assert.equal(satisfiesPin(installed, spec), ok, `${installed} vs ${spec}`);
+  assert.deepEqual(checkClient({ channel: "pinned", pinned: "^2.6.3", installed: "2.6.5" }).errors, []);
+  assert.match(checkClient({ channel: "pinned", pinned: "~2.6.3", installed: "2.7.0" }).errors[0], /expected ~2\.6\.3 \(pinned\)/);
+  assert.deepEqual(checkClient({ channel: "latest", pinned: "^2.6.3", installed: "2.6.3", expected: "2.6.3" }).notices, []);
+  assert.deepEqual(checkClient({ channel: "latest", pinned: "^2.6.3", installed: "2.7.0", expected: "2.7.0" }).notices,
+    [`${CLIENT_PACKAGE} latest is 2.7.0; the plugin pins ^2.6.3.`]);
 });
 
 test("main writes the GitHub step summary and annotations", (t) => {
@@ -70,8 +91,28 @@ test("main writes the GitHub step summary and annotations", (t) => {
   assert.throws(() => main(["verify"]), /Usage/);
 });
 
-test("the CLI exits 2 on bad usage", async () => {
+test("the CLI exits 2 on bad usage and on the latest channel without an expected version", async () => {
   const result = await runCommand(process.execPath, [SCRIPT, "check", "--bogus", "x"]);
+  assert.equal(result.exitCode, 2);
+  assert.match(result.stderr, /Unknown option --bogus/);
+  for (const expect of [undefined, ""]) {
+    const latest = await runCommand(process.execPath, [SCRIPT, "check", "--channel", "latest"], { env: { OPENCODE_CLIENT_EXPECT: expect } });
+    assert.equal(latest.exitCode, 2);
+    assert.match(latest.stderr, /needs the expected version/);
+  }
+});
+
+test("the CLI runs when started through a symlink", async (t) => {
+  const dir = createTmpDir("opencode-ci-link");
+  t.after(() => cleanupTmpDir(dir));
+  const link = path.join(dir, "oc.mjs");
+  try {
+    fs.symlinkSync(SCRIPT, link, "file");
+  } catch (error) {
+    t.skip(`symlinks are not available: ${error.code}`);
+    return;
+  }
+  const result = await runCommand(process.execPath, [link, "check", "--bogus", "x"]);
   assert.equal(result.exitCode, 2);
   assert.match(result.stderr, /Unknown option --bogus/);
 });
@@ -84,6 +125,7 @@ test("the test workflow runs weekly and on PRs with a pinned and a latest client
   assert.match(workflow, /- node: 22\n\s+client: pinned/);
   assert.match(workflow, /- node: 22\n\s+client: latest/);
   assert.match(workflow, /if: matrix\.client == 'latest'/);
+  assert.match(workflow, /continue-on-error: \$\{\{ matrix\.client == 'latest' && \(github\.event_name == 'push' \|\| github\.event_name == 'pull_request'\) \}\}/);
   assert.match(workflow, /npm install --no-save [^\n]*--workspace plugins\/opencode "@opencode\/client@\$version"/);
   assert.match(workflow, /node \.github\/scripts\/opencode-client\.mjs check --channel \$\{\{ matrix\.client \}\}/);
   assert.match(workflow, /- run: npm test/);
