@@ -1,5 +1,5 @@
-// UX pack: --title, --recipe, --file and --notify on task runs, and the
-// parent job of a resumed session.
+// UX pack: --title, --recipe and --file on task runs, the parent job of a
+// resumed session, and --notify when a task or review ends.
 
 import path from "node:path";
 import { extendOptions, workspaceOption } from "../args.mjs";
@@ -11,6 +11,7 @@ import { displayPath, resolveAttachments } from "../attachments.mjs";
 import { jobTitle } from "../job-filters.mjs";
 import { locateJob } from "../job-control.mjs";
 import { notifier } from "../notify.mjs";
+import { onJobFinished } from "../tracked-jobs.mjs";
 
 /**
  * Reject an empty --title and trim the given one.
@@ -39,7 +40,7 @@ extendOptions("task", {
   },
 });
 
-extendOptions("review", { valueOptions: ["title"], validate: normalizeTitle });
+extendOptions("review", { valueOptions: ["title"], booleanOptions: ["notify"], validate: normalizeTitle });
 
 registerJobHook({
   id: "ux",
@@ -62,18 +63,16 @@ registerJobHook({
     }
     if (Object.keys(fields).length > 0) ctx.update(fields);
   },
-  onAfterRun(ctx, result) {
-    try {
-      if (ctx.options.flags?.notify !== true && !getConfig(ctx.workspace).notify) return;
-      const label = `${jobTitle(ctx.job) ?? "task"} (${ctx.job.id})`;
-      if (result.ok) {
-        notifier.send("OpenCode job completed", label);
-      } else {
-        const reason = oneLine(ctx.stopReason ?? result.error?.message ?? "no details");
-        notifier.send(ctx.stopReason ? "OpenCode job stopped" : "OpenCode job failed", `${label}: ${reason}`);
-      }
-    } catch {
-      // A notification never changes the job's outcome.
-    }
-  },
+});
+
+onJobFinished((job, workspace) => {
+  if (job.status === "cancelled") return;
+  if (job.notify !== true && job.request?.flags?.notify !== true && !getConfig(workspace).notify) return;
+  const label = `${jobTitle(job) ?? job.type ?? "job"} (${job.id})`;
+  if (job.status === "completed") {
+    notifier.send("OpenCode job completed", label);
+  } else {
+    const reason = oneLine(job.stopReason ?? job.errorMessage ?? "no details");
+    notifier.send(job.stopReason ? "OpenCode job stopped" : "OpenCode job failed", `${label}: ${reason}`);
+  }
 });

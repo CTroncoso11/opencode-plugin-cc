@@ -3,7 +3,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { isPathInside } from "./fs.mjs";
+import { isPathInside, realPathOrResolved, relativeDisplayPath } from "./fs.mjs";
 
 export const DEFAULT_SOURCES = ["CLAUDE.md", ".claude/CLAUDE.md"];
 export const DEFAULT_TARGET = "AGENTS.md";
@@ -18,37 +18,45 @@ const BLOCK_PATTERN = /<!-- BEGIN opencode-companion sync-rules[^\n]*-->[\s\S]*?
 /**
  * The text of a rules file, with `@path` import lines replaced by the
  * imported file. Imports outside the workspace, missing files and cycles
- * keep their line as written.
+ * keep their line as written. An import of a file in `skip` (the sync
+ * target) is left out: its text is already there.
  * @param {string} file - absolute path
  * @param {string} workspace
- * @param {string[]} [chain] - files being expanded, for cycle detection
+ * @param {{ skip?: string[], chain?: string[] }} [opts] - `skip` and `chain` hold real paths
  * @returns {string}
  */
-export function expandRules(file, workspace, chain = []) {
+export function expandRules(file, workspace, { skip = [], chain = [] } = {}) {
+  const real = realPathOrResolved(file);
   const text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
   let inFence = false;
-  return text.split(/\r?\n/).map((line) => {
+  return text.split(/\r?\n/).flatMap((line) => {
     if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
     const match = !inFence && line.match(IMPORT_LINE);
-    if (!match || chain.length >= MAX_IMPORT_DEPTH) return line;
+    if (!match || chain.length >= MAX_IMPORT_DEPTH) return [line];
     const imported = path.resolve(path.dirname(file), match[1]);
-    if (!isPathInside(workspace, imported) || chain.includes(imported) || imported === file) return line;
-    if (!fs.statSync(imported, { throwIfNoEntry: false })?.isFile()) return line;
-    return expandRules(imported, workspace, [...chain, file]).trimEnd();
+    if (!isPathInside(workspace, imported)) return [line];
+    if (!fs.statSync(imported, { throwIfNoEntry: false })?.isFile()) return [line];
+    const importedReal = realPathOrResolved(imported);
+    if (skip.includes(importedReal)) return [];
+    if (importedReal === real || chain.includes(importedReal)) return [line];
+    return [expandRules(imported, workspace, { skip, chain: [...chain, real] }).trimEnd()];
   }).join("\n");
 }
 
 /**
- * Read the rule sources that exist.
+ * Read the rule sources that exist. A source that is the target itself
+ * (for example a CLAUDE.md symlink to AGENTS.md) is left out.
  * @param {string} workspace
  * @param {string[]} [sources] - paths relative to the workspace
+ * @param {string} [target] - absolute path of the file the rules go to
  * @returns {{ source: string, text: string }[]}
  */
-export function collectRules(workspace, sources = DEFAULT_SOURCES) {
+export function collectRules(workspace, sources = DEFAULT_SOURCES, target) {
+  const skip = target ? [realPathOrResolved(target)] : [];
   return sources
-    .map((source) => ({ source: source.split(path.sep).join("/"), file: path.resolve(workspace, source) }))
-    .filter(({ file }) => fs.statSync(file, { throwIfNoEntry: false })?.isFile())
-    .map(({ source, file }) => ({ source, text: expandRules(file, workspace).trim() }))
+    .map((source) => path.resolve(workspace, source))
+    .filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile() && !skip.includes(realPathOrResolved(file)))
+    .map((file) => ({ source: relativeDisplayPath(workspace, file), text: expandRules(file, workspace, { skip }).trim() }))
     .filter(({ text }) => text);
 }
 

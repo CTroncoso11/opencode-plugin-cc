@@ -11,6 +11,8 @@ import { promptFiles, resolveAttachments } from "../plugins/opencode/scripts/lib
 import { notificationCommand } from "../plugins/opencode/scripts/lib/notify.mjs";
 import { collectRules, mergeBlock, removeBlock, renderBlock, BLOCK_START } from "../plugins/opencode/scripts/lib/rules-sync.mjs";
 import { formatStatusline } from "../plugins/opencode/scripts/commands/statusline.mjs";
+import { isPathInside } from "../plugins/opencode/scripts/lib/fs.mjs";
+import { validateAgent } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
 import { renderResult } from "../plugins/opencode/scripts/lib/render.mjs";
 import { sessionDeepLink } from "../plugins/opencode/scripts/lib/report-sections/ux.mjs";
 
@@ -124,6 +126,44 @@ describe("rules sync", () => {
   });
 });
 
+describe("paths", () => {
+  it("a child whose name starts with .. is inside the workspace", () => {
+    const root = path.resolve("ws");
+    assert.ok(isPathInside(root, path.join(root, "..cache", "x")));
+    assert.ok(isPathInside(root, path.join(root, "..notes.md")));
+    assert.ok(isPathInside(root, root));
+    assert.ok(!isPathInside(root, path.join(root, "..", "x")));
+    assert.ok(!isPathInside(root, path.dirname(root)));
+  });
+});
+
+describe("agent validation", () => {
+  it("reads the list again while the server is still loading the directory", async () => {
+    const answers = [{ data: [] }, { data: [{ id: "build", mode: "primary" }] }];
+    const client = { listAgents: async () => answers.shift() ?? { data: [{ id: "build", mode: "primary" }] } };
+    await assert.rejects(validateAgent(client, "nonexistent-agent"), /Unknown agent "nonexistent-agent"\. Agents: build\./);
+    await validateAgent({ listAgents: async () => { throw new Error("down"); } }, "anything");
+  });
+});
+
+describe("rules sync with the target imported", () => {
+  it("leaves out an import of the target and a source that is the target", (t) => {
+    const workspace = tmp(t, "rules-self");
+    const target = path.join(workspace, "AGENTS.md");
+    fs.writeFileSync(target, "# Project rules\n- be nice\n");
+    fs.writeFileSync(path.join(workspace, "CLAUDE.md"), "@AGENTS.md\n\n- claude only rule\n");
+    assert.deepEqual(collectRules(workspace, undefined, target), [{ source: "CLAUDE.md", text: "- claude only rule" }]);
+
+    fs.mkdirSync(path.join(workspace, ".claude"));
+    try {
+      fs.symlinkSync(target, path.join(workspace, ".claude", "CLAUDE.md"), "file");
+    } catch {
+      return;
+    }
+    assert.deepEqual(collectRules(workspace, undefined, target).map((rule) => rule.source), ["CLAUDE.md"]);
+  });
+});
+
 describe("report and statusline", () => {
   it("the report has the deep link, title and a follow-up hint", () => {
     const output = renderResult({
@@ -148,6 +188,8 @@ describe("report and statusline", () => {
       "OpenCode: idle | today $0.00 (1 job)");
     assert.equal(formatStatusline({ running: 1, today: { jobs: 1, failed: 0, costUSD: 0.0004 }, dailyBudgetUSD: null }),
       "OpenCode: 1 running | today <$0.01 (1 job)");
+    assert.equal(formatStatusline({ running: 0, stale: 1, today: { jobs: 0, failed: 0, costUSD: 0 }, dailyBudgetUSD: null }),
+      "OpenCode: idle, 1 stale");
   });
 });
 
@@ -205,7 +247,9 @@ test("status --all lists jobs of every workspace", async (t) => {
   assert.deepEqual(local.recent.map((j) => j.title), ["here"]);
   const every = JSON.parse((await run("status", "--json", "--all")).stdout);
   assert.deepEqual(every.recent.map((j) => j.title).sort(), ["here", "there"]);
-  assert.ok(every.recent.some((j) => j.workspace === other));
+  const there = every.recent.find((j) => j.workspace === other);
+  const own = JSON.parse((await run("status", "--json", "--cwd", other)).stdout).recent[0];
+  assert.equal(there.logFile, own.logFile, "a job's log path is under its own workspace's state");
   const text = (await run("status", "--all")).stdout;
   assert.ok(text.includes(`[${other}]`), text);
 
@@ -234,6 +278,13 @@ test("followup continues the job's session with its agent and model", async (t) 
   assert.ok(next.stdout.includes("- **Title**: Look"));
   const job = JSON.parse((await run("status", next.stdout.match(/## Job: (\S+)/)[1], "--json")).stdout).job;
   assert.equal(job.parentJobId, parentId);
+
+  fs.writeFileSync(path.join(elsewhere, "next.md"), "From the file");
+  await run("config", "--set", 'recipes.cheap={"prompt":"{{task}}","model":"env/model"}');
+  const viaRecipe = await run.exec({ cwd: elsewhere }, "followup", parentId, "--cwd", run.dataDir, "--recipe", "cheap", "--prompt-file", "next.md");
+  assert.equal(viaRecipe.exitCode, 0, viaRecipe.stderr);
+  assert.equal(promptCalls(calls).at(-1).body.text, "From the file", "a relative --prompt-file is read from the current folder, as in task");
+  assert.deepEqual(calls.filter((c) => c.path.endsWith("/model")).at(-1).body.model, { providerID: "env", id: "model" }, "the recipe's model replaces the inherited one");
 
   assert.equal((await run("followup", parentId)).exitCode, 3);
   assert.equal((await run("followup", parentId, "--fresh", "x")).exitCode, 3);
@@ -269,6 +320,34 @@ test("sync-rules writes, checks and removes the managed block of AGENTS.md", asy
   assert.equal((await run("sync-rules", "--source", "AGENTS.md")).exitCode, 3);
 });
 
+test("sync-rules is stable when CLAUDE.md imports AGENTS.md", async (t) => {
+  const run = cli(t, "http://127.0.0.1:9");
+  const workspace = run.dataDir;
+  const agents = path.join(workspace, "AGENTS.md");
+  fs.writeFileSync(agents, "# Project rules\n- be nice\n");
+  fs.writeFileSync(path.join(workspace, "CLAUDE.md"), "@AGENTS.md\n\n- claude only rule\n");
+  for (let i = 0; i < 3; i++) assert.equal((await run("sync-rules")).exitCode, 0);
+  const text = fs.readFileSync(agents, "utf8");
+  assert.equal(text.split(BLOCK_START).length, 2, text);
+  assert.match(text, /^# Project rules\n- be nice\n\n<!-- BEGIN[^\n]*-->\n\n<!-- source: CLAUDE.md -->\n\n- claude only rule\n\n<!-- END/);
+  assert.equal((await run("sync-rules", "--check")).exitCode, 0);
+});
+
+test("task rejects an agent the server does not know, also from a recipe", async (t) => {
+  const { baseUrl, calls } = await serveV2(t);
+  const run = cli(t, baseUrl);
+  const bad = await run("task", "--agent", "nonexistent-agent", "x");
+  assert.equal(bad.exitCode, 3);
+  assert.match(bad.stderr, /Unknown agent "nonexistent-agent"\. Agents: build, plan\./);
+  await run("config", "--set", 'recipes.bad={"prompt":"x","agent":"nonexistent-agent"}');
+  assert.equal((await run("task", "--recipe", "bad", "hi")).exitCode, 3);
+  assert.equal(promptCalls(calls).length, 0);
+  assert.equal(JSON.parse((await run("status", "--json")).stdout).recent.length, 0, "no job is created");
+
+  const { baseUrl: noList } = await serveV2(t, { agents: null });
+  assert.equal((await cli(t, noList)("task", "--agent", "custom", "x")).exitCode, 0, "skipped when the list cannot be read");
+});
+
 test("statusline reads the workspace from Claude Code's JSON and sums today's spend", async (t) => {
   const { baseUrl } = await serveV2(t);
   const run = cli(t, baseUrl);
@@ -279,7 +358,14 @@ test("statusline reads the workspace from Claude Code's JSON and sums today's sp
   const viaStdin = await run.exec({ input: JSON.stringify({ workspace: { current_dir: other } }) }, "statusline", "--json");
   assert.equal(viaStdin.exitCode, 0, viaStdin.stderr);
   assert.deepEqual(JSON.parse(viaStdin.stdout), {
-    workspace: other, running: 0, today: { jobs: 1, failed: 0, costUSD: 0 }, dailyBudgetUSD: 2,
+    workspace: other, running: 0, stale: 0, today: { jobs: 1, failed: 0, costUSD: 0 }, dailyBudgetUSD: 2,
   });
   assert.equal((await run.exec({ input: "not json" }, "statusline")).stdout, "OpenCode: idle | today $0.00/$2.00 (1 job)\n");
+
+  assert.equal((await run("task", "x")).exitCode, 0);
+  assert.equal((await run.exec({ input: "" }, "statusline")).stdout, "OpenCode: idle | today $0.00/$2.00 (2 jobs)\n");
+  await run("config", "--scope", "workspace", "--set", "budgets.dailyUSD=1");
+  assert.equal((await run.exec({ input: "" }, "statusline")).stdout, "OpenCode: idle | today $0.00/$1.00 (1 job)\n",
+    "a workspace budget is compared with the workspace's own spend");
+
 });

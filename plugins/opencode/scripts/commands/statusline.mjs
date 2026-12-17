@@ -4,9 +4,10 @@
 import process from "node:process";
 
 import { commandContext } from "../lib/cli.mjs";
-import { getConfig } from "../lib/config.mjs";
-import { listWorkspaceStates, loadState } from "../lib/state.mjs";
+import { getConfig, getScopeConfig } from "../lib/config.mjs";
+import { workspaceStatesWith } from "../lib/state.mjs";
 import { isActiveJob } from "../lib/job-control.mjs";
+import { isProcessAlive } from "../lib/process.mjs";
 import { resolveWorkspace } from "../lib/workspace.mjs";
 
 const STDIN_WAIT_MS = 300;
@@ -30,19 +31,28 @@ export async function run(argv) {
 }
 
 /**
+ * Active jobs count as running while their companion process lives; the
+ * others are stale until `status` or `heal` settles them. Today's spend is
+ * that of every workspace against the global `budgets.dailyUSD`, or, when the
+ * workspace sets its own daily budget, that of the workspace alone.
  * @param {string} workspace
  * @param {{ all: boolean, now: Date }} opts
  */
 export function summarize(workspace, { all, now }) {
-  const states = listWorkspaceStates();
-  if (!states.some((entry) => entry.workspace === workspace)) states.push({ workspace, jobs: loadState(workspace).jobs ?? [] });
+  const states = workspaceStatesWith(workspace);
+  const everyJob = states.flatMap((entry) => entry.jobs);
+  const ownJobs = states[0].jobs;
+  const ownBudget = all ? undefined : getScopeConfig(workspace).budgets?.dailyUSD;
+  const budget = typeof ownBudget === "number" ? ownBudget : getConfig().budgets?.dailyUSD;
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const today = states.flatMap((entry) => entry.jobs).filter((job) => Date.parse(job.completedAt ?? job.createdAt ?? "") >= midnight);
-  const scoped = all ? states.flatMap((entry) => entry.jobs) : states.find((entry) => entry.workspace === workspace).jobs;
-  const budget = getConfig(workspace).budgets?.dailyUSD;
+  const today = (typeof ownBudget === "number" ? ownJobs : everyJob)
+    .filter((job) => Date.parse(job.completedAt ?? job.createdAt ?? "") >= midnight);
+  const active = (all ? everyJob : ownJobs).filter(isActiveJob);
+  const stale = active.filter((job) => job.pid && !isProcessAlive(job.pid)).length;
   return {
     workspace: all ? null : workspace,
-    running: scoped.filter(isActiveJob).length,
+    running: active.length - stale,
+    stale,
     today: {
       jobs: today.length,
       failed: today.filter((job) => job.status === "failed").length,
@@ -56,9 +66,9 @@ export function summarize(workspace, { all, now }) {
  * @param {ReturnType<typeof summarize>} summary
  * @returns {string}
  */
-export function formatStatusline({ running, today, dailyBudgetUSD }) {
+export function formatStatusline({ running, stale = 0, today, dailyBudgetUSD }) {
   const usd = (value) => (value > 0 && value < 0.005 ? "<$0.01" : `$${value.toFixed(2)}`);
-  const activity = running > 0 ? `${running} running` : "idle";
+  const activity = [running > 0 ? `${running} running` : "idle", ...(stale > 0 ? [`${stale} stale`] : [])].join(", ");
   if (today.jobs === 0) return `OpenCode: ${activity}`;
   const spend = dailyBudgetUSD === null ? usd(today.costUSD) : `${usd(today.costUSD)}/${usd(dailyBudgetUSD)}`;
   const failed = today.failed > 0 ? `, ${today.failed} failed` : "";

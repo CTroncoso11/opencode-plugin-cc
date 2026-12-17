@@ -95,7 +95,7 @@ export function toJobView(job, workspacePath) {
     elapsed: job.elapsed ?? null,
     filesChanged: job.filesChanged ?? null,
     errorMessage: job.errorMessage ?? null,
-    logFile: job.logFile ?? jobLogPath(workspacePath, job.id),
+    logFile: job.logFile ?? jobLogPath(job.workspace ?? workspacePath, job.id),
     progressPreview: job.progressPreview ?? null,
     breadcrumb: job.breadcrumb ?? null,
   };

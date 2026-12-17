@@ -367,10 +367,14 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `followup <task-id> <message>` (or `--prompt-file`) continues a finished
   task's session from any folder. It keeps the job's agent, model and title,
   accepts the other `task` options, and records the new job's `parentJobId`.
+  An explicit `--agent` / `--model`, or the agent and model of a `--recipe`,
+  replace the inherited ones. As with `task`, a relative `--prompt-file` is
+  read from the current folder, and a relative `--file` starts at `--cwd`.
 - `task --title <text>` names the job (also `review --title`). Status, the
   report and notifications show it; the prompt text never appears in status.
 - `task --recipe <name>` wraps the prompt in a template and sets the recipe's
-  default agent and model (explicit `--agent` / `--model` win). Built-in:
+  default agent and model (explicit `--agent` / `--model` win). An agent the
+  server does not know is a usage error (exit 3), from a recipe or `--agent`. Built-in:
   `tests`, `bugfix`, `refactor`, `docs`. Add or replace recipes with the
   `recipes` setting; `{{task}}` in a recipe prompt marks where the task text
   goes (otherwise it is appended):
@@ -378,10 +382,11 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `task --file <path>` (repeatable) attaches a file or folder to the prompt.
   Relative paths start at `--cwd`; every path must be inside the workspace,
   and a file may be at most 2 MiB.
-- `task --notify` shows a desktop notification when the job ends (Windows
-  toast through Windows PowerShell, `osascript` on macOS, `notify-send` on
-  Linux). The `notify` setting turns it on for every task. It is best effort:
-  a missing notifier never fails a job.
+- `task --notify` and `review --notify` show a desktop notification when the
+  job ends, also when it fails before OpenCode starts working (server down,
+  session not created). Windows uses a toast through Windows PowerShell, macOS
+  `osascript`, Linux `notify-send`. The `notify` setting turns it on for every
+  task and review. It is best effort: a missing notifier never fails a job.
 - `status --all` lists every Claude session's jobs in every workspace.
   `--status <status[,status]>` (a status, or `active` / `finished`),
   `--title <text>` and `--limit <n>` filter the list.
@@ -435,8 +440,11 @@ OpenCode: 1 running | today $0.42/$5.00 (6 jobs, 1 failed)
 ```
 
 It counts the active jobs of the workspace (`--all`: every workspace) and the
-jobs and cost of today across all workspaces, against `budgets.dailyUSD` when
-it is set. `--json` prints the numbers. When Claude Code pipes its status-line
+jobs and cost of today across all workspaces, against the global
+`budgets.dailyUSD` when it is set. When the workspace sets its own
+`budgets.dailyUSD`, the jobs and cost of today are those of that workspace.
+An active job whose companion process is gone (crash, reboot) shows as
+`stale` until `status` or `heal` settles it. `--json` prints the numbers. When Claude Code pipes its status-line
 JSON on stdin, the workspace comes from `workspace.current_dir`.
 
 To show it in Claude Code, add a `statusLine` entry to `~/.claude/settings.json`
@@ -477,7 +485,9 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" sync-rules --cwd /path/to/repo --remov
 The block starts with `<!-- BEGIN opencode-companion sync-rules ... -->` and
 ends with `<!-- END opencode-companion sync-rules -->`; text outside it is kept.
 A line that is only `@path` (a Claude Code import) is replaced by that file
-when it is inside the repository. `--source <path>` (repeatable) and
+when it is inside the repository. An import of the target itself (a
+`CLAUDE.md` that is `@AGENTS.md` plus Claude-only rules) is left out, and a
+source that is the target (a `CLAUDE.md` symlink to `AGENTS.md`) is skipped. `--source <path>` (repeatable) and
 `--target <path>` choose other files; `--dry-run` prints the result instead
 of writing it.
 

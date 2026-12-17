@@ -32,6 +32,7 @@ before(async () => {
     ...await import("../plugins/opencode/scripts/lib/tracked-jobs.mjs"),
     ...await import("../plugins/opencode/scripts/lib/job-control.mjs"),
     ...await import("../plugins/opencode/scripts/lib/config.mjs"),
+    ...await import("../plugins/opencode/scripts/lib/state.mjs"),
   };
 });
 
@@ -79,6 +80,37 @@ describe("ux job hook", () => {
     assert.equal(sent.length, 1);
     assert.equal(sent[0].title, "OpenCode job failed");
     assert.match(sent[0].body, new RegExp(`^task \\(${job.id}\\): `));
+  });
+
+  it("notifies when the run fails before the session exists", async () => {
+    const saved = process.env.OPENCODE_SERVER_URL;
+    process.env.OPENCODE_SERVER_URL = "http://127.0.0.1:9";
+    try {
+      const request = { taskText: "Do it", agentName: "build", isWrite: true, resumeSessionId: null, model: null, flags: { notify: true } };
+      const created = lib.createJobRecord(workspace, "task", { request });
+      await assert.rejects(lib.runTask(workspace, created.id, request));
+      assert.equal(lib.findJob(workspace, created.id).status, "failed");
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].title, "OpenCode job failed");
+      assert.match(sent[0].body, new RegExp(`^task \\(${created.id}\\): `));
+    } finally {
+      process.env.OPENCODE_SERVER_URL = saved;
+    }
+  });
+
+  it("notifies when a review with --notify ends, and never for a cancelled job", async () => {
+    const review = lib.createJobRecord(workspace, "review", { title: "Check", notify: true });
+    await lib.runTrackedJob(workspace, review, async () => ({ summary: "ok" }));
+    assert.deepEqual(sent, [{ title: "OpenCode job completed", body: `Check (${review.id})` }]);
+    sent.length = 0;
+    const plain = lib.createJobRecord(workspace, "review", {});
+    await lib.runTrackedJob(workspace, plain, async () => ({ summary: "ok" }));
+    const cancelled = lib.createJobRecord(workspace, "task", { request: { flags: { notify: true } } });
+    await assert.rejects(lib.runTrackedJob(workspace, cancelled, async () => {
+      lib.upsertJob(workspace, { id: cancelled.id, status: "cancelled" });
+      throw new Error("aborted");
+    }));
+    assert.deepEqual(sent, []);
   });
 
   it("a notifier error never fails the job", async (t) => {

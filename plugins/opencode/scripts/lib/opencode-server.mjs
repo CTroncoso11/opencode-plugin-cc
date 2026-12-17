@@ -74,6 +74,30 @@ export function formatModel(ref) {
   return `${ref.providerID}/${ref.id}${variant}`;
 }
 
+const LIST_RETRY_DELAYS_MS = [250, 500, 1_000];
+
+/**
+ * Read a server list such as the models or agents of a directory. The server
+ * answers an empty list while it is still loading a directory it has not seen,
+ * so an empty answer is read again a few times.
+ * @param {() => Promise<{ data?: object[] }|object[]>} read
+ * @returns {Promise<object[]|null>} null when the list cannot be read
+ */
+async function readServerList(read) {
+  for (let attempt = 0; ; attempt++) {
+    let list;
+    try {
+      const listed = await read();
+      list = Array.isArray(listed) ? listed : listed?.data;
+    } catch {
+      return null;
+    }
+    if (!Array.isArray(list)) return null;
+    if (list.length > 0 || attempt >= LIST_RETRY_DELAYS_MS.length) return list;
+    await delay(LIST_RETRY_DELAYS_MS[attempt]);
+  }
+}
+
 /**
  * Check a model reference against the server's model list. Skipped when the
  * list cannot be read, so validation never blocks a working setup.
@@ -82,13 +106,8 @@ export function formatModel(ref) {
  */
 export async function validateModel(client, model) {
   const ref = parseModel(model);
-  let models;
-  try {
-    models = (await client.listModels()).data;
-  } catch {
-    return;
-  }
-  if (!Array.isArray(models) || models.length === 0) return;
+  const models = await readServerList(() => client.listModels());
+  if (!models?.length) return;
   const match = models.find((m) => m.providerID === ref.providerID && (m.id === ref.id || m.modelID === ref.id));
   if (!match) {
     const providers = [...new Set(models.map((m) => m.providerID))].sort();
@@ -101,6 +120,19 @@ export async function validateModel(client, model) {
   if (ref.variant && variants.length > 0 && !variants.includes(ref.variant)) {
     throw usageError(`Model "${ref.providerID}/${ref.id}" has no variant "${ref.variant}". Variants: ${variants.join(", ")}.`);
   }
+}
+
+/**
+ * Check an agent name against the server's agents. Skipped when the list
+ * cannot be read, so validation never blocks a working setup.
+ * @param {{ listAgents: () => Promise<{ data?: object[] }|object[]> }} client
+ * @param {string} agent
+ */
+export async function validateAgent(client, agent) {
+  const agents = await readServerList(() => client.listAgents());
+  if (!agents?.length || agents.some((a) => a.id === agent)) return;
+  const usable = agents.filter((a) => !a.hidden && a.mode !== "subagent").map((a) => a.id).sort();
+  throw usageError(`Unknown agent "${agent}". Agents: ${usable.join(", ")}.`);
 }
 
 export function extractResponseText(message) {

@@ -176,6 +176,17 @@ export function listWorkspaceStates() {
 }
 
 /**
+ * Every workspace state, `current` first even when it has no state yet.
+ * @param {string} current
+ * @returns {{ workspace: string, jobs: object[] }[]}
+ */
+export function workspaceStatesWith(current) {
+  const states = listWorkspaceStates();
+  const own = states.find((entry) => entry.workspace === current) ?? { workspace: current, jobs: loadState(current).jobs ?? [] };
+  return [own, ...states.filter((entry) => entry !== own)];
+}
+
+/**
  * Path to the plugin-wide settings file (not tied to a workspace).
  * @returns {string}
  */

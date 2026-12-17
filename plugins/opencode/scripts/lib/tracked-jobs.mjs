@@ -17,8 +17,38 @@ export function getClaudeSessionId() {
   return process.env[SESSION_ID_ENV] || process.env.CLAUDE_SESSION_ID;
 }
 
+function storedJob(workspacePath, jobId) {
+  return loadState(workspacePath).jobs?.find((j) => j.id === jobId);
+}
+
 function currentStatus(workspacePath, jobId) {
-  return loadState(workspacePath).jobs?.find((j) => j.id === jobId)?.status;
+  return storedJob(workspacePath, jobId)?.status;
+}
+
+const finishListeners = new Set();
+
+/**
+ * Call `listener(job, workspace)` with the stored record each time a tracked
+ * job (task or review) ends: completed, failed at any step, or cancelled.
+ * Listener errors are ignored.
+ * @param {(job: object, workspace: string) => unknown} listener
+ * @returns {() => boolean} removes the listener
+ */
+export function onJobFinished(listener) {
+  finishListeners.add(listener);
+  return () => finishListeners.delete(listener);
+}
+
+async function announceFinished(workspacePath, jobId) {
+  const job = storedJob(workspacePath, jobId);
+  if (!job) return;
+  for (const listener of finishListeners) {
+    try {
+      await listener(job, workspacePath);
+    } catch {
+      // A listener never changes the job's outcome.
+    }
+  }
 }
 
 /**
@@ -81,6 +111,7 @@ export async function runTrackedJob(workspacePath, job, runner) {
       result: result?.summary ?? null,
     });
     log(`[completed] Job ${job.id} completed`);
+    await announceFinished(workspacePath, job.id);
     return result;
   } catch (err) {
     if (currentStatus(workspacePath, job.id) !== "cancelled") {
@@ -93,6 +124,7 @@ export async function runTrackedJob(workspacePath, job, runner) {
       });
     }
     log(`[failed] Job ${job.id} failed: ${err.message}`);
+    await announceFinished(workspacePath, job.id);
     throw err;
   }
 }

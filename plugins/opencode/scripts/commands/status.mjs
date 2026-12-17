@@ -1,6 +1,6 @@
 import { EXIT } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
-import { listWorkspaceStates, loadState } from "../lib/state.mjs";
+import { loadState, workspaceStatesWith } from "../lib/state.mjs";
 import { filterJobs, parseLimit, parseStatusFilter } from "../lib/job-filters.mjs";
 import { buildStatusSnapshot, enrichJob, findJob, locateJob, isActiveJob, toJobView } from "../lib/job-control.mjs";
 import { getClaudeSessionId } from "../lib/tracked-jobs.mjs";
@@ -48,7 +48,7 @@ export async function run(argv) {
   const workspace = cwdWorkspace;
   // --all shows every Claude session's jobs in every workspace; otherwise
   // only this session's jobs in this workspace.
-  const workspaces = options.all ? allWorkspaces(workspace) : [workspace];
+  const workspaces = options.all ? workspaceStatesWith(workspace).map((entry) => entry.workspace) : [workspace];
   for (const owner of workspaces) await healJobs(owner, loadState(owner).jobs);
   const jobs = workspaces.flatMap((owner) => (loadState(owner).jobs ?? []).map((job) => ({ ...job, workspace: owner })));
   const sessionFilter = options.all ? undefined : getClaudeSessionId();
@@ -56,7 +56,7 @@ export async function run(argv) {
   await Promise.all(workspaces.map((owner) => addBreadcrumbs(snapshot.running.filter((job) => job.workspace === owner), owner)));
 
   if (wantJson) {
-    const view = (job) => toJobView(job, workspace);
+    const view = (job) => toJobView(job, job.workspace ?? workspace);
     console.log(JSON.stringify({
       schemaVersion: STATUS_SCHEMA_VERSION,
       workspaceRoot: workspace,
@@ -73,13 +73,4 @@ export async function run(argv) {
     emptyMessage: filtering ? "No OpenCode jobs match the filters." : options.all ? "No OpenCode jobs found." : undefined,
   }));
   return EXIT.OK;
-}
-
-/**
- * Every workspace the companion has state for, the current one first.
- * @param {string} current
- * @returns {string[]}
- */
-function allWorkspaces(current) {
-  return [...new Set([current, ...listWorkspaceStates().map((entry) => entry.workspace)])];
 }

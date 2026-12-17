@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { usageError } from "./errors.mjs";
-import { isPathInside } from "./fs.mjs";
+import { isPathInside, realPathOrResolved, relativeDisplayPath } from "./fs.mjs";
 
 export const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 
@@ -44,13 +44,7 @@ export function resolveAttachments(files, baseDir, workspace) {
  * @returns {string}
  */
 export function displayPath(workspace, file) {
-  let root = workspace;
-  try {
-    root = fs.realpathSync.native(workspace);
-  } catch {
-    // The workspace path as given.
-  }
-  return (path.relative(root, file) || ".").split(path.sep).join("/");
+  return relativeDisplayPath(realPathOrResolved(workspace), file);
 }
 
 /**

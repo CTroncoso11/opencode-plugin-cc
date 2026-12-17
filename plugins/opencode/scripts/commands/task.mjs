@@ -39,7 +39,7 @@ export async function run(argv) {
     : options["resume-last"]
       ? latestTaskSession(loadState(workspace).jobs, getClaudeSessionId())?.opencodeSessionId ?? null
       : null;
-  await connectChecked(workspace, model);
+  await connectChecked(workspace, model, { agent: options.agent });
 
   const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, flags: options };
   const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request });

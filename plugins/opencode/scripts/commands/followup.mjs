@@ -1,6 +1,7 @@
 // Continue a finished task's OpenCode session with a new message. Runs as a
-// `task --resume-job <job>` that keeps the job's agent and model, so every
-// task option works here too.
+// `task --resume-job <job>` that keeps the job's agent, model and title, so
+// every task option works here too. An explicit --agent or --model, or the
+// agent or model of a --recipe, replaces the inherited one.
 
 import path from "node:path";
 
@@ -8,6 +9,7 @@ import { commandSchema, parseArgs, workspaceOption } from "../lib/args.mjs";
 import { usageError } from "../lib/errors.mjs";
 import { requireJob, setCommandName } from "../lib/cli.mjs";
 import { resolveWorkspace } from "../lib/workspace.mjs";
+import { findRecipe } from "../lib/recipes.mjs";
 import * as task from "./task.mjs";
 
 const SESSION_OPTIONS = ["resume-job", "resume-last", "fresh"];
@@ -29,13 +31,14 @@ export async function run(argv) {
   const rest = { ...options };
   delete rest.cwd;
   delete rest.workspace;
+  const recipe = rest.recipe === undefined ? null : findRecipe(String(rest.recipe), workspace);
+  const inherit = (key, value) => (rest[key] === undefined && !recipe?.[key] && value ? { [key]: value } : {});
   const flags = {
     ...rest,
-    ...(rest.agent === undefined && (job.agent ?? job.request?.agentName) ? { agent: job.agent ?? job.request.agentName } : {}),
-    ...(rest.model === undefined && job.model ? { model: job.model } : {}),
-    ...(rest.title === undefined && job.title ? { title: job.title } : {}),
+    ...inherit("agent", job.agent ?? job.request?.agentName),
+    ...inherit("model", job.model),
+    ...inherit("title", job.title),
     ...(rest.file ? { file: rest.file.map((file) => path.resolve(baseDir, file)) } : {}),
-    ...(rest["prompt-file"] && rest["prompt-file"] !== "-" ? { "prompt-file": path.resolve(baseDir, rest["prompt-file"]) } : {}),
   };
   setCommandName("task");
   return task.run([...toArgv(flags), "--cwd", workspace, "--resume-job", job.id, "--", ...message]);

@@ -3,7 +3,7 @@
 import { commandSchema, parseArgs, workspaceOption } from "./args.mjs";
 import { EXIT, CompanionError, oneLine } from "./errors.mjs";
 import { resolveWorkspace } from "./workspace.mjs";
-import { connect, parseModel, validateModel } from "./opencode-server.mjs";
+import { connect, parseModel, validateAgent, validateModel } from "./opencode-server.mjs";
 import { jobDataPath } from "./state.mjs";
 import { enrichJob, findJob, locateJob } from "./job-control.mjs";
 import { renderResult } from "./render.mjs";
@@ -40,14 +40,17 @@ export async function commandContext(argv, schema) {
 }
 
 /**
- * Connect to OpenCode and reject an unknown model before any job is created.
+ * Connect to OpenCode and reject an unknown model or agent before any job
+ * is created.
  * @param {string} workspace
  * @param {string|undefined} model
+ * @param {{ agent?: string }} [opts]
  */
-export async function connectChecked(workspace, model) {
+export async function connectChecked(workspace, model, { agent } = {}) {
   if (model) parseModel(model);
   const client = await connect({ cwd: workspace });
   if (model) await validateModel(client, model);
+  if (agent) await validateAgent(client, agent);
   return client;
 }
 

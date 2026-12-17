@@ -41,9 +41,9 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 - `--title <text>` names the job in status, the report and notifications. Pass it when the user gives one, or a short label of your own when several jobs run at once. The prompt text itself never appears in status.
 - `--recipe <name>` wraps the prompt in a saved template and sets its default agent and model (explicit `--agent` and `--model` win). Built-in recipes: `tests`, `bugfix`, `refactor`, `docs`; the `recipes` setting adds or replaces recipes. Pass the target as the prompt, for example "the date parser in src/date.js".
 - `--file <path>` (repeatable) attaches a file or folder to the prompt. Paths are relative to `--cwd` and must lie inside the workspace; a file may be at most 2 MiB. Prefer it to pasting file contents into the prompt.
-- `--notify` shows a desktop notification when the job ends (the `notify` setting makes it the default). Use it for long background jobs.
+- `--notify` shows a desktop notification when the job ends, also when it fails before OpenCode starts (the `notify` setting makes it the default). Use it for long background jobs. `review` takes `--notify` and `--title` too.
 
-To continue a finished task with a new message, use `followup` instead of `task` (it keeps the job's session, agent, model and title, and takes the other task options):
+To continue a finished task with a new message, use `followup` instead of `task` (it keeps the job's session, agent, model and title, and takes the other task options; an explicit `--agent` / `--model` or a `--recipe` replaces the inherited agent and model):
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" followup <task-id> --background --prompt-file "<scratchpad>/opencode-followup.md"

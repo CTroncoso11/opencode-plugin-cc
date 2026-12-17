@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { EXIT, CompanionError, usageError } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
-import { isPathInside } from "../lib/fs.mjs";
+import { isPathInside, realPathOrResolved, relativeDisplayPath } from "../lib/fs.mjs";
 import {
   DEFAULT_SOURCES, DEFAULT_TARGET, collectRules, hasBlock, mergeBlock, removeBlock, renderBlock,
 } from "../lib/rules-sync.mjs";
@@ -28,8 +28,10 @@ export async function run(argv) {
   const targetName = String(options.target ?? DEFAULT_TARGET);
   const target = inWorkspace(targetName, "--target");
   const sources = options.source ?? DEFAULT_SOURCES;
-  for (const source of sources) {
-    if (inWorkspace(source, "--source") === target) throw usageError(`--source ${source} is the target file.`);
+  for (const source of options.source ?? []) {
+    if (realPathOrResolved(inWorkspace(source, "--source")) === realPathOrResolved(target)) {
+      throw usageError(`--source ${source} is the target file.`);
+    }
   }
 
   const existing = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : null;
@@ -38,9 +40,9 @@ export async function run(argv) {
   if (options.remove) {
     next = existing === null ? null : removeBlock(existing);
   } else {
-    rules = collectRules(workspace, sources);
+    rules = collectRules(workspace, sources, target);
     if (rules.length === 0) {
-      throw new CompanionError(`No rules found: none of ${sources.join(", ")} exists in ${workspace} or has text.`, EXIT.NOT_FOUND);
+      throw new CompanionError(`No rules found: none of ${sources.join(", ")} exists in ${workspace} with text, apart from the target ${targetName}.`, EXIT.NOT_FOUND);
     }
     next = mergeBlock(existing, renderBlock(rules));
   }
@@ -56,7 +58,7 @@ export async function run(argv) {
   }
 
   const result = {
-    target: path.relative(workspace, target).split(path.sep).join("/"),
+    target: relativeDisplayPath(workspace, target),
     sources: rules.map((rule) => rule.source),
     outcome,
     written: write,

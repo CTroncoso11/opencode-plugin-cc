@@ -133,5 +133,28 @@ export function tailLines(filePath, n = 10) {
  */
 export function isPathInside(root, target) {
   const relative = path.relative(root, target);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+  return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+/**
+ * `file` relative to `root`, with forward slashes, for messages and reports.
+ * @param {string} root
+ * @param {string} file
+ * @returns {string}
+ */
+export function relativeDisplayPath(root, file) {
+  return (path.relative(root, file) || ".").split(path.sep).join("/");
+}
+
+/**
+ * The real path of `file`, or its resolved path when it does not exist.
+ * @param {string} file
+ * @returns {string}
+ */
+export function realPathOrResolved(file) {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return path.resolve(file);
+  }
 }

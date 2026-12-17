@@ -280,6 +280,12 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 A hook that throws fails the job with that error. Hooks for side effects that
 must never fail a job (notify, audit) must catch their own errors.
 
+`onJobFinished(listener)` in `lib/tracked-jobs.mjs` calls `listener(job,
+workspace)` with the stored record each time `runTrackedJob` ends a job, task
+or review: completed, failed at any step (also before the session exists, for
+example when the server is down), or cancelled. Listener errors are ignored.
+Use it for side effects that must see every ending, such as `--notify`.
+
 ## Job record fields
 
 `createJobRecord` starts every new job with these fields
