@@ -5,12 +5,12 @@ import fs from "node:fs";
 import { readPrompt } from "../lib/args.mjs";
 import { EXIT, usageError } from "../lib/errors.mjs";
 import { commandContext, connectChecked, printJobReport, requireJob } from "../lib/cli.mjs";
-import { configuredModel } from "../lib/config.mjs";
+import { getConfig } from "../lib/config.mjs";
+import { escalationChain, routeModel, runRoutedTask } from "../lib/model-routing.mjs";
 import { spawnDetached } from "../lib/process.mjs";
 import { loadState, upsertJob, jobLogPath } from "../lib/state.mjs";
 import { isActiveJob, latestTaskSession } from "../lib/job-control.mjs";
 import { createJobRecord, getClaudeSessionId } from "../lib/tracked-jobs.mjs";
-import { runTask } from "../lib/task-runner.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "../..");
 const COMPANION_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "opencode-companion.mjs");
@@ -33,7 +33,8 @@ export async function run(argv) {
 
   const isWrite = options.agent !== "plan";
   const agentName = options.agent ?? "build";
-  const { model } = configuredModel(options.model, { workspace, command: "task" });
+  const { model, routing } = routeModel(options.model, workspace, "task");
+  if (options.escalate) escalationChain(options.escalate, getConfig(workspace));
   const resumeSessionId = options["resume-job"]
     ? resumableSession(options["resume-job"], workspace)
     : options["resume-last"]
@@ -41,8 +42,8 @@ export async function run(argv) {
       : null;
   await connectChecked(workspace, model);
 
-  const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, flags: options };
-  const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request });
+  const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, profile: routing.profile, flags: options };
+  const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request, routing });
 
   if (options.background) {
     const logFile = jobLogPath(workspace, job.id);
@@ -63,12 +64,8 @@ export async function run(argv) {
     return EXIT.OK;
   }
 
-  try {
-    await runTask(workspace, job.id, request);
-  } catch {
-    // The failure is stored in the job and shown by the report below.
-  }
-  return printJobReport(workspace, job.id);
+  const last = await runRoutedTask(workspace, job.id, request);
+  return printJobReport(workspace, last.jobId);
 }
 
 /**

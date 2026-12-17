@@ -6,6 +6,7 @@ import { isProcessAlive } from "../lib/process.mjs";
 import { jobLogPath } from "../lib/state.mjs";
 import { findJob, isActiveJob } from "../lib/job-control.mjs";
 import { healJobs } from "../lib/auto-heal.mjs";
+import { escalationPending } from "../lib/model-routing.mjs";
 
 export const schema = {
   valueOptions: ["max-wait"],
@@ -23,7 +24,9 @@ export async function run(argv) {
     throw usageError("--max-wait must be a whole number of seconds between 1 and 600.");
   }
 
-  const { job, workspace } = requireJob(ref, cwdWorkspace);
+  const located = requireJob(ref, cwdWorkspace);
+  const { workspace } = located;
+  let { job } = located;
   const startTime = Date.now();
   const deadline = startTime + maxWait * 1000;
   let nextHeal = 0;
@@ -37,7 +40,13 @@ export async function run(argv) {
       current = findJob(workspace, job.id);
       nextHeal = Date.now() + 30_000;
     }
-    if (!isActiveJob(current)) return printJobReport(workspace, job.id);
+    // A failed --escalate job hands over to the job that retries it.
+    const retry = current?.routing?.escalation?.to && findJob(workspace, current.routing.escalation.to);
+    if (retry) {
+      job = retry;
+      continue;
+    }
+    if (!isActiveJob(current) && !escalationPending(current)) return printJobReport(workspace, job.id);
     if (Date.now() >= deadline) break;
     await delay(250);
   }

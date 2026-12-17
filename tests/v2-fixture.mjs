@@ -34,6 +34,7 @@ export async function serveV2(t, {
     time: { created: now, updated: now },
   };
   let polls = 0;
+  let prompts = 0;
   let admitted = false;
   let commandAccepted = false;
   const calls = [];
@@ -75,6 +76,7 @@ export async function serveV2(t, {
     if (path === `/api/session/${sessionID}/prompt`) {
       if (!body.text || body.parts || body.agent || body.model) return json({ error: "invalid prompt" }, 400);
       admitted = true;
+      prompts++;
       await onPrompt(body.text);
       return json({ data: { id: "msg_user", sessionID, time: { created: now }, type: "user", payload: { text: body.text }, delivery: body.delivery ?? "steer" } });
     }
@@ -93,7 +95,7 @@ export async function serveV2(t, {
       return json({ data: active || (admitted && polls < 2) ? { [sessionID]: { type: "running" } } : {} });
     }
     if (path === `/api/session/${sessionID}`) {
-      return json({ data: { ...session, outcome, time: { ...session.time, idle: commandAccepted ? now + 10 : now + 3 } } });
+      return json({ data: { ...session, outcome: typeof outcome === "function" ? outcome(prompts) : outcome, time: { ...session.time, idle: commandAccepted ? now + 10 : now + 3 } } });
     }
     if (path === `/api/session/${sessionID}/context`) {
       if (stall) return; // Deliberately leave this HTTP response open.

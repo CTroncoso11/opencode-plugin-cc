@@ -3,9 +3,10 @@ import process from "node:process";
 import { usageError } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
 import {
-  configuredModel, getConfig, getScopeConfig, parseConfigValue, resolveProfile, setConfigValue,
+  configuredModel, getConfig, getScopeConfig, parseConfigValue, resolveProfile, setConfigValue, settingSchema,
   GLOBAL_SCOPE, MODEL_ENV,
 } from "../lib/config.mjs";
+import { renderRouting, routingTable } from "../lib/model-routing.mjs";
 import { isServerRunning, discoverServer, connect, parseModel, validateModel } from "../lib/opencode-server.mjs";
 import { stateRoot } from "../lib/state.mjs";
 
@@ -28,11 +29,15 @@ export async function run(argv) {
   if (!SCOPES.has(scopeName)) throw usageError(`Unsupported --scope "${scopeName}". Use global or workspace.`);
   const scope = scopeName === "workspace" ? workspace : GLOBAL_SCOPE;
 
-  if (options["set-model"] !== undefined) {
-    const ref = String(options["set-model"]);
-    const { model } = resolveProfile(ref, getConfig(scope === GLOBAL_SCOPE ? undefined : workspace).profiles);
+  const visibleProfiles = () => getConfig(scope === GLOBAL_SCOPE ? undefined : workspace).profiles;
+  const checkModel = async (ref) => {
+    const { model } = resolveProfile(ref, visibleProfiles());
     parseModel(model);
     if (await isServerRunning()) await validateModel(await connect({ start: false, cwd: workspace }), model);
+  };
+  if (options["set-model"] !== undefined) {
+    const ref = String(options["set-model"]);
+    await checkModel(ref);
     setConfigValue(scope, "defaultModel", ref);
   } else if (options["unset-model"]) {
     setConfigValue(scope, "defaultModel", undefined);
@@ -41,7 +46,12 @@ export async function run(argv) {
     const eq = raw.indexOf("=");
     if (eq < 1) throw usageError("--set needs <setting>=<value>, for example --set budgets.dailyUSD=5.");
     const key = raw.slice(0, eq);
-    setConfigValue(scope, key, parseConfigValue(key, raw.slice(eq + 1)));
+    const value = parseConfigValue(key, raw.slice(eq + 1));
+    const { type } = settingSchema(key);
+    if ((type === "model" || type === "modelId") && typeof value === "string" && (value.includes("/") || Object.hasOwn(visibleProfiles(), value))) {
+      await checkModel(value);
+    }
+    setConfigValue(scope, key, value);
   } else if (options.unset !== undefined) {
     setConfigValue(scope, String(options.unset), undefined);
   }
@@ -79,6 +89,7 @@ export async function run(argv) {
     permissions: "session-scoped; global config unchanged",
     server: { url: serverUrl, reachable: serverReachable },
     settings: getConfig(workspace),
+    routing: routingTable(workspace),
     overrides: { global: getScopeConfig(GLOBAL_SCOPE), workspace: getScopeConfig(workspace) },
   };
 
@@ -97,6 +108,7 @@ export async function run(argv) {
   for (const r of envRows) {
     console.log(`- ${r.name} = ${r.value} [${r.source}] — ${r.description}`);
   }
+  console.log(`\n${renderRouting(workspace).join("\n")}`);
   for (const [label, values] of [["Global settings", out.overrides.global], ["Workspace settings", out.overrides.workspace]]) {
     if (Object.keys(values).length === 0) continue;
     console.log(`\n### ${label}\n`);

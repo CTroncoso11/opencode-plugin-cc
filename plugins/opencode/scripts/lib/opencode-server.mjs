@@ -165,6 +165,7 @@ export function createClient(baseUrl, opts = {}) {
     listAgents: () => native.agent.list({ location }, requestOptions()),
     listProviders: () => native.provider.list({ location }, requestOptions()),
     listModels: () => native.model.list({ location }, { signal: AbortSignal.timeout(10_000) }),
+    defaultModel: async () => (await native.model.default({ location }, { signal: AbortSignal.timeout(10_000) })).data,
     vcsBase: async () => (await native.vcs.base({ location }, requestOptions())).data,
     vcsStatus: async () => (await native.vcs.status({ location }, requestOptions())).data ?? [],
 

@@ -113,6 +113,10 @@ extendOptions("task", {
 });
 ```
 
+`optionalValueOptions` are flags that are `true` alone and take a value only as
+`--key=value` (for example `--escalate` and `--escalate=cheap,smart`), so they
+never take the next word of the prompt.
+
 `task` saves every parsed option in the job's request as `request.flags`. A
 background worker reads the request from the job record, so hooks see the same
 flags in both modes as `ctx.options.flags`.
@@ -166,6 +170,12 @@ API:
   (`model` undefined). Each step may be a profile name. `source` is
   `"--model"`, `"OPENCODE_PLUGIN_MODEL"`, `"config commandModels.<command>"`,
   `"config"` or `"agent default"`.
+
+`lib/model-routing.mjs` builds on it: `routeModel(explicit, workspace, command)`
+returns `{ model, routing }` for a job record, and `routingTable(workspace)`
+lists the model of every command. Use `routeModel(undefined, workspace,
+"verify")` for the model of `--verify` retries. `runRoutedTask` wraps `runTask`
+for `task` and its worker and handles `--escalate`.
 
 The 2.x `model` key in `config.json` is read as `defaultModel` and moved there
 on the next global write.
@@ -295,6 +305,7 @@ records without the fields.
 | `parentJobId` | string or null | `followup`, `fanout`, `best-of`, escalation |
 | `recipe` | string or null | `--recipe` |
 | `files` | list of paths | `--file` |
+| `routing` | `{ profile, source, from?, root?, escalation? }` or absent | `lib/model-routing.mjs` (task, review, `--escalate`) |
 
 `status --json` (`toJobView`) has a fixed key list that a test checks. Adding a
 key there is a schema change: bump `STATUS_SCHEMA_VERSION` in

@@ -1,6 +1,6 @@
 ---
 description: Run an OpenCode code review against local git state
-argument-hint: '[--wait|--background] [--base <ref>] [--scope auto|working-tree|branch] [--model <provider/model>]'
+argument-hint: '[--wait|--background] [--base <ref>] [--scope auto|working-tree|branch] [--model <provider/model|profile>]'
 disable-model-invocation: true
 allowed-tools: Read, Glob, Grep, Bash(sh:*), Bash(git:*), AskUserQuestion
 ---

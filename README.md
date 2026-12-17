@@ -156,11 +156,13 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | Command | Purpose |
 | --- | --- |
 | `/opencode:review` | OpenCode's built-in `/review`; supports `--base <ref>`, `--scope` and `--model` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background` |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background` |
 | `/opencode:status` | Running/recent jobs for the current repository |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
 | `/opencode:setup` | Check installation/service/providers and toggle the review gate |
+| `/opencode:models` | Models with price, context size and variants, and the profiles and commands that use them |
+| `/opencode:config` | Show or change settings: default model, profiles, per-command models, escalation, limits |
 
 Model references use `provider/model`, `provider/model#variant` or the name of a
 profile saved with `companion config --set profiles.<name>=<provider/model>`. The
@@ -171,6 +173,34 @@ finally the model configured for the agent in OpenCode. The model is checked aga
 created; an unknown provider, model or variant fails with exit code 3. The
 report shows the model and agent OpenCode really used. Resuming reuses the same
 OpenCode session.
+
+### Model profiles and escalation
+
+Profiles give short names to models, so `--model cheap` or a setting can name a
+profile instead of a full model id. Each command (`task`, `review`, `gate` for
+the stop review gate, `verify` for verification retries) can have its own
+default in `commandModels`:
+
+```bash
+companion config --set profiles.cheap=deepseek/deepseek-flash
+companion config --set profiles.smart=deepseek/deepseek-v4-pro#high
+companion config --set commandModels.review=smart
+companion config --set escalate=cheap,smart
+```
+
+`companion config` shows the model each command uses and why;
+`companion models` (or `/opencode:models`) lists the models with their prices
+per 1M tokens and context sizes. Add `--scope workspace` to save a setting for
+one repository only.
+
+`task --escalate` retries a failed task with the next profile in the `escalate`
+list (or the list in `--escalate=cheap,smart`). The retry is a new job that
+resumes the same OpenCode session, tells the model what failed (including a
+failed `--verify` output) and repeats the original task. It continues until a
+run succeeds or the list ends. A cancelled job, a job stopped by a budget or
+limit, and a run that never reached OpenCode are not retried. The report's
+`### Model Routing` section links the attempts, and `wait-and-result` on the
+first job ID waits for the last attempt.
 
 Claude prepares the delegation prompt with the context needed for the request,
 referencing existing artifacts by path or URL and including conversation-only
@@ -248,7 +278,8 @@ Fix the failing test in tests/calc.test.mjs. Run the test suite before you finis
 | Control | Meaning |
 | --- | --- |
 | `--cwd <absolute folder>` (or a line `cwd: <folder>`) | Required. The agent fails at once without it; it never guesses |
-| `--model <provider/model>` | Optional. Without it the companion default applies (see below) |
+| `--model <provider/model>` | Optional, also a profile name. Without it the companion default applies (see below) |
+| `--escalate` or `--escalate=<profiles>` | Optional. Retry a failed run with the next profile |
 | `--agent build` or `--agent plan` | Worker only; the investigator is always `plan` |
 | `--resume` | Continue the latest OpenCode task session in that folder |
 | `--resume-job <task-id>` | Continue the session of one named task (safe with parallel workers) |

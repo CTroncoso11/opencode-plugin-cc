@@ -12,6 +12,7 @@ import { resolveWorkspace } from "./lib/workspace.mjs";
 import { loadState } from "./lib/state.mjs";
 import { isActiveJob } from "./lib/job-control.mjs";
 import { isServerRunning, connect, extractResponseText } from "./lib/opencode-server.mjs";
+import { configuredModel } from "./lib/config.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "..");
 
@@ -86,6 +87,7 @@ async function main() {
     const session = await client.createSession({ title: "Stop Review Gate", readOnly: true, allowShell: true });
     const response = await client.sendPrompt(session.id, buildStopReviewPrompt(input), {
       agent: "plan",
+      model: configuredModel(undefined, { workspace, command: "gate" }).model,
       allowShell: true,
     });
     const verdict = parseStopReviewOutput(extractResponseText(response));

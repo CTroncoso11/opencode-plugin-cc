@@ -35,6 +35,8 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task-resume-candidate --cwd "<repo>" -
 If `available: true`, ask once whether to continue the current OpenCode session (`--resume`) or start a new one (`--fresh`). Recommend continue for follow-ups, otherwise new. If unavailable, proceed.
 
 - Pass explicit `--model` and `--agent` selections; otherwise leave them unset. `--model` takes `provider/model[#variant]` or a saved profile name. Without `--model` the companion uses `OPENCODE_PLUGIN_MODEL`, then the `commandModels` setting for the command, then the default saved with `config --set-model`, then the agent's configured model. A bad model id fails at once with exit code 3 and names the bad part.
+- `--escalate` retries a failed task (also one whose `--verify` failed) with the next profile in the `escalate` setting; `--escalate=cheap,smart` gives the list for one call. The retry resumes the same OpenCode session with a note about the failure and the original task. It is not used after a cancel or a budget or limit stop. Pass it only when the user asks for it or a saved workflow uses it.
+- `models` lists the models with price and context size; `config` shows and saves the default model, `profiles`, `commandModels` (`task`, `review`, `gate`, `verify`) and `escalate`. Use them to answer questions about which model runs; do not change settings unless the user asks.
 - Map `--resume` to `--resume-last`. Pass `--resume-job <task-id>` unchanged; it continues that one task's session. For `--fresh`, omit both.
 - Writable work is the default (`build` agent). For read-only work, select `--agent plan` (the companion enforces read-only permissions for this selection). Resolve a conflicting explicit agent selection with the user before dispatch.
 - Foreground (`--wait`) is the default. `--background` selects a Claude background Bash waiter, not a Claude subagent.
@@ -61,6 +63,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 4
 
 - Exit 0: the job completed. Return stdout verbatim; it starts with `## Job:`.
 - Exit 1 with a `## Job:` report on stdout: the job failed or was cancelled. Return the report verbatim; stderr has the reason on one line.
+- With `--escalate`, keep waiting on the first task ID: `wait-and-result` follows the retry jobs and prints the report of the last attempt.
 - Exit 2: the job is still running (stdout is one JSON line with `status`, `elapsed`, `task_id`, `workspace`, `log_file`); wait again using the same task ID.
 - Exit 3 (bad arguments) or 4 (job not found), or no report: report `ERROR: companion dispatch failed (<stderr line>)`.
 - After 20 timeouts: report the task ID and that waiting timed out; the OpenCode job may still be running. Offer `/opencode:status`, `/opencode:result`, or `/opencode:cancel` rather than dispatching a duplicate job.
