@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 import { cli, serveV2 } from "./v2-fixture.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 
 const TRICKY_PROMPT = [
   `Line 1: "double" and 'single' quotes, $HOME and \`backticks\``,
@@ -17,18 +16,6 @@ const JOB_VIEW_KEYS = [
   "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage",
   "logFile", "progressPreview", "breadcrumb",
 ];
-
-async function gitRepo(t) {
-  const dir = createTmpDir("opencode-repo");
-  t.after(() => cleanupTmpDir(dir));
-  for (const args of [["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "T"], ["config", "core.autocrlf", "false"]]) {
-    await runCommand("git", args, { cwd: dir });
-  }
-  fs.writeFileSync(path.join(dir, "README.md"), "# repo\n");
-  await runCommand("git", ["add", "."], { cwd: dir });
-  await runCommand("git", ["commit", "-q", "-m", "init"], { cwd: dir });
-  return fs.realpathSync(dir);
-}
 
 function sessionCalls(calls, suffix) {
   return calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith(suffix));
@@ -97,7 +84,7 @@ test("multi-line prompts with shell characters arrive intact from --prompt-file,
 });
 
 test("--cwd picks the workspace and status/result/wait find a job by ID from any folder", async (t) => {
-  const repo = await gitRepo(t);
+  const repo = await createGitRepo(t);
   fs.writeFileSync(path.join(repo, "dirty-before.txt"), "not ours\n");
   const { baseUrl } = await serveV2(t, {
     onPrompt: () => fs.writeFileSync(path.join(repo, "made-by-opencode.txt"), "one\ntwo\n"),

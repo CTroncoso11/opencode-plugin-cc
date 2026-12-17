@@ -24,6 +24,9 @@ export const COMMANDS = {
   doctor: await import("./doctor.mjs"),
   config: await import("./config.mjs"),
   // v3 commands (alphabetical)
+  apply: await import("./apply.mjs"),
+  discard: await import("./discard.mjs"),
+  undo: await import("./undo.mjs"),
 };
 
 /**

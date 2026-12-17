@@ -11,6 +11,7 @@ import { loadState, upsertJob, jobLogPath } from "../lib/state.mjs";
 import { isActiveJob, latestTaskSession } from "../lib/job-control.mjs";
 import { createJobRecord, getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { runTask } from "../lib/task-runner.mjs";
+import { taskIsolation } from "../lib/isolation.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "../..");
 const COMPANION_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "opencode-companion.mjs");
@@ -42,7 +43,8 @@ export async function run(argv) {
   await connectChecked(workspace, model);
 
   const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, flags: options };
-  const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request });
+  const isolation = await taskIsolation(workspace, { isolate: options.isolate === true, resumeSessionId });
+  const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request, ...isolation });
 
   if (options.background) {
     const logFile = jobLogPath(workspace, job.id);
