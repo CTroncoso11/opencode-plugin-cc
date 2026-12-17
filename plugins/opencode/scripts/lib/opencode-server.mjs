@@ -2,9 +2,9 @@
 // the released client owns endpoint names, envelopes and event decoding.
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import { setTimeout as delay } from "node:timers/promises";
 import { usageError } from "./errors.mjs";
 import { opencodeServiceCommand } from "./process.mjs";
+import { watchSession } from "./session-events.mjs";
 
 const REQUEST_TIMEOUT_MS = Number(process.env.OPENCODE_REQUEST_TIMEOUT_MS) || 1_800_000;
 const PROMPT_TIMEOUT_MS = Number(process.env.OPENCODE_PROMPT_TIMEOUT_MS) || 14_400_000;
@@ -20,28 +20,40 @@ function explicitEndpoint() {
   };
 }
 
+const isV2 = (version) => version.startsWith("2.");
+
 export async function discoverServer() {
-  return explicitEndpoint() ?? await Service.discover({ version: (v) => v.startsWith("2.") });
+  return explicitEndpoint() ?? await Service.discover({ version: isV2 });
+}
+
+/**
+ * The version of the OpenCode server, whatever its major release, so a
+ * server the plugin cannot use can still be reported.
+ * @param {{ anyVersion?: boolean }} [options] - false finds only V2 servers
+ * @returns {Promise<string|null>} null when no server answers
+ */
+export async function serverVersion({ anyVersion = true } = {}) {
+  try {
+    const endpoint = explicitEndpoint() ?? await Service.discover({ version: anyVersion ? () => true : isV2 });
+    if (!endpoint) return null;
+    return (await createClient(endpoint.url, { headers: Service.headers(endpoint) }).health()).version ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function isServerRunning() {
-  try {
-    const endpoint = await discoverServer();
-    if (!endpoint) return false;
-    const info = await createClient(endpoint.url, { headers: Service.headers(endpoint) }).health();
-    return info.version.startsWith("2.");
-  } catch {
-    return false;
-  }
+  const version = await serverVersion({ anyVersion: false });
+  return !!version && isV2(version);
 }
 
 export async function ensureServer() {
   const endpoint = explicitEndpoint() ?? await Service.ensure({
-    version: (v) => v.startsWith("2."),
+    version: isV2,
     command: opencodeServiceCommand(),
   });
   const info = await createClient(endpoint.url, { headers: Service.headers(endpoint) }).health();
-  if (!info.version.startsWith("2.")) {
+  if (!isV2(info.version)) {
     throw new Error(`OpenCode V2 is required (server reports ${info.version}).`);
   }
   return endpoint;
@@ -156,7 +168,7 @@ export function createClient(baseUrl, opts = {}) {
     }, requestOptions()),
     getSession: (sessionID) => native.session.get({ sessionID }, requestOptions()),
     abortSession: (sessionID) => native.session.interrupt({ sessionID, resume: false }, { signal: AbortSignal.timeout(10_000) }),
-    getSessionDiff: (sessionID) => native.session.diff({ sessionID }, requestOptions()),
+    getSessionDiff: (sessionID, range = {}) => native.session.diff({ sessionID, ...range }, requestOptions()),
     // A cursor carries its page order; the server rejects a cursor with an order.
     getMessagePage: (sessionID, options = {}) => native.message.list({
       sessionID, ...(options.cursor ? {} : { order: "desc" }), ...options,
@@ -167,6 +179,8 @@ export function createClient(baseUrl, opts = {}) {
     listModels: () => native.model.list({ location }, { signal: AbortSignal.timeout(10_000) }),
     vcsBase: async () => (await native.vcs.base({ location }, requestOptions())).data,
     vcsStatus: async () => (await native.vcs.status({ location }, requestOptions())).data ?? [],
+    listJobs: (sessionID) => native.experimental.job.list({ sessionID, descendants: true }, { signal: AbortSignal.timeout(10_000) }),
+    subscribeEvents: (options = {}) => native.event.subscribe(options),
 
     // Only an idle SESSION completes a job. A completed assistant tool-call
     // message is an intermediate step, not a terminal result in V2.
@@ -227,9 +241,11 @@ export function createClient(baseUrl, opts = {}) {
     },
 
     // `signal` stops the wait early; `onProgress` sees every non-terminal poll.
+    // Session events wake the loop at once; polling stays as the fallback.
     waitForSession: async (sessionID, startedAt, { signal: stop, onProgress } = {}) => {
       const timeout = AbortSignal.timeout(PROMPT_TIMEOUT_MS);
       const signal = stop ? AbortSignal.any([timeout, stop]) : timeout;
+      const events = watchSession(client, sessionID, { signal });
       try {
         while (true) {
           signal.throwIfAborted();
@@ -245,11 +261,13 @@ export function createClient(baseUrl, opts = {}) {
           if (pending.length) {
             throw new Error(`OpenCode needs permission for ${pending[0].action}: ${pending[0].resources.join(", ")}. Configure a narrow allow rule and retry; no global permissions were changed.`);
           }
-          await delay(POLL_MS, undefined, { signal });
+          await events.next(POLL_MS, signal);
         }
       } catch (error) {
         await client.abortSession(sessionID).catch(() => {});
         throw stop?.aborted ? stop.reason : error;
+      } finally {
+        events.close();
       }
     },
 

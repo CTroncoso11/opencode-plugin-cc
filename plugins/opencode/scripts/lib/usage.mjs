@@ -39,13 +39,13 @@ export function sumUsage(messages) {
 }
 
 /**
- * Usage of a session's messages created at or after `sinceMs`, newest page first.
+ * A session's messages created at or after `sinceMs`, newest page first.
  * @param {{ getMessagePage: (sessionID: string, options: object) => Promise<{ data: object[], cursor?: { next?: string|null } }> }} client
  * @param {string} sessionID
- * @param {number} [sinceMs] - epoch ms on the server clock; 0 counts the whole session
- * @returns {Promise<SessionUsage>}
+ * @param {number} [sinceMs] - epoch ms on the server clock; 0 reads the whole session
+ * @returns {Promise<object[]>}
  */
-export async function usageForSession(client, sessionID, sinceMs = 0) {
+export async function sessionMessages(client, sessionID, sinceMs = 0) {
   const messages = [];
   let cursor;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -55,5 +55,16 @@ export async function usageForSession(client, sessionID, sinceMs = 0) {
     cursor = next?.next;
     if (!cursor || recent.length < data.length || data.length === 0) break;
   }
-  return sumUsage(messages);
+  return messages;
+}
+
+/**
+ * Usage of a session's messages created at or after `sinceMs`.
+ * @param {Parameters<typeof sessionMessages>[0]} client
+ * @param {string} sessionID
+ * @param {number} [sinceMs] - epoch ms on the server clock; 0 counts the whole session
+ * @returns {Promise<SessionUsage>}
+ */
+export async function usageForSession(client, sessionID, sinceMs = 0) {
+  return sumUsage(await sessionMessages(client, sessionID, sinceMs));
 }

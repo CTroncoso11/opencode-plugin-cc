@@ -34,4 +34,6 @@ If OpenCode is already installed:
 Output rules:
 - Present the final setup output to the user.
 - If installation was skipped, present the original setup output.
-- If OpenCode is installed but no provider is configured, guide the user to open OpenCode and run `/connect` to sign in.
+- If `providersError` is set, the server is down, cannot be reached, or did not answer the provider list (after one retry); show the error and suggest starting OpenCode (`opencode service start`) or running `doctor`. Do not suggest `/connect` in this case.
+- Only if the server is running, `providersError` is null and `providers` is empty, guide the user to open OpenCode and run `/connect` to sign in.
+- If `versionWarning` is set, show it: the OpenCode server is newer than the bundled client, so tell the user to update the plugin. A newer major server cannot be used at all.

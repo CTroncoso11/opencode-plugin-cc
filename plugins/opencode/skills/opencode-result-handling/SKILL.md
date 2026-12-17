@@ -8,7 +8,7 @@ user-invocable: false
 
 ## Returning Results
 
-Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted). Then come the output or the error, and the diff stat when files changed. The report is not a full session trace.
+Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted; outside git, from OpenCode's session diff over the job's own prompts, or the files its write tools changed). Then come the output or the error, the diff stat when files changed, and `### OpenCode Background Jobs` when the session started shells or subagents that run on their own (`ended` means OpenCode no longer lists the job). The report is not a full session trace.
 
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
@@ -28,7 +28,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 
 A job ID is found from any folder, so `--cwd` is not needed with an ID. Without an ID, pass `--cwd "<repo>"` to list that workspace's jobs (`--all` includes other Claude sessions).
 
-The JSON shape is stable (`schemaVersion: 1`):
+The JSON shape is stable (`schemaVersion: 2`):
 
 - `status <id> --json` prints `{ schemaVersion, workspaceRoot, job }`. When no job matches it prints `{ schemaVersion, workspaceRoot, job: null, error: "not_found" | "ambiguous" }` and exits 4.
 - `status --json` prints `{ schemaVersion, workspaceRoot, running: Job[], latestFinished: Job | null, recent: Job[] }`.
@@ -50,6 +50,8 @@ Every `Job` has all of these keys; unknown values are `null`:
 | `logFile` | The job's progress log |
 | `progressPreview` | Last log lines of an active job |
 | `breadcrumb` | Last tool call or text of a running OpenCode session |
+| `progress` | Task progress, measured at most every 2 s while it runs: `{ updatedAt, steps, tool, files, tokens: { input, output, reasoning, cacheRead, cacheWrite }, costUSD }`; `files` are the files its write tools touched. When the task ends it holds the final totals (`files` from `filesChanged`, `tool` null), or is `null` when they cannot be measured; any value may be `null` |
+| `backgroundJobs` | The session's OpenCode background jobs: `[{ id, kind, status, title, startedAt, completedAt, message }]`; `status` is `running`, `completed`, `error`, `cancelled` or `ended` (no longer listed) |
 
 The prompt text is never part of the status output.
 

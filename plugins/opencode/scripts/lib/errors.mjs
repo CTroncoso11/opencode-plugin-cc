@@ -36,3 +36,16 @@ export function usageError(message) {
 export function oneLine(message) {
   return String(message ?? "").replace(/\s*[\r\n]+\s*/g, " ").trim();
 }
+
+/**
+ * A readable message for any thrown value, including OpenCode API errors
+ * that carry a tag or an `error` field but no message.
+ * @param {unknown} error
+ * @returns {string}
+ */
+export function errorText(error) {
+  const err = /** @type {{ name?: string, message?: string, error?: unknown }} */ (error ?? {});
+  const text = err.message || (typeof err.error === "string" ? err.error : "");
+  const tag = err.name && err.name !== "Error" ? err.name : "";
+  return [tag, text].filter(Boolean).join(": ") || String(error);
+}

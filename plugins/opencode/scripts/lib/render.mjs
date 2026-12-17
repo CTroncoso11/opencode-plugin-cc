@@ -1,5 +1,11 @@
 // Output rendering for the OpenCode companion.
 
+import { describeBackgroundJobs, describeProgress, hasRunningBackgroundJobs } from "./progress.mjs";
+
+function backgroundJobLines(jobs) {
+  return describeBackgroundJobs(jobs).map((line) => `  Background: ${line}`);
+}
+
 /**
  * Render a status snapshot as human-readable text.
  * @param {{ running: object[], latestFinished: object|null, recent: object[] }} snapshot
@@ -16,6 +22,9 @@ export function renderStatus(snapshot) {
       if (!job.breadcrumb && job.progressPreview) {
         lines.push(`  > ${job.progressPreview.split("\n").join("\n  > ")}`);
       }
+      const progress = describeProgress(job.progress);
+      if (progress) lines.push(`  Progress: ${progress}`);
+      lines.push(...backgroundJobLines(job.backgroundJobs));
     }
     lines.push("");
   }
@@ -27,6 +36,7 @@ export function renderStatus(snapshot) {
     if (j.errorMessage) {
       lines.push(`  Error: ${j.errorMessage}`);
     }
+    if (hasRunningBackgroundJobs(j.backgroundJobs)) lines.push(...backgroundJobLines(j.backgroundJobs));
     lines.push("");
   }
 
@@ -171,8 +181,16 @@ export function renderSetup(status) {
   if (status.serverRunning !== undefined) {
     lines.push(`- **Server Running**: ${status.serverRunning ? "Yes" : "No"}`);
   }
+  if (status.serverVersion) {
+    lines.push(`- **Server Version**: ${status.serverVersion} (bundled client ${status.clientVersion ?? "unknown"})`);
+  }
+  if (status.versionWarning) {
+    lines.push(`- **Warning**: ${status.versionWarning}`);
+  }
   if (status.providers?.length > 0) {
     lines.push(`- **Configured Providers**: ${status.providers.join(", ")}`);
+  } else if (status.providersError) {
+    lines.push(`- **Providers**: Could not list providers: ${status.providersError}`);
   } else if (status.installed) {
     lines.push(`- **Providers**: None configured. Open OpenCode and run \`/connect\` to sign in.`);
   }

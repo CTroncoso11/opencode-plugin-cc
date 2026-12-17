@@ -5,8 +5,9 @@ import { buildStatusSnapshot, enrichJob, findJob, locateJob, isActiveJob, toJobV
 import { getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { renderStatus } from "../lib/render.mjs";
 import { healJobs, addBreadcrumbs } from "../lib/auto-heal.mjs";
+import { hasRunningBackgroundJobs, refreshBackgroundJobs } from "../lib/progress.mjs";
 
-const STATUS_SCHEMA_VERSION = 1;
+const STATUS_SCHEMA_VERSION = 2;
 
 export const schema = { booleanOptions: ["json", "all"] };
 
@@ -30,6 +31,7 @@ export async function run(argv) {
     await healJobs(workspace, [located.job]);
     const job = toJobView(enrichJob(findJob(workspace, located.job.id) ?? located.job, workspace), workspace);
     if (isActiveJob(job)) await addBreadcrumbs([job], workspace);
+    await refreshBackgroundJobs(workspace, [job]);
     if (wantJson) {
       console.log(JSON.stringify({ schemaVersion: STATUS_SCHEMA_VERSION, workspaceRoot: workspace, job }));
     } else {
@@ -44,7 +46,12 @@ export async function run(argv) {
   // --all shows every Claude session's jobs; otherwise only this session's.
   const sessionFilter = options.all ? undefined : getClaudeSessionId();
   const snapshot = buildStatusSnapshot(loadState(workspace).jobs ?? [], workspace, { sessionId: sessionFilter });
-  await addBreadcrumbs(snapshot.running, workspace);
+  const latest = snapshot.latestFinished;
+  const stillWorking = hasRunningBackgroundJobs(latest?.backgroundJobs) ? [latest] : [];
+  await Promise.all([
+    addBreadcrumbs(snapshot.running, workspace),
+    refreshBackgroundJobs(workspace, [...snapshot.running, ...stillWorking]),
+  ]);
 
   if (wantJson) {
     const view = (job) => toJobView(job, workspace);

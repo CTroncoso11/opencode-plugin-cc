@@ -5,7 +5,8 @@ import fs from "node:fs";
 import { EXIT } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
 import { resolveOpencodeBinary, getOpencodeVersion, runCommand } from "../lib/process.mjs";
-import { isServerRunning, discoverServer } from "../lib/opencode-server.mjs";
+import { isServerRunning, discoverServer, serverVersion } from "../lib/opencode-server.mjs";
+import { compareServerVersion } from "../lib/version-check.mjs";
 import { loadState, stateRoot } from "../lib/state.mjs";
 import { getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { autoHealJobs, healableJobs } from "../lib/auto-heal.mjs";
@@ -39,10 +40,19 @@ export async function run(argv) {
 
   const endpoint = await discoverServer().catch(() => undefined);
   const serverUrl = endpoint?.url || "(not discovered)";
-  if (await isServerRunning()) {
+  const running = await isServerRunning();
+  const compat = compareServerVersion(await serverVersion({ anyVersion: !running }));
+  if (running) {
     push("opencode-server", "PASS", `${serverUrl} reachable`, null);
+  } else if (compat.serverVersion) {
+    push("opencode-server", "WARN", `OpenCode ${compat.serverVersion} answers, but the plugin needs an OpenCode 2.x server`, "Run an OpenCode 2.x server, or update the plugin.");
   } else {
     push("opencode-server", "WARN", `${serverUrl} not reachable`, "Start OpenCode or run: opencode service start");
+  }
+  if (compat.warning) {
+    push("opencode-client", "WARN", compat.warning, "Update the plugin.");
+  } else if (compat.serverVersion) {
+    push("opencode-client", "PASS", `server ${compat.serverVersion}, bundled client ${compat.clientVersion ?? "unknown"}`, null);
   }
 
   const envData = process.env.CLAUDE_PLUGIN_DATA;
