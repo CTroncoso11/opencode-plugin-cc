@@ -14,7 +14,18 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Agent|Task",
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*run.sh*)",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" cross-review-hook.mjs PostToolUse",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
         "hooks": [
           {
             "type": "command",

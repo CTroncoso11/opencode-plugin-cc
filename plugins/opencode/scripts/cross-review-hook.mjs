@@ -10,7 +10,8 @@ import fs from "node:fs";
 import process from "node:process";
 
 const event = process.argv[2];
-const COMPANION_CALL = /run\.sh|opencode-companion/;
+const COMPANION_CALL = /(?:opencode[^\s"'`]*|CLAUDE_PLUGIN_ROOT\}?)[\\/]scripts[\\/]run\.sh\b|opencode-companion\.mjs/;
+const MSYS_DRIVE = /^\/([a-zA-Z])(?:\/|$)/;
 const CWD_ARGUMENT = /(?:--cwd|--workspace)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|`([^`]+)`|(\S+))|^\s*cwd:\s*(.+?)\s*$/gm;
 
 function readHookInput() {
@@ -31,12 +32,18 @@ export function isCompanionCall(input) {
 
 /**
  * Folders named with --cwd / --workspace (or a `cwd:` line) in a tool call.
+ * On Windows a Git Bash path such as /d/repo becomes D:/repo, as Git Bash
+ * converts it for the companion.
  * @param {object} toolInput
+ * @param {{ windows?: boolean }} [opts]
  * @returns {string[]}
  */
-export function cwdArguments(toolInput = {}) {
+export function cwdArguments(toolInput = {}, { windows = process.platform === "win32" } = {}) {
   const text = [toolInput.command, toolInput.prompt].filter((value) => typeof value === "string").join("\n");
-  return [...text.matchAll(CWD_ARGUMENT)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).replace(/\\/g, "/"));
+  return [...text.matchAll(CWD_ARGUMENT)].map((m) => {
+    const folder = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).replace(/\\/g, "/");
+    return windows ? folder.replace(MSYS_DRIVE, (_, drive) => `${drive.toUpperCase()}:/`) : folder;
+  });
 }
 
 async function main() {
