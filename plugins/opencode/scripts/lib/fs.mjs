@@ -124,3 +124,14 @@ export function tailLines(filePath, n = 10) {
     return [];
   }
 }
+
+/**
+ * Whether `target` is `root` or lies inside it.
+ * @param {string} root
+ * @param {string} target
+ * @returns {boolean}
+ */
+export function isPathInside(root, target) {
+  const relative = path.relative(root, target);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}

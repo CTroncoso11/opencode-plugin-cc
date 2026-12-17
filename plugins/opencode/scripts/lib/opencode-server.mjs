@@ -5,6 +5,7 @@ import { Service } from "@opencode/client/service";
 import { setTimeout as delay } from "node:timers/promises";
 import { usageError } from "./errors.mjs";
 import { opencodeServiceCommand } from "./process.mjs";
+import { promptFiles } from "./attachments.mjs";
 
 const REQUEST_TIMEOUT_MS = Number(process.env.OPENCODE_REQUEST_TIMEOUT_MS) || 1_800_000;
 const PROMPT_TIMEOUT_MS = Number(process.env.OPENCODE_PROMPT_TIMEOUT_MS) || 14_400_000;
@@ -213,7 +214,8 @@ export function createClient(baseUrl, opts = {}) {
       await client.prepareSession(sessionID, options);
       // Keep default steering delivery so the task is consumed alongside any
       // pending Plan reminder, rather than leaving only the reminder runnable.
-      return native.session.prompt({ sessionID, text }, requestOptions());
+      const files = options.files?.length ? { files: promptFiles(options.files) } : {};
+      return native.session.prompt({ sessionID, text, ...files }, requestOptions());
     },
 
     // session.command returns 204. The built-in command admits its own prompt

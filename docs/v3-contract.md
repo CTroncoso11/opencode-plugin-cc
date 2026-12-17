@@ -81,7 +81,9 @@ Add one line to `scripts/commands/index.mjs`, in alphabetical order inside the
   the exit code (0 completed, 1 failed or cancelled).
 - `schema.listOptions` are repeatable: `--file a --file b` gives
   `options.file = ["a", "b"]`. `schema.validators` is an optional list of
-  `(options, positional) => void` functions that may throw `usageError`.
+  `(options, positional, workspace) => void` functions that may throw
+  `usageError`. They run after the workspace is resolved and may fill in
+  options (for example defaults from a recipe).
 
 ### Extension folders
 
@@ -96,7 +98,7 @@ files.
 
 `extendOptions(command, { valueOptions, booleanOptions, listOptions, validate })`
 from `lib/args.mjs` adds flags to a subcommand without editing its schema.
-`validate(options, positional)` runs after parsing; throw `usageError` to reject.
+`validate(options, positional, workspace)` runs after parsing and after the workspace is resolved; throw `usageError` to reject.
 
 ```js
 // lib/job-hooks/budget.mjs
@@ -268,6 +270,7 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 | `sessionId` | the OpenCode session |
 | `options` | the task request: `taskText`, `agentName`, `isWrite`, `model`, `resumeSessionId`, `flags` |
 | `prompt` | the text that will be sent |
+| `files` | absolute paths attached to the prompt (`--file`); `onBeforePrompt` may add to it |
 | `signal` | an `AbortSignal`, aborted by `abort` |
 | `stopReason` | set by `abort` |
 | `abort(reason)` | stops the run: saves `job.stopReason`, interrupts the session, and the job fails with `reason` as its error. The first reason wins. |

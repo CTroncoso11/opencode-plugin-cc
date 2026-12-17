@@ -26,15 +26,16 @@ export function commandName() {
 
 /**
  * Parse a subcommand's arguments, including options added with
- * extendOptions, and resolve its workspace.
+ * extendOptions, and resolve its workspace. Validators run after the
+ * workspace is known and receive it as their third argument.
  * @param {string[]} argv
  * @param {import("./args.mjs").OptionSchema} schema
  */
 export async function commandContext(argv, schema) {
   const full = commandSchema(currentCommand, schema);
   const { options, positional } = parseArgs(argv, full);
-  for (const validate of full.validators) validate(options, positional);
   const workspace = await resolveWorkspace(workspaceOption(options));
+  for (const validate of full.validators) validate(options, positional, workspace);
   return { options, positional, workspace };
 }
 
