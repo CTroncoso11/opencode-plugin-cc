@@ -251,18 +251,30 @@ export function upsertJob(workspacePath, job) {
   });
 }
 
+const retainers = [];
+
+/**
+ * Never prune a finished job the predicate holds for, for example one whose
+ * isolated worktree still waits for apply or discard.
+ * @param {(job: object) => boolean} predicate
+ */
+export function retainJobsWhen(predicate) {
+  if (!retainers.includes(predicate)) retainers.push(predicate);
+}
+
 /**
  * Keep at most MAX_JOBS jobs, dropping the oldest finished ones first. Active
- * jobs are always kept, however many parallel workers run.
+ * and retained jobs are always kept, however many parallel workers run.
  * @param {object[]} jobs
  * @returns {object[]}
  */
 function pruneJobs(jobs) {
   if (jobs.length <= MAX_JOBS) return jobs;
+  const pinned = (job) => ACTIVE_STATUSES.has(job.status) || retainers.some((retain) => retain(job));
   const time = (job) => new Date(job.updatedAt).getTime() || 0;
-  const finished = jobs.filter((job) => !ACTIVE_STATUSES.has(job.status)).sort((a, b) => time(b) - time(a));
+  const finished = jobs.filter((job) => !pinned(job)).sort((a, b) => time(b) - time(a));
   const keep = new Set(finished.slice(0, Math.max(0, MAX_JOBS - (jobs.length - finished.length))));
-  return jobs.filter((job) => ACTIVE_STATUSES.has(job.status) || keep.has(job));
+  return jobs.filter((job) => pinned(job) || keep.has(job));
 }
 
 /**

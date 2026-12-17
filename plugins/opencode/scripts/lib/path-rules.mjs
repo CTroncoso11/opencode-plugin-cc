@@ -12,10 +12,11 @@ import { usageError } from "./errors.mjs";
 /** @typedef {{ action: string, resource: string, effect: "allow"|"deny"|"ask" }} PermissionRule */
 
 export const DEFAULT_PROTECTED_PATHS = Object.freeze([
-  ".env", ".env.*",
+  ".env*",
   "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
   "deno.lock", "Cargo.lock", "Gemfile.lock", "composer.lock", "poetry.lock", "Pipfile.lock", "uv.lock",
-  "go.sum", "pubspec.lock", "packages.lock.json", "flake.lock",
+  "go.sum", "pubspec.lock", "packages.lock.json", "flake.lock", "Podfile.lock", "mix.lock",
+  "Package.resolved", "gradle.lockfile",
   "migrations/", "**/db/migrate/",
 ]);
 
@@ -32,7 +33,9 @@ export function wildcardMatch(pattern, value) {
 
 /**
  * A path or glob given by the user, as a workspace-relative path with "/"
- * separators. Rejects paths outside the workspace.
+ * separators. Rejects paths outside the workspace. A name without "/" that
+ * was given as "./name" or as an absolute path keeps a "./" prefix, which
+ * anchors it at the workspace root.
  * @param {string} raw
  * @param {string} [workspace] - turns absolute paths into relative ones
  * @returns {string}
@@ -40,7 +43,9 @@ export function wildcardMatch(pattern, value) {
 export function normalizePathGlob(raw, workspace) {
   let value = String(raw ?? "").trim().replace(/\\/g, "/");
   if (!value) throw usageError("A path rule cannot be empty.");
+  let anchored = value.startsWith("./");
   if (workspace && path.isAbsolute(value)) {
+    anchored = true;
     const relative = path.relative(workspace, value).replace(/\\/g, "/");
     if (relative.startsWith("..") || path.isAbsolute(relative)) {
       throw usageError(`Path rule "${raw}" is outside the workspace ${workspace}.`);
@@ -51,19 +56,22 @@ export function normalizePathGlob(raw, workspace) {
   }
   value = value.replace(/^(?:\.\/)+/, "").replace(/\/{2,}/g, "/");
   if (value.split("/").includes("..")) throw usageError(`Path rule "${raw}" must not contain "..".`);
-  return value || "*";
+  if (!value) return "*";
+  return anchored && !value.replace(/\/+$/, "").includes("/") ? `./${value}` : value;
 }
 
 /**
  * Expand a glob into OpenCode wildcard resources. A pattern without "/"
- * matches at any depth (like .gitignore); a pattern that ends with "/", or
- * names a folder, covers everything under it; "**\/" means zero or more folders.
+ * matches at any depth (like .gitignore) unless it starts with "./"; a
+ * pattern that ends with "/", or names a folder, covers everything under it;
+ * "**\/" means zero or more folders. "*" also matches "/".
  * @param {string} glob - a normalized glob
  * @param {string} [root] - the folder that relative names are checked in
  * @returns {string[]}
  */
 export function expandPathGlob(glob, root) {
-  let value = glob;
+  const anchored = glob.startsWith("./");
+  let value = anchored ? glob.slice(2) : glob;
   const isDir = value.endsWith("/") || (root && !/[*?]/.test(value) && isDirectory(path.join(root, value)));
   value = value.replace(/\/+$/, "");
   if (value === "" || value === "**") return ["*"];
@@ -77,7 +85,7 @@ export function expandPathGlob(glob, root) {
     });
   }
   variants = variants.map((v) => v.replace(/\*{2,}/g, "*")).map((v) => v || "*");
-  const anyDepth = !glob.replace(/\/+$/, "").includes("/") && !glob.startsWith("**/");
+  const anyDepth = !anchored && !glob.replace(/\/+$/, "").includes("/") && !glob.startsWith("**/");
   if (anyDepth) variants = variants.flatMap((v) => (v.startsWith("*") ? [v] : [v, `*/${v}`]));
   return [...new Set(variants)];
 }

@@ -6,6 +6,7 @@ import { isProcessAlive } from "../lib/process.mjs";
 import { connect } from "../lib/opencode-server.mjs";
 import { loadState, upsertJob } from "../lib/state.mjs";
 import { isActiveJob, resolveCancelableJob } from "../lib/job-control.mjs";
+import { recordStoppedJob } from "../lib/isolation.mjs";
 
 export const schema = {};
 
@@ -55,6 +56,7 @@ export async function run(argv) {
     completedAt: new Date().toISOString(),
     errorMessage: "Cancelled by user",
   });
+  await recordStoppedJob(workspace, job.id);
 
   console.log(`Cancelled job: ${job.id}`);
   return EXIT.OK;

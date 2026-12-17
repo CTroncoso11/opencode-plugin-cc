@@ -31,7 +31,7 @@ describe("secret scan", () => {
       ["password in URL", 5],
       ["secret assignment", 6],
     ]);
-    for (const finding of findings) assert.match(finding.preview, /^.{1,4}\*{3,8}$/);
+    for (const finding of findings) assert.match(finding.preview, /^(?:.{2})?\*{3}$/);
     assert.ok(!JSON.stringify(findings).includes(AWS_KEY));
   });
 
@@ -43,8 +43,16 @@ describe("secret scan", () => {
       "token = xxxxxxxxxxxxxxxxxxxx",
       "Read process.env.OPENAI_API_KEY in config.ts",
       "postgres://localhost:5432/app",
+      "postgres://postgres:postgres@db.internal:5432/app",
+      "DATABASE_URL=postgres://app:s3cretpw@localhost:5432/app",
+      "redis://default:hunter2pw@127.0.0.1:6379",
     ].join("\n");
     assert.deepEqual(scanSecrets(text), []);
+  });
+
+  it("never shows a short secret, and at most 2 characters of a long one", () => {
+    assert.deepEqual(scanSecrets("https://u:abcd@example.com/x"), [{ kind: "password in URL", line: 1, preview: "***" }]);
+    assert.equal(scanSecrets(`use ${GITHUB_TOKEN}`)[0].preview, "gh***");
   });
 
   it("blocks with a usage error unless allowed", () => {
@@ -70,7 +78,10 @@ describe("path rules", () => {
 
   it("normalizes and rejects path globs", () => {
     assert.equal(normalizePathGlob("./src\\lib/"), "src/lib/");
-    assert.equal(normalizePathGlob(path.join("/repo", "src"), "/repo"), "src");
+    assert.equal(normalizePathGlob(path.resolve("/repo", "src"), path.resolve("/repo")), "./src", "an absolute path is anchored");
+    assert.equal(normalizePathGlob(path.resolve("/repo", "src/a.ts"), path.resolve("/repo")), "src/a.ts");
+    assert.equal(normalizePathGlob("./README.md"), "./README.md");
+    assert.equal(normalizePathGlob("./docs/"), "./docs/");
     assert.throws(() => normalizePathGlob("../other"), /must not contain/);
     assert.throws(() => normalizePathGlob("/etc/passwd"), /relative to the workspace/);
     assert.throws(() => normalizePathGlob(path.resolve("/elsewhere/x"), path.resolve("/repo")), /outside the workspace/);
@@ -90,11 +101,22 @@ describe("path rules", () => {
     assert.deepEqual(expandPathGlob(".env"), [".env", "*/.env"]);
     assert.deepEqual(expandPathGlob("*.lock"), ["*.lock"]);
     assert.deepEqual(expandPathGlob("**"), ["*"]);
+    assert.deepEqual(expandPathGlob("./README.md"), ["README.md"]);
+    assert.deepEqual(expandPathGlob("./docs", root), ["docs/*"]);
+  });
+
+  it("anchors ./ globs at the root, and * crosses folders", () => {
+    const { rules } = editRulesFor({ allowPaths: ["./README.md", "src/*.ts"] });
+    assert.equal(editAllowed("README.md", rules), true);
+    assert.equal(editAllowed("docs/README.md", rules), false);
+    assert.equal(editAllowed("src/a/b.ts", rules), true);
+    const loose = editRulesFor({ allowPaths: ["README.md"] });
+    assert.equal(editAllowed("docs/README.md", loose.rules), true);
   });
 
   it("protects defaults, adds configured globs and removes negated defaults", () => {
     const globs = protectedGlobs(["secrets/", "!yarn.lock"]);
-    assert.ok(globs.includes(".env") && globs.includes("package-lock.json") && globs.includes("migrations/"));
+    assert.ok(globs.includes(".env*") && globs.includes("package-lock.json") && globs.includes("migrations/"));
     assert.ok(globs.includes("secrets/"));
     assert.ok(!globs.includes("yarn.lock"));
   });
@@ -117,6 +139,10 @@ describe("path rules", () => {
     assert.equal(editAllowed("lib/app.js", guarded.rules), true);
     assert.equal(editAllowed(".env.local", guarded.rules), false);
     assert.equal(editAllowed("pkg/yarn.lock", guarded.rules), false);
+    for (const file of [".env", ".envrc", ".env-prod", "app/.env_local", "ios/Podfile.lock", "mix.lock", "Package.resolved", "gradle.lockfile"]) {
+      assert.equal(editAllowed(file, guarded.rules), false, file);
+    }
+    assert.equal(editAllowed("environment.ts", guarded.rules), true);
   });
 
   it("replaces an earlier run's rules and keeps the session's own rules between scope and guard", () => {
@@ -132,12 +158,18 @@ function sessionCalls(calls, suffix) {
   return calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith(suffix));
 }
 
-/** A fixture whose agent writes files in the directory the session works in. */
-async function editingServer(t, edits) {
+/**
+ * A fixture whose agent writes files in the directory the session works in.
+ * `others` are written at the same time by someone else: the session's step
+ * snapshot does not list them. `snapshotFiles: null` reports no snapshots.
+ */
+async function editingServer(t, edits, { others = {}, snapshotFiles = Object.keys(edits), ...options } = {}) {
   const server = await serveV2(t, {
+    ...options,
+    snapshotFiles,
     onPrompt: () => {
       const directory = server.calls.findLast((c) => c.path.endsWith("/prompt")).headers["x-opencode-directory"];
-      for (const [file, text] of Object.entries(edits)) {
+      for (const [file, text] of Object.entries({ ...edits, ...others })) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
         fs.writeFileSync(path.join(directory, file), text);
       }
@@ -181,7 +213,7 @@ test("task sessions get edit rules for --allow-path and protected paths, keeping
   assert.ok(index("*", "deny") >= 0 && index("*", "deny") < index("src/*", "allow"));
   assert.ok(index("docs/*.md", "allow") >= 0);
   assert.ok(index("src/*", "allow") < index("secrets/*", "deny"), "the session's own deny rule still wins over the scope");
-  assert.ok(index("secrets/*", "deny") < index(".env", "deny"));
+  assert.ok(index("secrets/*", "deny") < index(".env*", "deny"));
   assert.ok(index("*/package-lock.json", "deny") >= 0);
 
   const open = await run.exec({ cwd: repo }, "task", "--allow-protected", "Edit anything");
@@ -289,4 +321,139 @@ test("--isolate needs a git repository", async (t) => {
   assert.equal(result.exitCode, 3);
   assert.match(result.stderr, /--isolate needs a git repository/);
   assert.equal(sessionCalls(calls, "/prompt").length, 0);
+});
+
+/**
+ * @param {string} stdout
+ * @returns {string}
+ */
+function jobIdOf(stdout) {
+  return stdout.match(/## Job: (\S+)/)[1];
+}
+
+/**
+ * @param {string} repo
+ * @param {string} prefix
+ * @returns {Promise<string[]>}
+ */
+async function refsUnder(repo, prefix) {
+  return (await runCommand("git", ["for-each-ref", "--format=%(refname)", prefix], { cwd: repo })).stdout.split(/\r?\n/).filter(Boolean);
+}
+
+test("undo reverts only what OpenCode changed; other changes made while the job ran stay", async (t) => {
+  const { baseUrl } = await editingServer(t, { "c.txt": "job\n" }, { others: { "user.txt": "mine\n", "README.md": "# user edit\n" } });
+  const run = cli(t, baseUrl);
+  const repo = await createGitRepo(t);
+
+  const task = await run.exec({ cwd: repo }, "task", "--allow-path", "c.txt", "Create c");
+  assert.equal(task.exitCode, 0, task.stderr);
+  assert.doesNotMatch(task.stdout, /changed outside the edit rules/, "other people's changes are not blamed on the job");
+  const jobId = jobIdOf(task.stdout);
+  assert.deepEqual((await refsUnder(repo, `refs/opencode/jobs/${jobId}/`)).sort(), [
+    `refs/opencode/jobs/${jobId}/after`, `refs/opencode/jobs/${jobId}/before`,
+  ], "the snapshots are pinned against git gc");
+
+  const dry = await run.exec({ cwd: repo }, "undo", jobId, "--dry-run", "--json");
+  assert.equal(dry.exitCode, 0, dry.stderr);
+  const plan = JSON.parse(dry.stdout);
+  assert.deepEqual(plan.files, ["c.txt"]);
+  assert.deepEqual(plan.skipped, ["README.md", "user.txt"]);
+  assert.equal(plan.unverified, false);
+
+  const undo = await run.exec({ cwd: repo }, "undo", jobId);
+  assert.equal(undo.exitCode, 0, undo.stderr);
+  assert.match(undo.stdout, /reverted 1 file[\s\S]*Left alone: [\s\S]*- README\.md\n- user\.txt/);
+  assert.equal(fs.existsSync(path.join(repo, "c.txt")), false);
+  assert.equal(fs.readFileSync(path.join(repo, "user.txt"), "utf8"), "mine\n");
+  assert.equal(fs.readFileSync(path.join(repo, "README.md"), "utf8"), "# user edit\n");
+  assert.deepEqual(await refsUnder(repo, `refs/opencode/jobs/${jobId}/`), [], "undo drops the pins");
+  assert.match((await run.exec({ cwd: repo }, "result", jobId)).stdout, /Left alone \(changed while the job ran, but not by OpenCode\): README\.md, user\.txt/);
+});
+
+test("without step snapshots from the server, undo covers every change and says so", async (t) => {
+  const { baseUrl } = await editingServer(t, { "c.txt": "job\n" }, { others: { "user.txt": "mine\n" }, snapshotFiles: null });
+  const run = cli(t, baseUrl);
+  const repo = await createGitRepo(t);
+  const jobId = jobIdOf((await run.exec({ cwd: repo }, "task", "Create c")).stdout);
+  const dry = await run.exec({ cwd: repo }, "undo", jobId, "--dry-run");
+  assert.equal(dry.exitCode, 0, dry.stderr);
+  assert.match(dry.stdout, /Undo would revert 2 files[\s\S]*did not report which files the job changed/);
+});
+
+test("a cancelled in-place job can still be undone", async (t) => {
+  const { baseUrl } = await editingServer(t, { "c.txt": "job\n" }, { active: true });
+  const run = cli(t, baseUrl, { OPENCODE_PROMPT_TIMEOUT_MS: "60000" });
+  const repo = await createGitRepo(t);
+  const started = await run.exec({ cwd: repo }, "task", "--background", "Create c");
+  assert.equal(started.exitCode, 0, started.stderr);
+  const jobId = started.stdout.match(/background: (\S+)/)[1];
+  for (let i = 0; i < 200 && !fs.existsSync(path.join(repo, "c.txt")); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(fs.existsSync(path.join(repo, "c.txt")), true, "the worker sent the prompt");
+
+  const cancel = await run.exec({ cwd: repo }, "cancel", jobId);
+  assert.equal(cancel.exitCode, 0, cancel.stderr);
+  const dry = await run.exec({ cwd: repo }, "undo", jobId, "--dry-run", "--json");
+  assert.equal(dry.exitCode, 0, dry.stderr);
+  assert.deepEqual(JSON.parse(dry.stdout).files, ["c.txt"]);
+  const undo = await run.exec({ cwd: repo }, "undo", jobId);
+  assert.equal(undo.exitCode, 0, undo.stderr);
+  assert.equal(fs.existsSync(path.join(repo, "c.txt")), false);
+});
+
+test("after apply --keep, undo and discard remove the kept worktree and branch", async (t) => {
+  const { baseUrl } = await editingServer(t, { "feature.txt": "new\n" });
+  const run = cli(t, baseUrl);
+  const repo = await createGitRepo(t);
+  const branchOf = async (jobId) => (await runCommand("git", ["branch", "--list", `opencode/${jobId}`], { cwd: repo })).stdout.trim();
+
+  const first = await run.exec({ cwd: repo }, "task", "--isolate", "Add a feature");
+  const firstId = jobIdOf(first.stdout);
+  const firstPath = first.stdout.match(/- \*\*Path\*\*: (.+)/)[1].trim();
+  assert.match((await run.exec({ cwd: repo }, "apply", firstId, "--keep")).stdout, /the worktree is kept at/);
+  assert.equal(fs.existsSync(firstPath), true);
+  const undo = await run.exec({ cwd: repo }, "undo", firstId);
+  assert.equal(undo.exitCode, 0, undo.stderr);
+  assert.equal(fs.existsSync(path.join(repo, "feature.txt")), false);
+  assert.equal(fs.existsSync(firstPath), false, "undo removes the kept worktree");
+  assert.equal(await branchOf(firstId), "");
+  assert.match((await run.exec({ cwd: repo }, "discard", firstId)).stderr, /already undone/);
+
+  const second = await run.exec({ cwd: repo }, "task", "--isolate", "Add a feature");
+  const secondId = jobIdOf(second.stdout);
+  const secondPath = second.stdout.match(/- \*\*Path\*\*: (.+)/)[1].trim();
+  assert.equal((await run.exec({ cwd: repo }, "apply", secondId, "--keep")).exitCode, 0);
+  const discard = await run.exec({ cwd: repo }, "discard", secondId);
+  assert.equal(discard.exitCode, 0, discard.stderr);
+  assert.match(discard.stdout, /Removed job .* leftover worktree and branch .*; its changes stay applied in the workspace\./);
+  assert.doesNotMatch(discard.stdout, /dropped/);
+  assert.equal(fs.existsSync(secondPath), false);
+  assert.equal(await branchOf(secondId), "");
+  assert.equal(fs.readFileSync(path.join(repo, "feature.txt"), "utf8"), "new\n");
+  assert.match((await run.exec({ cwd: repo }, "discard", secondId)).stderr, /already applied/);
+});
+
+test("--allow-path outside the workspace is rejected before any job or request", async (t) => {
+  const { baseUrl, calls } = await serveV2(t);
+  const run = cli(t, baseUrl);
+  const repo = await createGitRepo(t);
+  const result = await run.exec({ cwd: repo }, "task", "--allow-path", path.resolve(repo, "..", "elsewhere"), "Edit");
+  assert.equal(result.exitCode, 3);
+  assert.match(result.stderr, /outside the workspace/);
+  assert.equal(calls.length, 0);
+  assert.match((await run.exec({ cwd: repo }, "status")).stdout, /No OpenCode jobs/);
+
+  const inside = await run.exec({ cwd: repo }, "task", "--allow-path", path.join(repo, "README.md"), "Edit");
+  assert.equal(inside.exitCode, 0, inside.stderr);
+  assert.match(inside.stdout, /Allowed paths\*\*: \.\/README\.md/);
+});
+
+test("a task removes the snapshot refs of jobs that are no longer recorded", async (t) => {
+  const { baseUrl } = await serveV2(t);
+  const run = cli(t, baseUrl);
+  const repo = await createGitRepo(t);
+  const tree = (await runCommand("git", ["rev-parse", "HEAD^{tree}"], { cwd: repo })).stdout.trim();
+  await runCommand("git", ["update-ref", "refs/opencode/jobs/task-gone/before", tree], { cwd: repo });
+  const task = await run.exec({ cwd: repo }, "task", "Reply");
+  assert.equal(task.exitCode, 0, task.stderr);
+  assert.deepEqual(await refsUnder(repo, "refs/opencode/jobs/task-gone/"), []);
 });

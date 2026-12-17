@@ -46,20 +46,32 @@ export async function snapshotWorktree(cwd) {
 }
 
 /**
+ * Arguments and environment that limit a git diff to some literal paths.
+ * @param {string[]|undefined} paths - undefined for every path
+ * @returns {{ pathspec: string[], env: Record<string, string>|undefined }}
+ */
+export function literalPathspec(paths) {
+  return paths ? { pathspec: ["--", ...paths], env: { GIT_LITERAL_PATHSPECS: "1" } } : { pathspec: [], env: undefined };
+}
+
+/**
  * Compare two worktree snapshots.
  * @param {string} cwd
  * @param {string} before
  * @param {string} after
+ * @param {string[]} [paths] - only these paths
  * @returns {Promise<{ files: string[], stat: string }|null>}
  */
-export async function diffSnapshots(cwd, before, after) {
+export async function diffSnapshots(cwd, before, after, paths) {
+  if (paths?.length === 0) return { files: [], stat: "" };
+  const { pathspec, env } = literalPathspec(paths);
   const [names, stat] = await Promise.all([
-    runCommand("git", ["diff", "--name-only", "--no-renames", before, after], { cwd }),
-    runCommand("git", ["diff", "--stat", "--no-renames", before, after], { cwd }),
+    runCommand("git", ["diff", "--name-only", "-z", "--no-renames", before, after, ...pathspec], { cwd, env }),
+    runCommand("git", ["diff", "--stat", "--no-renames", before, after, ...pathspec], { cwd, env }),
   ]);
   if (names.exitCode !== 0 || stat.exitCode !== 0) return null;
   return {
-    files: names.stdout.split(/\r?\n/).filter(Boolean),
+    files: names.stdout.split("\0").filter(Boolean),
     stat: stat.stdout.replace(/\s+$/, ""),
   };
 }

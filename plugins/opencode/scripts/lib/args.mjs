@@ -16,10 +16,10 @@ const optionExtensions = new Map();
 
 /**
  * Add options to a subcommand from another module, so a pack does not edit
- * the subcommand's own schema. `validate(options, positional)` runs after
- * parsing and may throw a usage error.
+ * the subcommand's own schema. `validate(options, positional, workspace)`
+ * runs after parsing and workspace resolution and may throw a usage error.
  * @param {string} command
- * @param {{ valueOptions?: string[], booleanOptions?: string[], listOptions?: string[], validate?: (options: Record<string, string|boolean|string[]>, positional: string[]) => void }} extension
+ * @param {{ valueOptions?: string[], booleanOptions?: string[], listOptions?: string[], validate?: (options: Record<string, string|boolean|string[]>, positional: string[], workspace: string) => void }} extension
  */
 export function extendOptions(command, { valueOptions = [], booleanOptions = [], listOptions = [], validate } = {}) {
   const current = optionExtensions.get(command) ?? { valueOptions: [], booleanOptions: [], listOptions: [], validators: [] };

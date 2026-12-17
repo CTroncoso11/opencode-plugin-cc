@@ -6,6 +6,8 @@ import { usageError } from "./errors.mjs";
 
 const PLACEHOLDER = /^(?:x+|\*+|\.+|<[^>]*>|\$\{[^}]*\}|\{\{[^}]*\}\}|your[\w-]*|changeme|example[\w-]*|dummy[\w-]*|placeholder|redacted|test|null|undefined|none)$/i;
 
+const LOCAL_HOST = /^(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)$/i;
+
 const RULES = [
   { kind: "private key", pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/g },
   { kind: "AWS access key", pattern: /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA)[0-9A-Z]{16}\b/g },
@@ -22,7 +24,12 @@ const RULES = [
   { kind: "Hugging Face token", pattern: /\bhf_[A-Za-z0-9]{34,}\b/g },
   { kind: "SendGrid key", pattern: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/g },
   { kind: "JSON Web Token", pattern: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
-  { kind: "password in URL", pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"]+:([^\s@/'"]{4,})@[^\s/'"]+/gi, group: 1 },
+  {
+    kind: "password in URL",
+    pattern: /\b[a-z][a-z0-9+.-]*:\/\/([^\s:/@'"]+):([^\s@/'"]{4,})@(\[[^\]\s/]+\]|[^\s/'":]+)/gi,
+    group: 2,
+    accept: (value, match) => value !== match[1] && !LOCAL_HOST.test(match[3]),
+  },
   {
     kind: "secret assignment",
     pattern: /\b[\w.-]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd|credentials?|auth[_-]?key|access[_-]?key)["']?\s*[:=]\s*["']?([A-Za-z0-9/+_=.~-]{16,})/gi,
@@ -32,11 +39,12 @@ const RULES = [
 ];
 
 /**
+ * A preview that never shows more than 2 characters, and none of a short value.
  * @param {string} value
- * @returns {string} the first characters, the rest masked
+ * @returns {string}
  */
 function mask(value) {
-  return `${value.slice(0, 4)}${"*".repeat(Math.min(8, Math.max(3, value.length - 4)))}`;
+  return value.length >= 16 ? `${value.slice(0, 2)}***` : "***";
 }
 
 /**
@@ -58,7 +66,7 @@ export function scanSecrets(text) {
   for (const rule of RULES) {
     for (const match of source.matchAll(rule.pattern)) {
       const value = rule.group ? match[rule.group] : match[0];
-      if (!value || PLACEHOLDER.test(value) || (rule.accept && !rule.accept(value))) continue;
+      if (!value || PLACEHOLDER.test(value) || (rule.accept && !rule.accept(value, match))) continue;
       const line = lineOf(match.index + match[0].indexOf(value));
       const key = `${line}:${value}`;
       if (seen.has(key)) continue;

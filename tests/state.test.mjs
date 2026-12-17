@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createTmpDir, cleanupTmpDir, setupTestEnv } from "./helpers.mjs";
-import { loadState, saveState, updateState, generateJobId, upsertJob, stateRoot, listWorkspaceStates, loadPluginConfig, updatePluginConfig } from "../plugins/opencode/scripts/lib/state.mjs";
+import { loadState, saveState, updateState, generateJobId, upsertJob, stateRoot, listWorkspaceStates, loadPluginConfig, updatePluginConfig, retainJobsWhen } from "../plugins/opencode/scripts/lib/state.mjs";
 
 let tmpDir;
 const workspace = "/test/workspace";
@@ -70,6 +70,21 @@ describe("state", () => {
     const state = loadState(workspace);
     assert.equal(state.jobs.length, 1);
     assert.equal(state.jobs[0].status, "completed");
+  });
+
+  it("pruning keeps the newest 50 jobs, plus every retained job", () => {
+    retainJobsWhen((job) => job.keepForTest === true);
+    upsertJob(workspace, { id: "kept", status: "completed", keepForTest: true });
+    upsertJob(workspace, { id: "old", status: "completed" });
+    updateState(workspace, (state) => {
+      for (const job of state.jobs) job.updatedAt = "2000-01-01T00:00:00Z";
+    });
+    for (let i = 0; i < 60; i++) upsertJob(workspace, { id: `job-${i}`, status: "completed" });
+    const ids = loadState(workspace).jobs.map((job) => job.id);
+    assert.equal(ids.length, 50);
+    assert.ok(ids.includes("kept"));
+    assert.ok(!ids.includes("old"));
+    assert.ok(ids.includes("job-59"));
   });
 
   it("stateRoot is deterministic for same workspace", () => {

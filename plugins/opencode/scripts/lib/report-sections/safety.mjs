@@ -72,6 +72,9 @@ registerReportSection({
   render: (job) => {
     if (!job.undone) return null;
     const files = job.undone.files ?? [];
-    return `### Undone\n\nReverted ${files.length} file(s) at ${job.undone.at}${files.length ? `: ${files.join(", ")}` : ""}.`;
+    const skipped = job.undone.skipped ?? [];
+    const lines = [`### Undone\n\nReverted ${files.length} file(s) at ${job.undone.at}${files.length ? `: ${files.join(", ")}` : ""}.`];
+    if (skipped.length > 0) lines.push(`Left alone (changed while the job ran, but not by OpenCode): ${skipped.join(", ")}.`);
+    return lines.join("\n");
   },
 });

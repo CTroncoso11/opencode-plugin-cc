@@ -33,8 +33,8 @@ export function commandName() {
 export async function commandContext(argv, schema) {
   const full = commandSchema(currentCommand, schema);
   const { options, positional } = parseArgs(argv, full);
-  for (const validate of full.validators) validate(options, positional);
   const workspace = await resolveWorkspace(workspaceOption(options));
+  for (const validate of full.validators) validate(options, positional, workspace);
   return { options, positional, workspace };
 }
 

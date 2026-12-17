@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { runCommand } from "./process.mjs";
-import { snapshotWorktree, diffSnapshots } from "./git.mjs";
+import { snapshotWorktree, diffSnapshots, literalPathspec } from "./git.mjs";
 import { stateRoot } from "./state.mjs";
 
 /**
@@ -15,7 +15,7 @@ import { stateRoot } from "./state.mjs";
  * Run git and return stdout, or throw with git's own message.
  * @param {string} cwd
  * @param {string[]} args
- * @param {{ input?: string }} [opts]
+ * @param {{ input?: string, env?: Record<string, string> }} [opts]
  * @returns {Promise<string>}
  */
 async function git(cwd, args, opts = {}) {
@@ -71,13 +71,15 @@ export async function diffJobWorktree(repo, worktree) {
  * @param {string} repo
  * @param {string} from
  * @param {string} to
+ * @param {string[]} [paths] - only these paths
  * @returns {Promise<{ files: string[], stat: string, patch: string }>}
  */
-export async function snapshotPatch(repo, from, to) {
-  const changes = await diffSnapshots(repo, from, to);
+export async function snapshotPatch(repo, from, to, paths) {
+  const changes = await diffSnapshots(repo, from, to, paths);
   if (!changes) throw new Error(`Cannot compare ${from} with ${to}.`);
+  const { pathspec, env } = literalPathspec(paths);
   const patch = changes.files.length > 0
-    ? await git(repo, ["diff", "--binary", "--no-renames", "--full-index", from, to])
+    ? await git(repo, ["diff", "--binary", "--no-renames", "--full-index", from, to, ...pathspec], { env })
     : "";
   return { ...changes, patch };
 }
