@@ -1,5 +1,6 @@
 // Bundle every plugin entry point into plugins/opencode/dist/<name>.mjs.
-// Each bundle carries all of its dependencies, so dist/ needs no node_modules.
+// Code behind a dynamic import() goes into a shared chunk, loaded only when
+// it runs. dist/ carries every dependency, so it needs no node_modules.
 
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { builtinModules } from "node:module";
@@ -19,19 +20,20 @@ function entrySource(name: string): string {
 const BUILTINS = new Set(builtinModules);
 const scanner = new Bun.Transpiler({ loader: "js" });
 
-/** Specifiers a bundle still imports that are not Node.js built-ins. */
+/** Specifiers a bundle or chunk still imports that are neither Node.js built-ins nor other chunks. */
 function externalImports(file: string): string[] {
   return scanner
     .scanImports(readFileSync(file, "utf8").replace(/^#!.*/, ""))
     .map((entry) => entry.path)
-    .filter((specifier) => !specifier.startsWith("node:") && !BUILTINS.has(specifier));
+    .filter((specifier) => !specifier.startsWith("node:") && !specifier.startsWith("./") && !BUILTINS.has(specifier));
 }
 
 rmSync(OUT_DIR, { recursive: true, force: true });
 const result = await Bun.build({
   entrypoints: ENTRY_POINTS.map(entrySource),
   outdir: OUT_DIR,
-  naming: { entry: "[name].mjs" },
+  naming: { entry: "[name].mjs", chunk: "chunks/[name]-[hash].mjs" },
+  splitting: true,
   target: "node",
   format: "esm",
   minify: true,
@@ -44,7 +46,7 @@ if (!result.success) {
 }
 
 let failed = false;
-for (const output of result.outputs.filter((artifact) => artifact.kind === "entry-point")) {
+for (const output of result.outputs.filter((artifact) => artifact.kind === "entry-point" || artifact.kind === "chunk")) {
   const leftover = externalImports(output.path);
   if (leftover.length > 0) {
     console.error(`${path.basename(output.path)} still imports ${leftover.join(", ")}; dist must not need node_modules.`);
