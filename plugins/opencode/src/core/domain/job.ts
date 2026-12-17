@@ -1,12 +1,20 @@
 import { Option, Schema } from "effect";
-import { ACTIVE_STATUSES } from "../../../scripts/lib/state.mjs";
+import { isActiveJob, type Enrichment } from "../../lib/jobs.ts";
+
+export {
+  enrichJob, formatDuration, inferPhase, isActiveJob, matchJobReference, PHASE_LOG_LINES, sortNewestFirst, type JobMatch,
+} from "../../lib/jobs.ts";
 
 const Text = Schema.optional(Schema.NullOr(Schema.String));
 
-export const FilesChanged = Schema.Struct({
-  files: Schema.Array(Schema.String),
-  stat: Schema.NullOr(Schema.String),
-});
+/** Keys besides `files` and `stat` (written by other companion versions) pass through. */
+export const FilesChanged = Schema.StructWithRest(
+  Schema.Struct({
+    files: Schema.Array(Schema.String),
+    stat: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
 export type FilesChanged = typeof FilesChanged.Type;
 
 /** A job record as stored in a workspace's state.json. */
@@ -47,12 +55,16 @@ const RawState = Schema.Struct({
   jobs: Schema.optional(Schema.Array(Schema.Unknown)),
 });
 const decodeRawState = Schema.decodeUnknownOption(RawState);
+const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
 const decodeJob = Schema.decodeUnknownOption(StoredJob);
 const decodeConfig = Schema.decodeUnknownOption(WorkspaceConfig);
+const fieldDecoders = Object.entries(StoredJob.fields).map(([key, field]) =>
+  Schema.decodeUnknownOption(Schema.Struct({ [key]: field })));
 
 /**
- * Decode state.json leniently: a record that does not match its schema is
- * left out instead of failing the whole read, and a missing file is empty.
+ * Decode state.json leniently, as the JavaScript commands read it: a field
+ * that does not match its schema is left out, a record without a string `id`
+ * is left out, and a missing file is empty.
  */
 export function decodeWorkspaceState(raw: unknown): WorkspaceState {
   const state = Option.getOrUndefined(decodeRawState(raw));
@@ -63,14 +75,16 @@ export function decodeWorkspaceState(raw: unknown): WorkspaceState {
 }
 
 export function decodeJobs(raw: ReadonlyArray<unknown>): ReadonlyArray<StoredJob> {
-  return raw.flatMap((job) => Option.toArray(decodeJob(job)));
+  return raw.flatMap((job) => Option.toArray(decodeValidFields(job)));
+}
+
+function decodeValidFields(raw: unknown): Option.Option<StoredJob> {
+  return Option.flatMap(decodeRecord(raw), (record) =>
+    decodeJob(Object.fromEntries(fieldDecoders.flatMap((decode) => Object.entries(Option.getOrElse(decode(record), () => ({})))))));
 }
 
 /** A stored job plus the values computed for display. */
-export interface EnrichedJob extends StoredJob {
-  readonly elapsedMs?: number;
-  readonly elapsed?: string;
-  readonly progressPreview?: string;
+export interface EnrichedJob extends StoredJob, Enrichment {
   readonly breadcrumb?: string;
 }
 
@@ -101,78 +115,6 @@ export interface StatusSnapshot<J> {
   readonly running: ReadonlyArray<J>;
   readonly latestFinished: J | null;
   readonly recent: ReadonlyArray<J>;
-}
-
-export interface JobMatch<J> {
-  readonly job: J | null;
-  readonly ambiguous: boolean;
-}
-
-export function isActiveJob(job: { readonly status?: string | null | undefined }): boolean {
-  return ACTIVE_STATUSES.has(job.status ?? "");
-}
-
-const time = (iso: string | null | undefined): number => new Date(iso ?? Number.NaN).getTime();
-
-export function sortNewestFirst<J extends StoredJob>(jobs: ReadonlyArray<J>): J[] {
-  return [...jobs].sort((a, b) => time(b.updatedAt) - time(a.updatedAt));
-}
-
-/** Find one job by exact ID, else by a unique ID prefix. */
-export function matchJobReference<J extends StoredJob>(jobs: ReadonlyArray<J>, ref: string): JobMatch<J> {
-  if (!ref) return { job: null, ambiguous: false };
-  const exact = jobs.find((job) => job.id === ref);
-  if (exact) return { job: exact, ambiguous: false };
-  const matches = jobs.filter((job) => job.id.startsWith(ref));
-  if (matches.length > 1) return { job: null, ambiguous: true };
-  return { job: matches[0] ?? null, ambiguous: false };
-}
-
-export function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-
-const PHASE_KEYWORDS: ReadonlyArray<readonly [phase: string, words: ReadonlyArray<string>]> = [
-  ["failed", ["error", "failed"]],
-  ["finalizing", ["finalizing", "complete"]],
-  ["editing", ["editing", "writing"]],
-  ["verifying", ["verifying", "testing"]],
-  ["investigating", ["investigating", "analyzing"]],
-  ["reviewing", ["reviewing"]],
-  ["starting", ["starting", "initializing"]],
-];
-
-/** Guess the phase of a running job from the last lines of its log. */
-export function inferPhase(logLines: ReadonlyArray<string>): string {
-  const text = logLines.join("\n").toLowerCase();
-  return PHASE_KEYWORDS.find(([, words]) => words.some((word) => text.includes(word)))?.[0] ?? "running";
-}
-
-export const PHASE_LOG_LINES = 20;
-const PREVIEW_LOG_LINES = 3;
-
-/**
- * Add elapsed time and, for a running job, the log preview and inferred phase.
- * @param logTail the last PHASE_LOG_LINES non-empty lines of the job log
- */
-export function enrichJob(job: StoredJob, now: number, logTail: ReadonlyArray<string>): EnrichedJob {
-  const enriched: { -readonly [K in keyof EnrichedJob]: EnrichedJob[K] } = { ...job };
-  if (job.createdAt) {
-    const end = job.completedAt ? time(job.completedAt) : now;
-    enriched.elapsedMs = end - time(job.createdAt);
-    enriched.elapsed = formatDuration(enriched.elapsedMs);
-  }
-  if (isActiveJob(job)) {
-    const preview = logTail.slice(-PREVIEW_LOG_LINES);
-    if (preview.length > 0) enriched.progressPreview = preview.join("\n");
-    if (!job.phase) enriched.phase = inferPhase(logTail);
-  }
-  return enriched;
 }
 
 export function toJobView(job: EnrichedJob, workspace: string, logFile: string): JobView {

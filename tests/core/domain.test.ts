@@ -54,11 +54,25 @@ test("matchJobReference prefers an exact ID and reports ambiguous prefixes", () 
   assert.deepEqual(matchJobReference(jobs, ""), { job: null, ambiguous: false });
 });
 
-test("state decoding keeps valid jobs, drops broken ones and tolerates a missing file", () => {
+test("state decoding drops invalid fields, keeps every job with an ID and tolerates a missing file", () => {
   assert.deepEqual(decodeWorkspaceState(null), { config: {}, jobs: [] });
   const state = decodeWorkspaceState({
     config: { reviewGate: true, extra: 1 },
-    jobs: [{ id: "task-1", status: "running", pid: 42 }, { status: "orphan" }, { id: "task-2", filesChanged: { files: 3 } }],
+    jobs: [
+      { id: "task-1", status: "running", pid: 42 },
+      { status: "orphan" },
+      { id: 7, status: "completed" },
+      { id: "task-2", status: 5, agent: "build", filesChanged: { files: 3 } },
+    ],
   });
-  assert.deepEqual(state, { config: { reviewGate: true }, jobs: [{ id: "task-1", status: "running" }] });
+  assert.deepEqual(state, {
+    config: { reviewGate: true },
+    jobs: [{ id: "task-1", status: "running" }, { id: "task-2", agent: "build" }],
+  });
+});
+
+test("state decoding keeps the extra keys of filesChanged and accepts it without stat", () => {
+  const filesChanged = { files: ["a.ts"], lines: { "a.ts": { added: 1, removed: 0 } }, source: "worktree" };
+  const { jobs } = decodeWorkspaceState({ jobs: [{ id: "task-1", filesChanged }] });
+  assert.deepEqual(jobs, [{ id: "task-1", filesChanged }]);
 });
