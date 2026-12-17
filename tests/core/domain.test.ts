@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Cause, Exit } from "effect";
+import {
+  decodeWorkspaceState, formatDuration, inferPhase, matchJobReference,
+} from "../../plugins/opencode/src/core/domain/job.ts";
+import {
+  CommandFailedError, exitCodeOf, fromLegacy, JobRunningError, NotFoundError, OpenCodeError, outcomeOf, StateError, UsageError,
+} from "../../plugins/opencode/src/core/errors.ts";
+import { CompanionError, EXIT } from "../../plugins/opencode/src/lib/errors.ts";
+import { job } from "./fakes.ts";
+
+test("every tagged error maps to its CLI exit code", () => {
+  assert.equal(exitCodeOf(new UsageError({ message: "" })), EXIT.USAGE);
+  assert.equal(exitCodeOf(new NotFoundError({ message: "" })), EXIT.NOT_FOUND);
+  assert.equal(exitCodeOf(new JobRunningError({ message: "" })), EXIT.RUNNING);
+  assert.equal(exitCodeOf(new CommandFailedError({ message: "" })), EXIT.FAILED);
+  assert.equal(exitCodeOf(new OpenCodeError({ message: "" })), EXIT.FAILED);
+  assert.equal(exitCodeOf(new StateError({ message: "" })), EXIT.FAILED);
+});
+
+test("errors thrown by JavaScript modules keep their exit code", () => {
+  assert.equal(fromLegacy(new CompanionError("bad", EXIT.USAGE))._tag, "UsageError");
+  assert.equal(fromLegacy(new CompanionError("gone", EXIT.NOT_FOUND))._tag, "NotFoundError");
+  assert.equal(fromLegacy(new CompanionError("busy", EXIT.RUNNING))._tag, "JobRunningError");
+  assert.equal(fromLegacy(new Error("plain"))._tag, "CommandFailedError");
+});
+
+test("a program's exit becomes a process exit code and one stderr line", () => {
+  assert.deepEqual(outcomeOf(Exit.succeed(EXIT.NOT_FOUND)), { exitCode: 4 });
+  assert.deepEqual(outcomeOf(Exit.fail(new UsageError({ message: "Unknown option\n--x." }))), { exitCode: 3, message: "Unknown option --x." });
+  assert.deepEqual(outcomeOf(Exit.failCause(Cause.interrupt())), { exitCode: 1, message: "interrupted" });
+  assert.deepEqual(outcomeOf(Exit.die(new TypeError("bug"))), { exitCode: 1, message: "bug" });
+});
+
+test("formatDuration", () => {
+  assert.equal(formatDuration(999), "999ms");
+  assert.equal(formatDuration(59_999), "59s");
+  assert.equal(formatDuration(65_000), "1m 5s");
+  assert.equal(formatDuration(3_723_000), "1h 2m");
+});
+
+test("inferPhase takes the first phase whose words appear in the log", () => {
+  assert.equal(inferPhase(["Analyzing the repo", "Writing tests"]), "editing");
+  assert.equal(inferPhase(["npm ERROR"]), "failed");
+  assert.equal(inferPhase(["nothing yet"]), "running");
+});
+
+test("matchJobReference prefers an exact ID and reports ambiguous prefixes", () => {
+  const jobs = [job({ id: "task-a" }), job({ id: "task-ab" }), job({ id: "review-c" })];
+  assert.equal(matchJobReference(jobs, "task-a").job?.id, "task-a");
+  assert.deepEqual(matchJobReference(jobs, "task-"), { job: null, ambiguous: true });
+  assert.equal(matchJobReference(jobs, "rev").job?.id, "review-c");
+  assert.deepEqual(matchJobReference(jobs, ""), { job: null, ambiguous: false });
+});
+
+test("state decoding keeps valid jobs, drops broken ones and tolerates a missing file", () => {
+  assert.deepEqual(decodeWorkspaceState(null), { config: {}, jobs: [] });
+  const state = decodeWorkspaceState({
+    config: { reviewGate: true, extra: 1 },
+    jobs: [{ id: "task-1", status: "running", pid: 42 }, { status: "orphan" }, { id: "task-2", filesChanged: { files: 3 } }],
+  });
+  assert.deepEqual(state, { config: { reviewGate: true }, jobs: [{ id: "task-1", status: "running" }] });
+});
