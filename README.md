@@ -156,8 +156,9 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | Command | Purpose |
 | --- | --- |
 | `/opencode:review` | OpenCode's built-in `/review`; supports `--base <ref>`, `--scope` and `--model` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background` |
-| `/opencode:status` | Running/recent jobs for the current repository |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--title`, `--recipe`, `--file`, `--notify` |
+| `/opencode:followup` | Send a new message to a finished task's OpenCode session (same agent, model and title) |
+| `/opencode:status` | Running/recent jobs for the current repository; `--all`, `--status`, `--title`, `--limit` |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
 | `/opencode:setup` | Check installation/service/providers and toggle the review gate |
@@ -363,13 +364,35 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `task --resume-last` continues the newest task session in the workspace;
   `task --resume-job <task-id>` continues the session of that one task (it must
   have finished and belong to the same workspace).
+- `followup <task-id> <message>` (or `--prompt-file`) continues a finished
+  task's session from any folder. It keeps the job's agent, model and title,
+  accepts the other `task` options, and records the new job's `parentJobId`.
+- `task --title <text>` names the job (also `review --title`). Status, the
+  report and notifications show it; the prompt text never appears in status.
+- `task --recipe <name>` wraps the prompt in a template and sets the recipe's
+  default agent and model (explicit `--agent` / `--model` win). Built-in:
+  `tests`, `bugfix`, `refactor`, `docs`. Add or replace recipes with the
+  `recipes` setting; `{{task}}` in a recipe prompt marks where the task text
+  goes (otherwise it is appended):
+  `config --set 'recipes.review-api={"prompt":"Review the API of {{task}}","agent":"plan"}'`.
+- `task --file <path>` (repeatable) attaches a file or folder to the prompt.
+  Relative paths start at `--cwd`; every path must be inside the workspace,
+  and a file may be at most 2 MiB.
+- `task --notify` shows a desktop notification when the job ends (Windows
+  toast through Windows PowerShell, `osascript` on macOS, `notify-send` on
+  Linux). The `notify` setting turns it on for every task. It is best effort:
+  a missing notifier never fails a job.
+- `status --all` lists every Claude session's jobs in every workspace.
+  `--status <status[,status]>` (a status, or `active` / `finished`),
+  `--title <text>` and `--limit <n>` filter the list.
 - `review` runs OpenCode's built-in `/review` and accepts no custom instructions
   (positional or `--prompt-file`); use `task --agent plan` for that.
 - Unknown options are errors. Errors are one line on stderr.
 - Every finished job prints the same report: status, agent, model, duration,
   OpenCode session, workspace, files changed (`git diff --stat` of what changed
-  during the job), then the output.
-- `status --json` has a stable, versioned shape (`schemaVersion: 1`); see
+  during the job), then title, recipe, parent job, attached files, the
+  `opencode://session/<id>` deep link and the `followup` command, then the output.
+- `status --json` has a stable, versioned shape (`schemaVersion: 2`); see
   `plugins/opencode/skills/opencode-result-handling/SKILL.md`.
 
 ### Settings
@@ -401,6 +424,62 @@ words. See [docs/v3-contract.md](docs/v3-contract.md) for each type.
 | 2 | Job still running (`wait-and-result` timed out, or `result` on an active job) |
 | 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model) |
 | 4 | Job not found, or the ID prefix is ambiguous |
+
+### Status line
+
+`statusline` prints one line for a status bar, from local job state only (it
+never calls the OpenCode server):
+
+```text
+OpenCode: 1 running | today $0.42/$5.00 (6 jobs, 1 failed)
+```
+
+It counts the active jobs of the workspace (`--all`: every workspace) and the
+jobs and cost of today across all workspaces, against `budgets.dailyUSD` when
+it is set. `--json` prints the numbers. When Claude Code pipes its status-line
+JSON on stdin, the workspace comes from `workspace.current_dir`.
+
+To show it in Claude Code, add a `statusLine` entry to `~/.claude/settings.json`
+with the absolute path of the installed plugin's launcher (Claude Code does not
+expand `${CLAUDE_PLUGIN_ROOT}` there):
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "sh \"/home/me/.claude/plugins/cache/<marketplace>/opencode/<version>/scripts/run.sh\" statusline"
+  }
+}
+```
+
+Claude Code runs only one status-line command. To keep another one, such as
+claude-hud, call both from a small script and print both lines:
+
+```sh
+#!/bin/sh
+input=$(cat)
+printf '%s' "$input" | <your current status-line command>
+printf '%s' "$input" | sh "/path/to/opencode/scripts/run.sh" statusline
+```
+
+### Shared rules (AGENTS.md)
+
+OpenCode reads `AGENTS.md`; Claude Code reads `CLAUDE.md`. `sync-rules` copies
+`CLAUDE.md` and `.claude/CLAUDE.md` into a managed block of `AGENTS.md`, so
+OpenCode follows the same project rules:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" sync-rules --cwd /path/to/repo           # create or update the block
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" sync-rules --cwd /path/to/repo --check   # exit 1 when out of date (CI)
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" sync-rules --cwd /path/to/repo --remove  # delete the block
+```
+
+The block starts with `<!-- BEGIN opencode-companion sync-rules ... -->` and
+ends with `<!-- END opencode-companion sync-rules -->`; text outside it is kept.
+A line that is only `@path` (a Claude Code import) is replaced by that file
+when it is inside the repository. `--source <path>` (repeatable) and
+`--target <path>` choose other files; `--dry-run` prints the result instead
+of writing it.
 
 ## V2 service and job lifecycle
 

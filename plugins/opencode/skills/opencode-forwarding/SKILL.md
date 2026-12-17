@@ -26,8 +26,13 @@ The prompt you receive has routing controls and task text.
 | `--resume` | Continue the latest OpenCode task session in that folder | `--resume-last` |
 | `--resume-job <task-id>` | Continue the session of that one task | `--resume-job <task-id>` |
 | `--fresh` | Start a new session | (no option) |
+| `--title <text>` | Job title shown in status and the report | `--title '<text>'` |
+| `--recipe <name>` | Start from a saved recipe (`tests`, `bugfix`, `refactor`, `docs` or a configured one) | `--recipe <name>` |
+| `--file <path>` (may repeat) | Attach a file or folder of the target folder to the prompt | `--file "<path>"` for each |
+| `--notify` | Desktop notification when the job ends | `--notify` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
+- Put a `--title` text in single quotes; write each `'` inside it as `'\''`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
   `ERROR: <your agent name> needs the target folder: put --cwd <absolute path> in the prompt.`
 - Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the `commandModels` setting, the saved default (`config --set-model`) or the OpenCode agent's model. A `--model` the user gives may be a provider/model or a profile name; pass it unchanged.

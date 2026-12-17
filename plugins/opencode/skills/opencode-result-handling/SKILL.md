@@ -8,13 +8,13 @@ user-invocable: false
 
 ## Returning Results
 
-Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted). Then come the output or the error, and the diff stat when files changed. The report is not a full session trace.
+Return the companion's terminal report verbatim. It starts with `## Job: <id>` and always lists type, status, agent, model, duration, OpenCode session ID, workspace and files changed (from `git diff --stat` between the worktree before and after the job; changes made before the job are not counted). A second list may follow with the job's title, recipe, the job it follows up (`Follow-up of`), attached files, the `opencode://session/<id>` link that opens the session in the OpenCode app, and the `followup` command that continues it. Then come the output or the error, and the diff stat when files changed. The report is not a full session trace.
 
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions
 
-`task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available. `task --resume-job <task-id>` reuses the session of that one finished task in the same workspace; use it when several jobs run in parallel.
+`task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available. `task --resume-job <task-id>` reuses the session of that one finished task in the same workspace; use it when several jobs run in parallel. `followup <task-id> --prompt-file <file>` does the same from any folder, keeps the job's agent, model and title, and records the new job's `parentJobId`.
 
 ## Inspecting Progress
 
@@ -26,9 +26,9 @@ Claude can inspect progress when needed while a background Bash waiter handles c
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 ```
 
-A job ID is found from any folder, so `--cwd` is not needed with an ID. Without an ID, pass `--cwd "<repo>"` to list that workspace's jobs (`--all` includes other Claude sessions).
+A job ID is found from any folder, so `--cwd` is not needed with an ID. Without an ID, pass `--cwd "<repo>"` to list that workspace's jobs of the current Claude session. `--all` lists every Claude session's jobs in every workspace. Filters: `--status <status[,status]>` (a status, or `active` / `finished`), `--title <text>` (case-insensitive part of the title) and `--limit <n>` (at most n jobs, newest first).
 
-The JSON shape is stable (`schemaVersion: 1`):
+The JSON shape is stable (`schemaVersion: 2`; version 2 added `title` and `parentJobId`):
 
 - `status <id> --json` prints `{ schemaVersion, workspaceRoot, job }`. When no job matches it prints `{ schemaVersion, workspaceRoot, job: null, error: "not_found" | "ambiguous" }` and exits 4.
 - `status --json` prints `{ schemaVersion, workspaceRoot, running: Job[], latestFinished: Job | null, recent: Job[] }`.
@@ -38,6 +38,8 @@ Every `Job` has all of these keys; unknown values are `null`:
 | Key | Meaning |
 | --- | --- |
 | `id`, `type` | Job ID and `task` or `review` |
+| `title` | `--title`, else `<recipe> recipe` for a recipe job, else `null` |
+| `parentJobId` | The job this one follows up (`followup` or `--resume-job`) |
 | `status` | `pending`, `queued`, `running`, `completed`, `failed`, `cancelled` |
 | `phase` | Last progress phase, such as `starting`, `investigating`, `finalizing` |
 | `agent`, `model` | Agent and `provider/model#variant` used (requested model until OpenCode answers) |

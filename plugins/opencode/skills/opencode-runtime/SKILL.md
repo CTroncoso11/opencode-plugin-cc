@@ -38,6 +38,16 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 - Map `--resume` to `--resume-last`. Pass `--resume-job <task-id>` unchanged; it continues that one task's session. For `--fresh`, omit both.
 - Writable work is the default (`build` agent). For read-only work, select `--agent plan` (the companion enforces read-only permissions for this selection). Resolve a conflicting explicit agent selection with the user before dispatch.
 - Foreground (`--wait`) is the default. `--background` selects a Claude background Bash waiter, not a Claude subagent.
+- `--title <text>` names the job in status, the report and notifications. Pass it when the user gives one, or a short label of your own when several jobs run at once. The prompt text itself never appears in status.
+- `--recipe <name>` wraps the prompt in a saved template and sets its default agent and model (explicit `--agent` and `--model` win). Built-in recipes: `tests`, `bugfix`, `refactor`, `docs`; the `recipes` setting adds or replaces recipes. Pass the target as the prompt, for example "the date parser in src/date.js".
+- `--file <path>` (repeatable) attaches a file or folder to the prompt. Paths are relative to `--cwd` and must lie inside the workspace; a file may be at most 2 MiB. Prefer it to pasting file contents into the prompt.
+- `--notify` shows a desktop notification when the job ends (the `notify` setting makes it the default). Use it for long background jobs.
+
+To continue a finished task with a new message, use `followup` instead of `task` (it keeps the job's session, agent, model and title, and takes the other task options):
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" followup <task-id> --background --prompt-file "<scratchpad>/opencode-followup.md"
+```
 
 ## Dispatch once
 
@@ -82,6 +92,11 @@ exit 2
 ```
 
 Return a brief started acknowledgement with the OpenCode task ID. Let Claude's background Bash completion notification bring the result back; no extra Monitor or Agent is needed. On completion, return the terminal `## Job:` report verbatim. A timeout or waiter failure is not job completion; check status/result for the same ID before retrying anything.
+
+## Other subcommands
+
+- `sync-rules --cwd "<repo>"` copies the repository's `CLAUDE.md` and `.claude/CLAUDE.md` (with `@path` imports inside the repository inlined) into a managed block of `AGENTS.md`, so OpenCode follows the same rules. Text outside the block is kept. `--check` exits 1 when the block is out of date, `--dry-run` prints the result, `--remove` deletes the block, `--source <path>` (repeatable) and `--target <path>` choose other files. Run it only when the user asks; `AGENTS.md` is usually committed.
+- `statusline` prints one line (active jobs, today's spend) for a status bar; see the README.
 
 ## Exit codes
 
