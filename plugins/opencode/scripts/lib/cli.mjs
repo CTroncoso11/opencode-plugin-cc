@@ -28,7 +28,7 @@ export function commandName() {
  * Parse a subcommand's arguments, including options added with
  * extendOptions, and resolve its workspace.
  * @param {string[]} argv
- * @param {{ valueOptions?: string[], booleanOptions?: string[], validators?: Function[] }} schema
+ * @param {import("./args.mjs").OptionSchema} schema
  */
 export async function commandContext(argv, schema) {
   const full = commandSchema(currentCommand, schema);

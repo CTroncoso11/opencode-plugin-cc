@@ -83,6 +83,15 @@ describe("readPrompt", () => {
   });
 });
 
+describe("list options", () => {
+  it("collect every value of a repeatable option", () => {
+    const schema = { listOptions: ["file"], valueOptions: ["title"] };
+    assert.deepEqual(parseArgs(["--file", "a.js", "--file=b.js", "--title", "x"], schema).options,
+      { file: ["a.js", "b.js"], title: "x" });
+    assert.deepEqual(parseArgs(["--title", "x"], schema).options, { title: "x" });
+  });
+});
+
 describe("extendOptions", () => {
   it("adds options and validators to one subcommand only", async () => {
     extendOptions("ext-test", {
