@@ -1,7 +1,7 @@
 import { EXIT, CompanionError } from "../lib/errors.mjs";
 import { commandContext, printJobReport, requireJob } from "../lib/cli.mjs";
 import { loadState } from "../lib/state.mjs";
-import { findJob, isActiveJob, resolveResultJob } from "../lib/job-control.mjs";
+import { findJob, isActiveJob, isFinishedJob, sortJobsNewestFirst } from "../lib/job-control.mjs";
 import { WAITING_STATUS } from "../lib/inbox.mjs";
 import { healJobs } from "../lib/auto-heal.mjs";
 
@@ -13,8 +13,9 @@ export async function run(argv) {
 
   if (!ref) {
     await healJobs(cwdWorkspace, loadState(cwdWorkspace).jobs);
-    const { job } = resolveResultJob(loadState(cwdWorkspace).jobs ?? []);
-    if (!job) throw new CompanionError(`No finished job in ${cwdWorkspace}.`, EXIT.NOT_FOUND);
+    const shown = (loadState(cwdWorkspace).jobs ?? []).filter((j) => isFinishedJob(j) || j.status === WAITING_STATUS);
+    const [job] = sortJobsNewestFirst(shown);
+    if (!job) throw new CompanionError(`No finished or waiting job in ${cwdWorkspace}.`, EXIT.NOT_FOUND);
     return printJobReport(cwdWorkspace, job.id);
   }
 

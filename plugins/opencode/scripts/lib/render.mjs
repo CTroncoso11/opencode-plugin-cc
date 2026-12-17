@@ -1,6 +1,6 @@
 // Output rendering for the OpenCode companion.
 
-import { WAITING_STATUS, waitingInputLines } from "./inbox.mjs";
+import { WAITING_STATUS, isWaitingForInput, waitingInputLines } from "./inbox.mjs";
 
 /**
  * Render a status snapshot as human-readable text.
@@ -113,6 +113,7 @@ registerReportSection({
   id: "output",
   order: 200,
   render: (job, resultData) => {
+    if (isWaitingForInput(job)) return null;
     if (job.status === "failed" || job.status === "cancelled") {
       return ["### Error", "", job.errorMessage ?? "Unknown error"].join("\n");
     }

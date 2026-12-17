@@ -1,9 +1,8 @@
 import { EXIT, CompanionError, usageError } from "../lib/errors.mjs";
 import { commandContext, requireJob } from "../lib/cli.mjs";
-import { connect } from "../lib/opencode-server.mjs";
 import { isActiveJob } from "../lib/job-control.mjs";
-import { answerInboxItem, describeInboxItem, pickInboxItem, readPendingInput } from "../lib/inbox.mjs";
-import { saveInbox } from "../lib/inbox-state.mjs";
+import { answerInboxItem, describeInboxItem, pickInboxItem } from "../lib/inbox.mjs";
+import { readJobInbox, saveInbox } from "../lib/inbox-state.mjs";
 
 export const schema = {
   valueOptions: ["item"],
@@ -25,8 +24,7 @@ export async function run(argv) {
   if (!isActiveJob(job)) throw new CompanionError(`Job ${job.id} is ${job.status}; nothing waits for an answer.`);
   if (!job.opencodeSessionId) throw new CompanionError(`Job ${job.id} has no OpenCode session yet.`);
 
-  const client = await connect({ start: false, cwd: job.worktree?.path ?? workspace });
-  const pending = await readPendingInput(client, job.opencodeSessionId);
+  const { client, items: pending } = await readJobInbox(workspace, job);
   if (pending.length === 0) {
     saveInbox(workspace, job.id, []);
     throw new CompanionError(`Job ${job.id} has no question or permission request waiting.`);
@@ -34,7 +32,7 @@ export async function run(argv) {
   const item = pickInboxItem(pending, options.item);
   const reply = await answerInboxItem(client, job.opencodeSessionId, item, { text, fields, reject: !!options.reject });
   const remaining = pending.filter((other) => other.id !== item.id);
-  saveInbox(workspace, job.id, remaining);
+  saveInbox(workspace, job.id, remaining, { answered: [item.id] });
 
   if (options.json) {
     const { summary, ...details } = reply;

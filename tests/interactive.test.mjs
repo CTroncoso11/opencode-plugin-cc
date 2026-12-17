@@ -52,6 +52,27 @@ describe("inbox items", () => {
     assert.deepEqual(permissionDecision("no, use the fixture instead"), { decision: "reject", message: "use the fixture instead" });
     assert.deepEqual(permissionDecision("not now", true), { decision: "reject", message: "not now" });
     assert.throws(() => permissionDecision("maybe"), /once, always or reject/);
+    assert.deepEqual(permissionDecision("allow always"), { decision: "always", message: undefined });
+    assert.deepEqual(permissionDecision("yes always, for this repo"), { decision: "always", message: "for this repo" });
+    assert.deepEqual(permissionDecision("allow once"), { decision: "once", message: undefined });
+    assert.deepEqual(permissionDecision("yes do it"), { decision: "once", message: "do it" });
+    assert.deepEqual(permissionDecision("no always"), { decision: "reject", message: "always" });
+  });
+
+  it("matches an option by its value or label before its number", () => {
+    const retries = formItem({
+      ...colorForm(),
+      fields: [{ key: "q0", type: "string", title: "How many retries?", options: ["3", "1", "2"].map((value) => ({ value, label: value })) }],
+    });
+    assert.deepEqual(formAnswer(retries, "1"), { q0: "1" });
+    assert.deepEqual(formAnswer(retries, "3"), { q0: "3" });
+    assert.throws(() => formAnswer(retries, "4"), /Options: 3, 1, 2\./);
+    assert.deepEqual(describeInboxItem(retries), ["- Question `frm_color`: How many retries?", "  Options: 3; 1; 2"]);
+    const multi = formItem({
+      ...colorForm(),
+      fields: [{ key: "q0", type: "multiselect", options: ["10", "1"].map((value) => ({ value, label: value })) }],
+    });
+    assert.deepEqual(formAnswer(multi, "1, 10"), { q0: ["1", "10"] });
   });
 
   it("turns answer text into typed form values", () => {
@@ -202,7 +223,32 @@ test("a foreground task still fails fast on a permission request and points to -
   const failed = await cli(t, baseUrl)("task", "Read external files");
   assert.equal(failed.exitCode, 1);
   assert.match(failed.stdout, /needs permission for external_directory/);
-  assert.match(failed.stdout, /run the task with --background to answer it/);
+  assert.match(failed.stdout, /run the task with --background \(without --unattended\) to answer it/);
+});
+
+test("a background task with --unattended fails fast on a permission request and denies questions", async (t) => {
+  const { baseUrl, calls } = await serveV2(t, { permission: true });
+  const run = cli(t, baseUrl);
+  const jobID = (await run("task", "--background", "--unattended", "Read external files")).stdout.match(/background: (\S+)/)[1];
+  const failed = await run("wait-and-result", jobID, "--max-wait", "10");
+  assert.equal(failed.exitCode, 1, failed.stderr);
+  assert.match(failed.stdout, /needs permission for external_directory/);
+  const rules = calls.find((c) => c.method === "PATCH").body.permissions;
+  assert.ok(rules.some((p) => p.action === "question" && p.effect === "deny"));
+});
+
+test("cancel clears the inbox, and result without an ID shows a waiting job", async (t) => {
+  const { baseUrl } = await serveV2(t, { waiting: { forms: [colorForm()], permissions: [] } });
+  const run = cli(t, baseUrl, relayEnv);
+  const jobID = (await run("task", "--background", "Ask")).stdout.match(/background: (\S+)/)[1];
+  await waitForStatus(run, jobID, "waiting-input");
+  const latest = await run("result");
+  assert.equal(latest.exitCode, 5, latest.stderr);
+  assert.match(latest.stdout, new RegExp(`## Job: ${jobID}`));
+  assert.equal((await run("cancel", jobID)).exitCode, 0);
+  const view = JSON.parse((await run("status", jobID, "--json")).stdout).job;
+  assert.equal(view.status, "cancelled");
+  assert.deepEqual(view.inbox, []);
 });
 
 test("the stop hook tells Claude that a job waits for an answer", async (t) => {
@@ -224,4 +270,56 @@ test("the stop hook tells Claude that a job waits for an answer", async (t) => {
   });
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stderr, /task-wait is waiting for an answer\. .*\/opencode:answer task-wait <answer>/);
+});
+
+test("saveInbox ignores answered items and jobs that are no longer active", async (t) => {
+  const data = createTmpDir();
+  t.after(() => cleanupTmpDir(data));
+  const previous = process.env.OPENCODE_COMPANION_DATA;
+  process.env.OPENCODE_COMPANION_DATA = data;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OPENCODE_COMPANION_DATA;
+    else process.env.OPENCODE_COMPANION_DATA = previous;
+  });
+  const state = await import("../plugins/opencode/scripts/lib/state.mjs");
+  const { findJob } = await import("../plugins/opencode/scripts/lib/job-control.mjs");
+  const { saveInbox } = await import("../plugins/opencode/scripts/lib/inbox-state.mjs");
+  const workspace = data;
+  const question = formItem(colorForm());
+  state.upsertJob(workspace, { id: "task-race", type: "task", status: "running" });
+
+  assert.equal(saveInbox(workspace, "task-race", [question]), true);
+  assert.equal(findJob(workspace, "task-race").status, "waiting-input");
+  assert.equal(saveInbox(workspace, "task-race", [question]), false, "an unchanged inbox is not saved again");
+
+  assert.equal(saveInbox(workspace, "task-race", [], { answered: [question.id] }), true);
+  assert.equal(saveInbox(workspace, "task-race", [question]), false, "a stale poll cannot bring the answered item back");
+  assert.equal(findJob(workspace, "task-race").status, "running");
+
+  state.upsertJob(workspace, { id: "task-race", status: "completed" });
+  assert.equal(saveInbox(workspace, "task-race", [], { answered: ["frm_other"] }), false);
+  assert.equal(findJob(workspace, "task-race").status, "completed");
+});
+
+test("the stop hook names every waiting job, also behind a running one", async (t) => {
+  const workspace = createTmpDir();
+  t.after(() => cleanupTmpDir(workspace));
+  const env = { ...process.env, OPENCODE_COMPANION_DATA: workspace };
+  const state = await import("../plugins/opencode/scripts/lib/state.mjs");
+  const previous = process.env.OPENCODE_COMPANION_DATA;
+  process.env.OPENCODE_COMPANION_DATA = workspace;
+  try {
+    state.upsertJob(workspace, { id: "task-run", type: "task", status: "running", sessionId: "claude-session" });
+    state.upsertJob(workspace, { id: "task-ask", type: "task", status: "waiting-input", sessionId: "claude-session", inbox: [permissionItem(shellPermission())] });
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_COMPANION_DATA;
+    else process.env.OPENCODE_COMPANION_DATA = previous;
+  }
+  const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
+  const result = await runCommand(process.execPath, [script], {
+    cwd: workspace, env, input: JSON.stringify({ cwd: workspace, session_id: "claude-session" }),
+  });
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.match(result.stderr, /task-ask is waiting for an answer\./);
+  assert.match(result.stderr, /task-run is still running\./);
 });

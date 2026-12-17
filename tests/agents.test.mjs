@@ -121,5 +121,7 @@ describe("forwarding skill commands", { skip: !SH && "sh is not on PATH" }, () =
     assert.match(waited.stdout, /- \*\*Status\*\*: completed/);
     const prompts = calls.filter((c) => c.path.endsWith("/prompt")).map((c) => c.body.text);
     assert.deepEqual(prompts, [task], "the task text reaches OpenCode unchanged");
+    const rules = calls.find((c) => c.method === "PATCH").body.permissions;
+    assert.ok(rules.some((p) => p.action === "question" && p.effect === "deny"), "the forwarded job runs unattended");
   });
 });

@@ -54,6 +54,7 @@ export async function run(argv) {
     phase: "cancelled",
     completedAt: new Date().toISOString(),
     errorMessage: "Cancelled by user",
+    inbox: [],
   });
 
   console.log(`Cancelled job: ${job.id}`);

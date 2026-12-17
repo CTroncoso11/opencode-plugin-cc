@@ -95,7 +95,7 @@ export function toJobView(job, workspacePath) {
     logFile: job.logFile ?? jobLogPath(workspacePath, job.id),
     progressPreview: job.progressPreview ?? null,
     breadcrumb: job.breadcrumb ?? null,
-    inbox: job.inbox ?? [],
+    inbox: isActiveJob(job) ? job.inbox ?? [] : [],
   };
 }
 

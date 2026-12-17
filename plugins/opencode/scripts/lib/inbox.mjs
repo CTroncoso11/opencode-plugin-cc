@@ -100,27 +100,40 @@ export function pickInboxItem(items, ref) {
  */
 export function permissionDecision(text, reject = false) {
   if (reject) return { decision: "reject", message: text || undefined };
-  const [first = "", ...rest] = text.split(/\s+/);
-  const decision = PERMISSION_WORDS.get(first.toLowerCase().replace(/[.,:;!]+$/, ""));
-  if (!decision) {
+  const words = text.trim().split(/\s+/);
+  const word = (index) => PERMISSION_WORDS.get((words[index] ?? "").toLowerCase().replace(/[.,:;!]+$/, ""));
+  const first = word(0);
+  if (!first) {
     throw usageError("Answer a permission request with once, always or reject, optionally followed by a reason.");
   }
-  return { decision, message: rest.join(" ") || undefined };
+  const second = first === "reject" ? undefined : word(1);
+  if (!second || second === "reject") return { decision: first, message: words.slice(1).join(" ") || undefined };
+  const decision = first === "always" || second === "always" ? "always" : "once";
+  return { decision, message: words.slice(2).join(" ") || undefined };
 }
 
 function fieldName(field) {
   return field.title ?? field.key;
 }
 
+// An option's value or label wins over its number, so "1" picks the option
+// named "1" even when it is not the first one.
 function matchOption(field, raw) {
   const text = raw.trim();
+  const lower = text.toLowerCase();
+  const option = field.options.find((o) => o.value.toLowerCase() === lower)
+    ?? field.options.find((o) => o.label.toLowerCase() === lower);
+  if (option) return option.value;
   const index = /^\d+$/.test(text) ? Number(text) : 0;
   if (index >= 1 && index <= field.options.length) return field.options[index - 1].value;
-  const lower = text.toLowerCase();
-  const option = field.options.find((o) => o.value.toLowerCase() === lower || o.label.toLowerCase() === lower);
-  if (option) return option.value;
   if (field.custom || field.options.length === 0) return text;
-  throw usageError(`"${text}" is not an option for ${fieldName(field)}. Options: ${field.options.map((o, i) => `${i + 1}) ${o.label}`).join(", ")}.`);
+  throw usageError(`"${text}" is not an option for ${fieldName(field)}. Options: ${field.options.map((o, i) => `${optionNumber(field, i)}${o.label}`).join(", ")}.`);
+}
+
+// Options named by numbers are listed without their own numbers, so the
+// list never shows "1) 3".
+function optionNumber(field, index) {
+  return field.options.some((o) => /^\d+$/.test(o.value.trim()) || /^\d+$/.test(o.label.trim())) ? "" : `${index + 1}) `;
 }
 
 /**
@@ -233,7 +246,7 @@ export async function answerInboxItem(client, sessionId, item, { text = "", fiel
 }
 
 function optionList(field) {
-  const options = field.options.map((o, i) => `${i + 1}) ${o.label}${o.description ? ` - ${o.description}` : ""}`).join("; ");
+  const options = field.options.map((o, i) => `${optionNumber(field, i)}${o.label}${o.description ? ` - ${o.description}` : ""}`).join("; ");
   const hints = [
     field.type === "multiselect" ? "pick one or more, comma-separated" : null,
     field.custom ? "other text is accepted" : null,
@@ -261,7 +274,7 @@ export function describeInboxItem(item, indent = "") {
     return [
       `${indent}- Permission \`${item.id}\`: ${item.action} ${item.resources.join(", ")}`.trimEnd(),
       ...(item.message ? [`${indent}  ${item.message}`] : []),
-      `${indent}  Reply: once, always${item.save.length ? ` (saves ${item.save.join(", ")})` : ""} or reject`,
+      `${indent}  Reply: once, always${item.save.length ? ` (saves ${item.save.join(", ")})` : ""} or reject; always keeps the approval in OpenCode for this project after the job`,
     ];
   }
   const several = item.fields.length > 1;

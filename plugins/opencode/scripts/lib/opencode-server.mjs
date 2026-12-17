@@ -249,9 +249,9 @@ export function createClient(baseUrl, opts = {}) {
             return result.message;
           }
           if (onProgress) await onProgress(result);
-          const pending = await native.permission.list({ sessionID }, { signal });
-          if (pending.length && !relayInput) {
-            throw new Error(`OpenCode needs permission for ${pending[0].action}: ${pending[0].resources.join(", ")}. Configure a narrow allow rule and retry, or run the task with --background to answer it with the answer subcommand; no global permissions were changed.`);
+          const pending = relayInput ? [] : await native.permission.list({ sessionID }, { signal });
+          if (pending.length) {
+            throw new Error(`OpenCode needs permission for ${pending[0].action}: ${pending[0].resources.join(", ")}. Configure a narrow allow rule and retry, or run the task with --background (without --unattended) to answer it with the answer subcommand; no global permissions were changed.`);
           }
           await delay(POLL_MS, undefined, { signal });
         }

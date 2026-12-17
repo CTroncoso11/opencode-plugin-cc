@@ -23,14 +23,15 @@ function readHookInput() {
 }
 
 function runningTaskNote(state, sessionId) {
-  const jobs = state.jobs ?? [];
-  const running = jobs.find((job) => isActiveJob(job) && (!sessionId || job.sessionId === sessionId));
-  if (running?.status === WAITING_STATUS) {
-    return `OpenCode task ${running.id} is waiting for an answer. Check /opencode:status ${running.id} and reply with /opencode:answer ${running.id} <answer>, or use /opencode:cancel ${running.id} to stop it.`;
+  const active = (state.jobs ?? []).filter((job) => isActiveJob(job) && (!sessionId || job.sessionId === sessionId));
+  const waiting = active.filter((job) => job.status === WAITING_STATUS);
+  const running = active.find((job) => job.status !== WAITING_STATUS);
+  const notes = waiting.map((job) =>
+    `OpenCode task ${job.id} is waiting for an answer. Check /opencode:status ${job.id} and reply with /opencode:answer ${job.id} <answer>, or use /opencode:cancel ${job.id} to stop it.`);
+  if (running) {
+    notes.push(`OpenCode task ${running.id} is still running. Check /opencode:status and use /opencode:cancel ${running.id} if you want to stop it before ending the session.`);
   }
-  return running
-    ? `OpenCode task ${running.id} is still running. Check /opencode:status and use /opencode:cancel ${running.id} if you want to stop it before ending the session.`
-    : null;
+  return notes.length > 0 ? notes.join(" ") : null;
 }
 
 function buildStopReviewPrompt(input) {
