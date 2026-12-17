@@ -67,6 +67,22 @@ test("foreground and detached CLI tasks honor --model and report the model and a
   }
 });
 
+test("a background task run from source passes the type-stripping flag to its worker", { skip: Boolean(process.versions.bun) && "Node flags only" }, async (t) => {
+  const { baseUrl } = await serveV2(t);
+  // Node before 22.18 does not strip types by default; this makes Node 24 behave the same.
+  const run = cli(t, baseUrl, { NODE_OPTIONS: "--no-experimental-strip-types" });
+  const source = path.resolve("plugins/opencode/scripts/opencode-companion.mjs");
+  const flags = ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"];
+  const started = await runCommand(process.execPath, [...flags, source, "task", "--background", "Reply with the final output"], {
+    cwd: run.dataDir, env: run.env,
+  });
+  assert.equal(started.exitCode, 0, started.stderr);
+  const jobID = started.stdout.match(/background: (\S+)/)[1];
+  const result = await run("wait-and-result", jobID, "--max-wait", "10");
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.match(result.stdout, /Final V2 output/);
+});
+
 test("multi-line prompts with shell characters arrive intact from --prompt-file, stdin and argv", async (t) => {
   const { baseUrl, calls } = await serveV2(t);
   const run = cli(t, baseUrl);

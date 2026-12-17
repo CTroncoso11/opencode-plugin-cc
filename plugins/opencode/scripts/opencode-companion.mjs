@@ -331,8 +331,10 @@ async function handleTask(argv) {
     const logFile = jobLogPath(workspace, job.id);
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     // The worker reads the prompt from the job record, so the prompt never
-    // passes through a command line.
-    const child = spawnDetached(process.execPath, [COMPANION_SCRIPT, "task-worker", "--job-id", job.id, "--cwd", workspace], {
+    // passes through a command line. It inherits the runtime flags, such as
+    // --experimental-strip-types, which the sources need on Node before 22.18.
+    const workerArgs = [...process.execArgv, COMPANION_SCRIPT, "task-worker", "--job-id", job.id, "--cwd", workspace];
+    const child = spawnDetached(process.execPath, workerArgs, {
       cwd: workspace,
       logFile,
     });
