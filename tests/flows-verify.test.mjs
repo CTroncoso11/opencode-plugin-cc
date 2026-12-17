@@ -38,6 +38,8 @@ before(async () => {
     ...await import("../plugins/opencode/scripts/lib/config.mjs"),
     ...await import("../plugins/opencode/scripts/lib/render.mjs"),
     ...await import("../plugins/opencode/scripts/cross-review-hook.mjs"),
+    ...await import("../plugins/opencode/scripts/lib/auto-heal.mjs"),
+    ...await import("../plugins/opencode/scripts/lib/job-hooks.mjs"),
   };
   await import("../plugins/opencode/scripts/lib/job-hooks/flows-verify.mjs");
   await import("../plugins/opencode/scripts/lib/report-sections/flows-verify.mjs");
@@ -87,6 +89,29 @@ describe("verify helpers", () => {
     assert.equal(slow.passed, false);
   });
 
+  it("accepts --verify-retries without --verify when the command is inherited", () => {
+    lib.validateVerifyOptions({ "verify-retries": "1" }, { requireCommand: false });
+    assert.throws(() => lib.validateVerifyOptions({ "verify-retries": "x" }, { requireCommand: false }), /whole number/);
+  });
+
+  it("runs verify in the folder the caller named, mapped into an isolated worktree", () => {
+    const sub = path.join(workspace, "pkg", "app");
+    fs.mkdirSync(sub, { recursive: true });
+    const worktree = createTmpDir("flows-wt");
+    fs.mkdirSync(path.join(worktree, "pkg", "app"), { recursive: true });
+    try {
+      const real = (dir) => fs.realpathSync(dir);
+      assert.equal(lib.verifyDirectory({ workspace, directory: workspace, flags: {} }), workspace);
+      assert.equal(real(lib.verifyDirectory({ workspace, directory: workspace, flags: { cwd: sub } })), real(sub));
+      assert.equal(real(lib.verifyDirectory({ workspace, directory: worktree, flags: { cwd: sub } })), real(path.join(worktree, "pkg", "app")));
+      assert.equal(lib.verifyDirectory({ workspace, directory: workspace, flags: { cwd: path.dirname(workspace) } }), workspace);
+      fs.mkdirSync(path.join(workspace, "only-here"), { recursive: true });
+      assert.equal(lib.verifyDirectory({ workspace, directory: worktree, flags: { workspace: path.join(workspace, "only-here") } }), worktree);
+    } finally {
+      cleanupTmpDir(worktree);
+    }
+  });
+
   it("keeps the end of a long output", () => {
     const text = lib.tailText("a".repeat(50) + "END", 10);
     assert.match(text, /characters cut/);
@@ -131,6 +156,34 @@ describe("--verify on a task run", () => {
     const report = lib.renderResult(job, {});
     assert.match(report, /- \*\*Result\*\*: failed \(2 attempts\)/);
     assert.match(report, /```\nstill broken\n```/);
+  });
+
+  it("lets the later onAfterRun hooks see a verify failure", async (t) => {
+    const seen = [];
+    lib.registerJobHook({ id: "zz-observer", onAfterRun: (ctx, result) => { seen.push({ ok: result.ok, error: result.error?.message }); } });
+    t.after(() => lib.unregisterJobHook("zz-observer"));
+    const { job, error } = await runFixtureTask(t, { flags: { verify: "exit 5" } });
+    assert.match(error?.message ?? "", /Verify failed after 1 attempt/);
+    assert.equal(job.status, "failed");
+    assert.deepEqual(seen, [{ ok: false, error: error.message }]);
+  });
+
+  it("runs verify in the --cwd folder", async (t) => {
+    const sub = path.join(workspace, "sub-verify");
+    fs.mkdirSync(sub, { recursive: true });
+    const { job, error } = await runFixtureTask(t, { flags: { cwd: sub, verify: "test \"$(basename \"$PWD\")\" = sub-verify" } });
+    assert.equal(error, null);
+    assert.equal(job.verify.passed, true);
+  });
+});
+
+describe("auto-heal and a live worker", () => {
+  it("leaves jobs whose worker is alive to the worker", () => {
+    const base = { type: "task", status: "running", opencodeSessionId: "ses_x" };
+    const live = { ...base, id: "a", pid: process.pid };
+    const dead = { ...base, id: "b", pid: 999_999_999 };
+    const none = { ...base, id: "c" };
+    assert.deepEqual(lib.healableJobs([live, dead, none]).map((j) => j.id), ["b", "c"]);
   });
 });
 
@@ -188,6 +241,52 @@ describe("--plan-first and approval", () => {
     assert.ok(denies(patches.at(-1), "question"));
   });
 
+  it("reserves a plan for one builder under the state lock", async (t) => {
+    const { job: plan } = await runFixtureTask(t, { flags: { "plan-first": true } });
+    lib.reservePlanApproval(workspace, plan.id, "task-builder-1");
+    assert.equal(lib.findJob(workspace, plan.id).planApproval.approvedBy, "task-builder-1");
+    assert.throws(() => lib.reservePlanApproval(workspace, plan.id, "task-builder-2"), /already approved; job task-builder-1/);
+
+    const builder = lib.createJobRecord(workspace, "task", { id: "task-builder-1", request: {} });
+    lib.upsertJob(workspace, { id: builder.id, status: "failed" });
+    lib.reservePlanApproval(workspace, plan.id, "task-builder-3");
+    assert.equal(lib.findJob(workspace, plan.id).planApproval.approvedBy, "task-builder-3");
+  });
+
+  it("refuses an approval while another job uses the plan's session", async (t) => {
+    const { job: plan } = await runFixtureTask(t, { flags: { "plan-first": true } });
+    const busy = lib.createJobRecord(workspace, "task", { resumeSessionId: plan.opencodeSessionId, request: {} });
+    assert.throws(() => lib.assertApprovablePlan(lib.findJob(workspace, plan.id), workspace), new RegExp(`Job ${busy.id} is pending in the plan's OpenCode session`));
+    lib.upsertJob(workspace, { id: busy.id, status: "completed" });
+    lib.assertApprovablePlan(lib.findJob(workspace, plan.id), workspace);
+  });
+
+  it("a revised plan replaces the earlier plan of the session", async (t) => {
+    const server = await serveV2(t);
+    const { job: first } = await runFixtureTask(t, { server, flags: { "plan-first": true } });
+    const { job: revised, error, calls } = await runFixtureTask(t, {
+      server, flags: { "plan-first": true, "resume-job": first.id }, resumeSessionId: first.opencodeSessionId,
+    });
+    assert.equal(error, null);
+    const sent = prompts(calls).at(-1);
+    assert.match(sent, /^Plan first\./);
+    assert.match(sent, /Revise your plan above/);
+    assert.match(sent, /Feedback:\nDo it$/);
+    assert.doesNotMatch(sent, /Task:/);
+    assert.equal(revised.parentJobId, first.id);
+    assert.deepEqual(lib.findJob(workspace, first.id).planApproval, { status: "superseded", approvedBy: null, supersededBy: revised.id });
+    assert.throws(() => lib.assertApprovablePlan(lib.findJob(workspace, first.id), workspace), new RegExp(`approve the revised plan of job ${revised.id}`));
+    assert.match(lib.renderResult(lib.findJob(workspace, first.id), {}), new RegExp(`Revised; approve the revised plan of job ${revised.id}`));
+    lib.assertApprovablePlan(revised, workspace);
+  });
+
+  it("approval flags: the plan's, overridden by the approval's own, with the plan's folder", () => {
+    const plan = { id: "task-p", request: { flags: { verify: "npm test", "max-cost": "1", cwd: "/repo/pkg", "plan-first": true, background: true } } };
+    assert.deepEqual(lib.approvalFlags(plan, { "verify-retries": "2", "max-cost": "3", cwd: "/elsewhere", approve: true, "resume-job": "task-p" }), {
+      verify: "npm test", "max-cost": "3", "verify-retries": "2", cwd: "/repo/pkg", approve: true, "resume-job": "task-p",
+    });
+  });
+
   it("approval prompts carry the reviewer's notes", () => {
     assert.equal(lib.approvalPrompt(lib.DEFAULT_APPROVAL_NOTE), lib.approvalPrompt(""));
     assert.match(lib.approvalPrompt("Skip step 3"), /Notes from the reviewer:\nSkip step 3$/);
@@ -218,16 +317,21 @@ describe("plan-first and verify through the CLI", () => {
     assert.match(result.stdout, /### Plan\n\nApproved; job task-/);
   });
 
-  it("task --resume-job <plan> --approve works without text, in the background too", async (t) => {
+  it("task --resume-job <plan> --approve works without text, in the background too, and inherits the plan's flags", async (t) => {
     const { baseUrl, calls } = await serveV2(t);
     const run = cli(t, baseUrl);
-    const plan = await run("task", "--plan-first", "Add a greeting");
+    const plan = await run("task", "--plan-first", "--verify", "exit 0", "Add a greeting");
     const planId = plan.stdout.match(/## Job: (\S+)/)[1];
     const started = await run("task", "--background", "--resume-job", planId, "--approve");
     assert.equal(started.exitCode, 0, started.stderr);
     const jobId = started.stdout.match(/background: (\S+)/)[1];
+    const again = await run("task", "--resume-job", planId, "--approve");
+    assert.equal(again.exitCode, 3);
+    assert.match(again.stderr, new RegExp(`already approved; job ${jobId}`));
     const done = await run("wait-and-result", jobId, "--max-wait", "10");
     assert.equal(done.exitCode, 0, done.stderr);
+    assert.match(done.stdout, /### Verify[\s\S]*`exit 0`[\s\S]*passed/);
+    assert.match(done.stdout, /- \*\*Agent\*\*: build/);
     assert.equal(prompts(calls).at(-1), lib.approvalPrompt(""));
     const status = JSON.parse((await run("status", planId, "--json")).stdout);
     assert.equal(status.job.status, "completed");
@@ -242,6 +346,7 @@ describe("plan-first and verify through the CLI", () => {
       [["task", "--plan-first", "--approve", "x"], /not both/],
       [["task", "--plan-first", "--agent", "plan", "x"], /leave out --agent plan/],
       [["task", "--approve", "x"], /needs --resume-job/],
+      [["task", "--agent", "plan", "--verify", "exit 0", "--verify-retries", "1", "x"], /plan agent is read-only/],
       [["approve"], /needs the ID/],
     ];
     for (const [args, pattern] of cases) {
@@ -254,6 +359,35 @@ describe("plan-first and verify through the CLI", () => {
     const notPlan = await run("approve", id);
     assert.equal(notPlan.exitCode, 3);
     assert.match(notPlan.stderr, /not a --plan-first task/);
+  });
+
+  it("a revision keeps the plan's flags, and only the revised plan can be approved", async (t) => {
+    const { baseUrl, calls } = await serveV2(t);
+    const run = cli(t, baseUrl);
+    const plan = await run("task", "--plan-first", "--verify", "exit 0", "Add a greeting");
+    const planId = plan.stdout.match(/## Job: (\S+)/)[1];
+    const revised = await run("task", "--resume-job", planId, "--plan-first", "Use", "French");
+    assert.equal(revised.exitCode, 0, revised.stderr);
+    const revisedId = revised.stdout.match(/## Job: (\S+)/)[1];
+    assert.match(prompts(calls).at(-1), /Feedback:\nUse French$/);
+    assert.match((await run("result", planId)).stdout, new RegExp(`Revised; approve the revised plan of job ${revisedId}`));
+    const old = await run("approve", planId);
+    assert.equal(old.exitCode, 3);
+    assert.match(old.stderr, /was revised/);
+    const build = await run("approve", revisedId);
+    assert.equal(build.exitCode, 0, build.stderr);
+    assert.match(build.stdout, /### Verify[\s\S]*`exit 0`[\s\S]*passed/);
+  });
+
+  it("approve --verify-retries alone overrides the retries of the plan's --verify", async (t) => {
+    const { baseUrl, calls } = await serveV2(t);
+    const run = cli(t, baseUrl);
+    const plan = await run("task", "--plan-first", "--verify", "echo nope; exit 1", "Add a greeting");
+    const planId = plan.stdout.match(/## Job: (\S+)/)[1];
+    const build = await run("approve", planId, "--verify-retries", "1");
+    assert.equal(build.exitCode, 1, build.stderr);
+    assert.match(build.stdout, /failed \(2 attempts\)/);
+    assert.match(prompts(calls).at(-1), /^Verification failed/);
   });
 
   it("refuses an empty --cwd instead of using the current folder", async (t) => {
@@ -289,13 +423,29 @@ describe("cross-review", () => {
   }
 
   it("recognizes companion calls and their --cwd folders", () => {
-    assert.equal(lib.isCompanionCall({ tool_name: "Bash", tool_input: { command: "sh \"/p/scripts/run.sh\" task" } }), true);
+    assert.equal(lib.isCompanionCall({ tool_name: "Bash", tool_input: { command: "sh \"/home/u/.claude/plugins/cache/m/opencode/3.0.0/scripts/run.sh\" task" } }), true);
+    assert.equal(lib.isCompanionCall({ tool_name: "Bash", tool_input: { command: "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" status" } }), true);
+    assert.equal(lib.isCompanionCall({ tool_name: "Bash", tool_input: { command: "node C:/x/opencode-companion.mjs status" } }), true);
     assert.equal(lib.isCompanionCall({ tool_name: "Bash", tool_input: { command: "ls" } }), false);
+    assert.equal(lib.isCompanionCall({ tool_name: "Bash", tool_input: { command: "sh ./run.sh build" } }), false);
+    assert.equal(lib.isCompanionCall({ tool_name: "Bash", tool_input: { command: "sh /work/app/scripts/run.sh" } }), false);
     assert.equal(lib.isCompanionCall({ tool_name: "Agent", tool_input: { subagent_type: "opencode:opencode-worker" } }), true);
     assert.equal(lib.isCompanionCall({ tool_name: "Agent", tool_input: { subagent_type: "general-purpose" } }), false);
     assert.ok(lib.cwdArguments({ command: "run.sh task --cwd \"C:\\repo a\"" }).includes("C:/repo a"));
-    assert.ok(lib.cwdArguments({ prompt: "Fix it\ncwd: /b" }).includes("/b"));
-    assert.ok(lib.cwdArguments({ prompt: "--cwd=/c do" }).includes("/c"));
+    assert.ok(lib.cwdArguments({ prompt: "Fix it\ncwd: /b" }, { windows: false }).includes("/b"));
+    assert.ok(lib.cwdArguments({ prompt: "--cwd=/c do" }, { windows: false }).includes("/c"));
+    assert.deepEqual(lib.cwdArguments({ command: "run.sh task --cwd /d/repo x" }, { windows: true }), ["D:/repo"]);
+    assert.deepEqual(lib.cwdArguments({ command: "run.sh task --cwd \"/c\"" }, { windows: true }), ["C:/"]);
+    assert.deepEqual(lib.cwdArguments({ command: "run.sh task --cwd /tmp/x" }, { windows: true }), ["/tmp/x"]);
+    assert.deepEqual(lib.cwdArguments({ command: "run.sh task --cwd /d/repo" }, { windows: false }), ["/d/repo"]);
+  });
+
+  it("runs the PostToolUse hook for Bash only on commands that run run.sh", () => {
+    const config = JSON.parse(fs.readFileSync(path.resolve("plugins/opencode/hooks/hooks.json"), "utf8"));
+    const groups = config.hooks.PostToolUse;
+    const bash = groups.find((group) => group.matcher === "Bash");
+    assert.deepEqual(bash.hooks.map((hook) => hook.if), ["Bash(*run.sh*)"]);
+    assert.ok(groups.some((group) => group.matcher === "Agent|Task" && group.hooks.every((hook) => /cross-review-hook\.mjs PostToolUse/.test(hook.command))));
   });
 
   it("is silent while the crossReview setting is off", async () => {
@@ -316,7 +466,7 @@ describe("cross-review", () => {
     const ignored = await runHook("PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" }, cwd: workspace, session_id: "s" });
     assert.equal(ignored.stdout.trim(), "");
 
-    const res = await runHook("PostToolUse", { tool_name: "Bash", tool_input: { command: `sh run.sh wait-and-result x --cwd "${workspace}"` }, cwd: "/", session_id: "s" });
+    const res = await runHook("PostToolUse", { tool_name: "Bash", tool_input: { command: `sh "/plugins/opencode/scripts/run.sh" wait-and-result x --cwd "${workspace}"` }, cwd: "/", session_id: "s" });
     assert.equal(res.exitCode, 0, res.stderr);
     const context = JSON.parse(res.stdout).hookSpecificOutput;
     assert.equal(context.hookEventName, "PostToolUse");

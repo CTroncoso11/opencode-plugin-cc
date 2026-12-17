@@ -1,8 +1,10 @@
 // --verify: run a shell command after a task and, with --verify-retries,
 // send its failure back to the same OpenCode session.
 
-import { spawn, spawnSync } from "node:child_process";
-import { mergeEnv, resolveExecutable } from "./process.mjs";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { killProcessTree, mergeEnv, resolveExecutable } from "./process.mjs";
 import { usageError } from "./errors.mjs";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -17,13 +19,15 @@ const OUTPUT_LIMIT = 8_000;
 /**
  * Check --verify and --verify-retries.
  * @param {Record<string, unknown>} options
+ * @param {{ requireCommand?: boolean }} [opts] - requireCommand: false when the
+ *   command may come from elsewhere, as an approval inherits its plan's --verify
  */
-export function validateVerifyOptions(options) {
+export function validateVerifyOptions(options, { requireCommand = true } = {}) {
   const cmd = options.verify;
   if (cmd !== undefined && !String(cmd).trim()) throw usageError("--verify needs a command, for example --verify \"npm test\".");
   const retries = options["verify-retries"];
   if (retries === undefined) return;
-  if (cmd === undefined) throw usageError("--verify-retries needs --verify <command>.");
+  if (cmd === undefined && requireCommand) throw usageError("--verify-retries needs --verify <command>.");
   const n = Number(retries);
   if (!Number.isInteger(n) || n < 0 || n > MAX_VERIFY_RETRIES) {
     throw usageError(`--verify-retries must be a whole number from 0 to ${MAX_VERIFY_RETRIES}.`);
@@ -52,14 +56,26 @@ export function tailText(text, limit = OUTPUT_LIMIT) {
   return value.length <= limit ? value : `[... ${value.length - limit} characters cut ...]\n${value.slice(-limit)}`;
 }
 
-function killTree(child) {
-  if (!child.pid) return;
+/**
+ * The folder a verify command runs in: the folder the caller named with
+ * --cwd or --workspace, mapped into the job's worktree when the job is
+ * isolated; else the job's folder.
+ * @param {{ workspace: string, directory: string, flags?: Record<string, unknown> }} job
+ * @returns {string}
+ */
+export function verifyDirectory({ workspace, directory, flags = {} }) {
+  const named = flags.cwd ?? flags.workspace;
+  if (typeof named !== "string" || !named.trim()) return directory;
+  let real;
   try {
-    if (IS_WINDOWS) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
-    else process.kill(-child.pid, "SIGKILL");
+    real = fs.realpathSync(path.resolve(named));
   } catch {
-    // Already gone
+    return directory;
   }
+  const relative = path.relative(fs.realpathSync(workspace), real);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return directory;
+  const target = path.join(directory, relative);
+  return fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ? target : directory;
 }
 
 /**
@@ -90,12 +106,21 @@ export function runVerifyCommand(cmd, { cwd, signal, timeoutMs = VERIFY_TIMEOUT_
     };
     child.stdout.on("data", append);
     child.stderr.on("data", append);
-    const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
-    const onAbort = () => killTree(child);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const killChild = () => killProcessTree(child.pid, "SIGKILL");
+    const timer = setTimeout(() => { timedOut = true; killChild(); }, timeoutMs);
+    signal?.addEventListener("abort", killChild, { once: true });
+    // The command runs in its own process group and would outlive a worker
+    // stopped by cancel (SIGTERM) or Ctrl+C.
+    const exitCodes = { SIGTERM: 143, SIGINT: 130 };
+    const onTerminate = (name) => {
+      killChild();
+      process.exit(exitCodes[name]);
+    };
+    for (const name of Object.keys(exitCodes)) process.once(name, onTerminate);
     const done = (exitCode, error) => {
       clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      signal?.removeEventListener("abort", killChild);
+      for (const name of Object.keys(exitCodes)) process.removeListener(name, onTerminate);
       if (signal?.aborted) return reject(signal.reason);
       if (error) append(`\n${error.message}`);
       if (timedOut) append(`\nTimed out after ${Math.round(timeoutMs / 1000)}s.`);

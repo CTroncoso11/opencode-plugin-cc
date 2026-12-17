@@ -217,15 +217,22 @@ and may increase latency and model usage.
   agent and returns a plan; nothing is changed and the report ends with
   `### Plan awaiting approval`. `approve <job-id> [notes]` (or
   `task --resume-job <job-id> --approve [notes]`) continues the same OpenCode
-  session with the `build` agent. The approval inherits the plan job's flags
-  (verify, model, limits, isolated worktree). Revise a plan with
-  `task --resume-job <job-id> --plan-first "<feedback>"`.
-- **Verify.** `--verify "<cmd>"` runs a shell command in the job's folder after
+  session with the `build` agent. Both forms inherit the plan job's flags
+  (verify, model, limits, isolated worktree, folder); flags given to the
+  approval override them. A plan is approved once: a second approval is refused
+  unless the first build failed or was cancelled, and while another job uses the
+  plan's session. Revise a plan with
+  `task --resume-job <job-id> --plan-first "<feedback>"`: OpenCode revises its
+  plan with the feedback, and the earlier plan can no longer be approved.
+- **Verify.** `--verify "<cmd>"` runs a shell command in the folder given with
+  `--cwd` (inside the job's worktree for an isolated job) after
   OpenCode finishes (`sh -c`, Git Bash on Windows; `CI=1`; 15 minutes at most,
   `OPENCODE_VERIFY_TIMEOUT_MS`). `--verify-retries <n>` (0-10) sends a failing
   command's output back to the same session and runs it again, up to `n` times;
-  the fix-up turns use `commandModels.verify` when it is set. The job fails when
-  the command still fails. The report shows a `### Verify` section.
+  the fix-up turns use `commandModels.verify` when it is set. Retries need an
+  agent that can edit, so `--agent plan` refuses them. The job fails when
+  the command still fails. The report shows a `### Verify` section. The job
+  stays running until verify and its retries end, and `cancel` stops them.
 - **Ship a task.** `/opencode:ship-task <what to build>`: Claude reads the code
   and writes a plan, OpenCode builds it with `task --isolate --verify` in a job
   worktree, OpenCode's `/review` checks the worktree with a different model
@@ -235,7 +242,8 @@ and may increase latency and model usage.
 - **Cross-review.** With `config --set crossReview=true` (or
   `--scope workspace`), the plugin's hooks tell Claude once per job to review
   the diff of a finished OpenCode write job that changed files: a PostToolUse
-  hook after a companion call or an OpenCode subagent returns, and a Stop hook
+  hook after a companion call (a Bash command that runs the plugin's `run.sh`)
+  or an OpenCode subagent returns, and a Stop hook
   when Claude would otherwise end its turn first. Jobs of the last 24 hours
   count; plan jobs and jobs without changes are skipped. Claude reviews and
   reports; it does not fix anything unless you ask.
@@ -393,8 +401,10 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `task --resume-last` continues the newest task session in the workspace;
   `task --resume-job <task-id>` continues the session of that one task (it must
   have finished and belong to the same workspace).
-- `task --plan-first` returns a plan; `approve <task-id> [notes]` builds it in
-  the same session (`--background`, `--model`, `--verify`, `--verify-retries`).
+- `task --plan-first` returns a plan; `approve <task-id> [notes]` (or
+  `task --resume-job <task-id> --approve [notes]`) builds it in the same session
+  with the plan's flags; `--background`, `--model`, `--verify` and
+  `--verify-retries` override them.
 - `task --verify "<cmd>" [--verify-retries <n>]` checks the result with a shell
   command and sends failures back to OpenCode.
 - `review` runs OpenCode's built-in `/review` and accepts no custom instructions

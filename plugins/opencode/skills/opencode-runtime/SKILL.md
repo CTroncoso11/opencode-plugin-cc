@@ -94,14 +94,14 @@ Return a brief started acknowledgement with the OpenCode task ID. Let Claude's b
    sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" approve <plan-job-id> --background [notes]
    ```
 
-   Then wait for the new task ID as above. The approval inherits the plan job's flags (`--verify`, `--verify-retries`, `--model`, limits, an isolated worktree); `approve` may override `--model`, `--verify` and `--verify-retries`. `task --resume-job <plan-job-id> --approve [notes]` does the same for a plan that did not run in an isolated worktree.
-3. `Revise`: `task --resume-job <plan-job-id> --plan-first --prompt-file <feedback file>` writes a new plan in the same session.
+   Then wait for the new task ID as above. The approval inherits the plan job's flags (`--verify`, `--verify-retries`, `--model`, limits, an isolated worktree, the `--cwd` folder); `approve` may override `--model`, `--verify` and `--verify-retries`, each one alone. `task --resume-job <plan-job-id> --approve [notes]` does the same.
+3. `Revise`: `task --resume-job <plan-job-id> --plan-first --prompt-file <feedback file>` sends the feedback as changes to the plan, in the same session. When the revised plan is ready, the earlier plan can no longer be approved; approve the new plan job.
 
-A plan is approved once; `approve` refuses a second approval unless the first build failed or was cancelled.
+A plan is approved once; `approve` refuses a second approval unless the first build failed or was cancelled, and refuses while another job uses the plan's session.
 
 ## Verify and retries
 
-`--verify "<cmd>"` runs a shell command in the job's folder (its isolated worktree when it has one) after OpenCode finishes: `sh -c` (Git Bash on Windows), else the platform shell, with `CI=1`, for at most 15 minutes (`OPENCODE_VERIFY_TIMEOUT_MS`). `--verify-retries <n>` (0-10, default 0) sends a failing command's output back to the same session, up to `n` times, and runs the command again. The fix-up turns use `commandModels.verify` when it is set, else the task's model. The job fails when the command still fails; the report has a `### Verify` section with the command, the result and, on failure, the last output lines. Verify is skipped for a `--plan-first` plan and runs for its approval.
+`--verify "<cmd>"` runs a shell command in the `--cwd` folder (the same folder inside the isolated worktree when the job has one) after OpenCode finishes: `sh -c` (Git Bash on Windows), else the platform shell, with `CI=1`, for at most 15 minutes (`OPENCODE_VERIFY_TIMEOUT_MS`). `--verify-retries <n>` (0-10, default 0) sends a failing command's output back to the same session, up to `n` times, and runs the command again. The fix-up turns use `commandModels.verify` when it is set, else the task's model. Retries need an agent that can edit: `--agent plan` with `--verify-retries` is refused. The job stays `running` until verify and its retries end, so `status` and `result` do not report it early and `cancel` stops it. The job fails when the command still fails; the report has a `### Verify` section with the command, the result and, on failure, the last output lines. Verify is skipped for a `--plan-first` plan and runs for its approval.
 
 ## Cross-review
 

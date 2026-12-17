@@ -277,6 +277,11 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 A hook that throws fails the job with that error. Hooks for side effects that
 must never fail a job (notify, audit) must catch their own errors.
 
+An `onAfterRun` hook that fails the job but must let the later hooks run (they
+may notify, audit or record the failure) sets `result.ok = false` and
+`result.error` instead of throwing. The later hooks see the failure, and
+`runTask` fails the job with `result.error` after the last hook.
+
 ## Job record fields
 
 `createJobRecord` starts every new job with these fields

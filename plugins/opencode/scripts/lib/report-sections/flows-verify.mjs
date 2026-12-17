@@ -31,6 +31,9 @@ registerReportSection({
     if (approval.status === "approved") {
       return ["### Plan", "", `Approved; job ${approval.approvedBy ?? "unknown"} builds it in the same OpenCode session.`].join("\n");
     }
+    if (approval.status === "superseded") {
+      return ["### Plan", "", `Revised; approve the revised plan of job ${approval.supersededBy} instead.`].join("\n");
+    }
     if (approval.status !== "pending") return null;
     return [
       "### Plan awaiting approval",

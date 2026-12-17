@@ -6,6 +6,7 @@ import { loadState } from "../lib/state.mjs";
 import { isActiveJob, latestTaskSession } from "../lib/job-control.mjs";
 import { createJobRecord, getClaudeSessionId } from "../lib/tracked-jobs.mjs";
 import { launchTask } from "../lib/task-launch.mjs";
+import { startApproval } from "../lib/plan-first.mjs";
 
 export const schema = {
   valueOptions: ["model", "agent", "prompt-file", "resume-job"],
@@ -14,6 +15,7 @@ export const schema = {
 
 export async function run(argv) {
   const { options, positional, workspace } = await commandContext(argv, schema);
+  if (options.approve) return startApproval(workspace, String(options["resume-job"]), options, positional);
 
   const taskText = readPrompt(options, positional);
   if (!taskText) {

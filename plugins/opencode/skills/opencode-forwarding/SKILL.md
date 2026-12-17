@@ -27,8 +27,8 @@ The prompt you receive has routing controls and task text.
 | `--resume-job <task-id>` | Continue the session of that one task | `--resume-job <task-id>` |
 | `--fresh` | Start a new session | (no option) |
 | `--plan-first` | Plan with the read-only plan agent; the report returns the plan for approval | `--plan-first` |
-| `--verify "<cmd>"` | Run this command after OpenCode finishes; the job fails when it fails | `--verify "<cmd>"` |
-| `--verify-retries <n>` | Send a verify failure back to OpenCode up to n times | `--verify-retries <n>` |
+| `--verify "<cmd>"` | Run this command in the `--cwd` folder after OpenCode finishes; the job fails when it fails | `--verify "<cmd>"` |
+| `--verify-retries <n>` | Send a verify failure back to OpenCode up to n times (not with `--agent plan`) | `--verify-retries <n>` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
