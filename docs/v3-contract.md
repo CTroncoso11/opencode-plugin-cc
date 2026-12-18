@@ -195,7 +195,7 @@ API:
 
 `lib/model-routing.mjs` (`src/lib/model-routing.ts`) builds on it:
 `routeModel(explicit, workspace, command)` returns `{ model, routing }` for a
-job record, and `routingTable(workspace)` (`src/core/commands/models.ts`, on
+job record, and `routingTable(workspace)` (`src/core/model-routing-table.ts`, on
 the `Settings` service)
 lists the model of every command. Use `routeModel(undefined, workspace,
 "verify")` for the model of `--verify` retries; it rejects a bare name that is

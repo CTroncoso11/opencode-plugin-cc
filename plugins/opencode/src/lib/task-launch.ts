@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "../../scripts/lib/job-wait.mjs";
-import { runRoutedTask } from "../../scripts/lib/model-routing.mjs";
+import { runRoutedTask } from "./model-routing.ts";
 import { commandName, printJobReport } from "./cli.ts";
 import { CompanionError, EXIT, messageOf, usageError, type ExitCode } from "./errors.ts";
 import { isRecord, stringField, type JsonRecord } from "./json.ts";

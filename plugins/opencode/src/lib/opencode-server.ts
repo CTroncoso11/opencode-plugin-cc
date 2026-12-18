@@ -139,12 +139,13 @@ export interface SettledList<T> {
 /**
  * Read a server list (models, agents) until it stops changing. In a
  * workspace the server has not loaded yet, the first answers are empty or
- * partial. `first` is a list already read.
+ * partial. `first` is a list already read; `signal` stops the reads.
  */
-async function listSettled<T>(read: () => Promise<Listed<T>>, first: ReadonlyArray<T> | null = null): Promise<SettledList<T>> {
+async function listSettled<T>(read: () => Promise<Listed<T>>, first: ReadonlyArray<T> | null = null, signal?: AbortSignal): Promise<SettledList<T>> {
   let previous = first;
   for (let i = 0; i < LIST_TRIES; i++) {
-    if (previous) await delay(LIST_INTERVAL_MS);
+    signal?.throwIfAborted();
+    if (previous) await delay(LIST_INTERVAL_MS, undefined, { signal });
     const data = listData(await read());
     if (previous && data.length > 0 && data.length === previous.length) return { data, settled: true };
     previous = data;
@@ -168,29 +169,38 @@ export interface AgentLister {
   readonly listAgents: () => Promise<Listed<AgentInfo>>;
 }
 
-/** The server's model list once it stops changing; `first` is a list already read. */
+export interface SettleOptions<M> {
+  readonly types?: ReadonlyArray<string> | undefined;
+  /** A list already read. */
+  readonly first?: ReadonlyArray<M> | undefined;
+  /** Stops the reads when it aborts. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** The server's model list once it stops changing. */
 export function listModelsSettled<M extends ListedModel = ModelInfo>(
   client: ModelLister<M>,
-  { types, first }: { readonly types?: ReadonlyArray<string> | undefined; readonly first?: ReadonlyArray<M> | undefined } = {},
+  { types, first, signal }: SettleOptions<M> = {},
 ): Promise<SettledList<M>> {
-  return listSettled(() => client.listModels({ types }), first ?? null);
+  return listSettled(() => client.listModels({ types }), first ?? null, signal);
 }
 
 /**
  * Check a model reference against the server's model list. A model that is
  * missing from the first answer is checked again once the list is complete.
  * Skipped (false) when the list cannot be read, so validation never blocks a
- * working setup.
+ * working setup. An aborted `signal` stops the check with its reason.
  */
-export async function validateModel<M extends ListedModel>(client: ModelLister<M>, model: string): Promise<boolean> {
+export async function validateModel<M extends ListedModel>(client: ModelLister<M>, model: string, signal?: AbortSignal): Promise<boolean> {
   const ref = parseModel(model);
   const find = (models: ReadonlyArray<M>) =>
     models.find((m) => m.providerID === ref.providerID && (m.id === ref.id || m.modelID === ref.id));
   let models: ReadonlyArray<M>;
   try {
     models = listData(await client.listModels());
-    if (!find(models)) models = (await listModelsSettled(client, { first: models })).data;
-  } catch {
+    if (!find(models)) models = (await listModelsSettled(client, { first: models, signal })).data;
+  } catch (error) {
+    if (signal?.aborted) throw error;
     return false;
   }
   if (models.length === 0) return false;

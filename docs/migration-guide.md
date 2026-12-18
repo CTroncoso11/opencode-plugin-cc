@@ -55,7 +55,7 @@ JavaScript (model routing, flows) is interrupted with its command.
 | `report.ts` | `ReportJob`, `ResultData`, `SectionText`, `ReportSection`, `REPORT_ORDER` |
 | `hooks.ts` | `JOB_HOOK_EVENTS`, `JobContext`, `RunResult`, `JobHook`, `JobFinishedListener` |
 | `models.ts` | `ModelEntry` (the fields of a listed model the companion uses), `ModelCost`, `ModelCatalog` |
-| `decode.ts` | `asRecord`, `lenientDecoder` (decode known fields, drop the invalid ones, keep unknown keys) |
+| `decode.ts` | `asRecord`, `lenientDecoder` (decode known fields, drop the invalid ones, keep unknown keys), `optionalLenient` (an optional nested field that is dropped when it does not decode) |
 
 Data from outside (state files, job files, HTTP, hook input, environment) is
 decoded with these Schemas where it enters. Code past that point uses the types

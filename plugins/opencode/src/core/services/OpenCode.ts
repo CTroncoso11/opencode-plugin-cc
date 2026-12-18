@@ -84,24 +84,25 @@ const client = (directory: string, options: { readonly start?: boolean } = {}) =
   Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });
 
 const models = (directory: string, { all }: { readonly all: boolean }) =>
-  client(directory).pipe(
-    Effect.flatMap((connected) => Effect.all([
-      request(() => listModelsSettled(connected, { types: all ? MODEL_TYPES : undefined })),
-      Effect.promise(() => connected.defaultModel().then(formatModel, () => null)),
-    ], { concurrency: 2 })),
-    Effect.map(([listed, serverDefault]): ModelCatalog => ({
+  Effect.gen(function* () {
+    const connected = yield* client(directory);
+    const listed = yield* request((signal) => listModelsSettled(connected, { types: all ? MODEL_TYPES : undefined, signal }));
+    // Asked after the list: in a folder the server has not loaded yet, an earlier answer has no default.
+    const serverDefault = yield* Effect.promise(() => connected.defaultModel().then(formatModel, () => null));
+    return {
       models: listed.data.flatMap((model): ReadonlyArray<ModelEntry> => Option.toArray(decodeModel(model))),
+      listed: listed.data.length,
       complete: listed.settled,
       serverDefault,
-    })),
-  );
+    } satisfies ModelCatalog;
+  });
 
 const checkModel = (directory: string, model: string) =>
   Effect.gen(function* () {
     if (!(yield* Effect.promise(() => isServerRunning()))) return false;
     const connected = yield* Effect.option(client(directory, { start: false }));
     if (Option.isNone(connected)) return false;
-    return yield* Effect.tryPromise({ try: () => validateModel(connected.value, model), catch: fromLegacy });
+    return yield* Effect.tryPromise({ try: (signal) => validateModel(connected.value, model, signal), catch: fromLegacy });
   });
 
 export const OpenCodeLive = Layer.succeed(OpenCode, {

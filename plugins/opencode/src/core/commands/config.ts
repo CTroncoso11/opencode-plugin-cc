@@ -1,7 +1,6 @@
-import { Console, Effect, Layer, Option } from "effect";
+import { Console, Effect, Option } from "effect";
 import { MODEL_ENV, parseConfigValue, resolveProfile, settingSchema } from "../../lib/config.ts";
 import { EXIT } from "../../lib/errors.ts";
-import { routingLines } from "../../lib/model-routing.ts";
 import { parseModel } from "../../lib/opencode-server.ts";
 import { stateRoot } from "../../lib/state.ts";
 import { commandInput } from "../cli.ts";
@@ -9,10 +8,11 @@ import { GLOBAL_SCOPE, type ConfigScope } from "../domain/config.ts";
 import { ConfigOptions, type ConfigFlags } from "../domain/flags.ts";
 import { UsageError } from "../errors.ts";
 import { legacy } from "../legacy.ts";
-import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
-import { Settings, SettingsLive } from "../services/Settings.ts";
-import { WorkspaceOnGit } from "../services/Workspace.ts";
-import { routingTable } from "./models.ts";
+import { routingTable, routingTableLines } from "../model-routing-table.ts";
+import { OpenCode } from "../services/OpenCode.ts";
+import { Settings } from "../services/Settings.ts";
+
+export { layer } from "../model-routing-table.ts";
 
 /** One environment variable the companion reads, in `config` output. */
 export interface EnvRow {
@@ -140,7 +140,7 @@ export const config = (argv: ReadonlyArray<string>) =>
       `- Server: ${serverUrl} (${serverReachable ? "reachable" : "unreachable"})`,
       "\n### Environment variables\n",
       ...env.map((r) => `- ${r.name} = ${r.value} [${r.source}] — ${r.description}`),
-      `\n${routingLines(merged, routing).join("\n")}`,
+      `\n${routingTableLines(merged, routing).join("\n")}`,
     ];
     for (const [label, values] of [["Global settings", out.overrides.global], ["Workspace settings", out.overrides.workspace]] as const) {
       if (Object.keys(values).length === 0) continue;
@@ -149,5 +149,3 @@ export const config = (argv: ReadonlyArray<string>) =>
     yield* Console.log(lines.join("\n"));
     return EXIT.OK;
   });
-
-export const layer = Layer.mergeAll(OpenCodeLive, SettingsLive, WorkspaceOnGit);

@@ -4,19 +4,22 @@ import { Effect, Exit } from "effect";
 import { config, envRows } from "../../plugins/opencode/src/core/commands/config.ts";
 import { CONFIG_DEFAULTS, GLOBAL_SCOPE } from "../../plugins/opencode/src/core/domain/config.ts";
 import { exitCodeOf, UsageError, type CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
-import { field } from "../support.ts";
+import { field, keysOf, parseStdout } from "../support.ts";
 import { makeWorld, run, WORKSPACE } from "./fakes.ts";
 
-const parse = (stdout: ReadonlyArray<string>): unknown => JSON.parse(stdout.join("\n"));
+
+const assertUsageError = <A, E>(exit: Exit.Exit<A, E>, pattern: RegExp) => {
+  assert.ok(Exit.isFailure(exit));
+  const failure = Exit.findErrorOption(exit);
+  assert.ok(failure._tag === "Some" && failure.value instanceof UsageError, String(failure));
+  assert.match(failure.value.message, pattern);
+  assert.equal(exitCodeOf(failure.value), 3);
+};
 
 const usageFailure = async (argv: ReadonlyArray<string>, pattern: RegExp) => {
   const { layer, recorder } = makeWorld();
   const out = await run(Effect.exit(config(argv)), layer);
-  assert.ok(Exit.isFailure(out.value));
-  const failure = Exit.findErrorOption(out.value);
-  assert.ok(failure._tag === "Some" && failure.value instanceof UsageError, String(failure));
-  assert.match(failure.value.message, pattern);
-  assert.equal(exitCodeOf(failure.value), 3);
+  assertUsageError(out.value, pattern);
   assert.deepEqual(recorder.settingWrites, []);
 };
 
@@ -36,8 +39,8 @@ test("config --json prints every section in a fixed order", async () => {
   });
   const out = await run(config(["--json"]), layer);
   assert.equal(out.value, 0);
-  const json = parse(out.stdout);
-  assert.deepEqual(Object.keys(json as object), ["env", "workspace", "stateRoot", "defaultModel", "permissions", "server", "settings", "routing", "overrides"]);
+  const json = parseStdout(out.stdout);
+  assert.deepEqual(keysOf(json), ["env", "workspace", "stateRoot", "defaultModel", "permissions", "server", "settings", "routing", "overrides"]);
   assert.deepEqual(field(json, "defaultModel"), { value: "vendor/fast", source: "config" });
   assert.deepEqual(field(json, "server"), { url: "http://127.0.0.1:4096", reachable: true });
   assert.deepEqual(field(json, "overrides"), { global: { notify: true }, workspace: {} });
@@ -66,8 +69,42 @@ test("config saves a model it cannot check, with a warning, and rejects an unkno
 
   const unknown = makeWorld({ checkModel: (model) => Effect.fail<CompanionFailure>(new UsageError({ message: `Unknown model "${model}".` })) });
   const rejected = await run(Effect.exit(config(["--set", "profiles.x=vendor/missing"])), unknown.layer);
-  assert.ok(Exit.isFailure(rejected.value));
+  assertUsageError(rejected.value, /Unknown model "vendor\/missing"/);
   assert.deepEqual(unknown.recorder.settingWrites, []);
+});
+
+test("config --set checks a model setting given as a profile name, and saves other settings unchecked", async () => {
+  const { layer, recorder } = makeWorld({
+    config: { ...CONFIG_DEFAULTS, profiles: { strong: "vendor/strong#high" } },
+    checkModel: () => Effect.succeed(true),
+  });
+  assert.equal((await run(config(["--set", "gate.model=strong"]), layer)).value, 0);
+  assert.equal((await run(config(["--set", "notify=true"]), layer)).value, 0);
+  assert.deepEqual(recorder.checkedModels, ["vendor/strong#high"]);
+  assert.deepEqual(recorder.settingWrites, [
+    { scope: GLOBAL_SCOPE, keyPath: "gate.model", value: "strong" },
+    { scope: GLOBAL_SCOPE, keyPath: "notify", value: true },
+  ]);
+});
+
+test("config --unset and --unset-model remove the setting from the chosen scope", async () => {
+  const { layer, recorder } = makeWorld();
+  assert.equal((await run(config(["--unset", "notify", "--scope", "workspace"]), layer)).value, 0);
+  assert.equal((await run(config(["--unset-model"]), layer)).value, 0);
+  assert.deepEqual(recorder.checkedModels, []);
+  assert.deepEqual(recorder.settingWrites, [
+    { scope: WORKSPACE, keyPath: "notify", value: undefined },
+    { scope: GLOBAL_SCOPE, keyPath: "defaultModel", value: undefined },
+  ]);
+});
+
+test("config prints the stored values of each scope that has any", async () => {
+  const { layer } = makeWorld({ scopes: { [GLOBAL_SCOPE]: { notify: true, profiles: { fast: "vendor/fast" } }, [WORKSPACE]: { "gate.model": "fast" } } });
+  const text = (await run(config([]), layer)).stdout.join("\n");
+  assert.match(text, /\n\n### Global settings\n\n- notify = true\n- profiles = \{"fast":"vendor\/fast"\}\n\n### Workspace settings\n\n- gate\.model = "fast"$/);
+  const empty = (await run(config([]), makeWorld().layer)).stdout.join("\n");
+  assert.doesNotMatch(empty, /### (Global|Workspace) settings/);
+  assert.match(empty, /Escalate list: \(none\)$/);
 });
 
 test("config lists the environment, redacting the server password", () => {

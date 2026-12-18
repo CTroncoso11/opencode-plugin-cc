@@ -19,6 +19,12 @@ export const storedJobs = (workspace: string): JobData[] => loadState(workspace)
 export const field = (value: unknown, ...keys: ReadonlyArray<string>): unknown =>
   keys.reduce<unknown>((current, key) => (isRecord(current) ? current[key] : undefined), value);
 
+/** The JSON a command printed, one console line per array entry. */
+export const parseStdout = (stdout: ReadonlyArray<string>): unknown => JSON.parse(stdout.join("\n"));
+
+/** The keys of a parsed JSON object, in order; none when it is not an object. */
+export const keysOf = (value: unknown): string[] => (isRecord(value) ? Object.keys(value) : []);
+
 /** The objects of a parsed JSON array. */
 export const records = (value: unknown): JsonRecord[] => (Array.isArray(value) ? value.filter(isRecord) : []);
 

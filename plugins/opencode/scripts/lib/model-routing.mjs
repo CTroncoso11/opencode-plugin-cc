@@ -1,2 +1,2 @@
 // @ts-check
-export { routeModel, escalationChain, escalationAttempts, escalationPending, latestAttempt, runRoutedTask } from "../../src/lib/model-routing.ts";
+export { routeModel, escalationAttempts, escalationPending, latestAttempt } from "../../src/lib/model-routing.ts";

@@ -1,17 +1,18 @@
-import { Console, Effect, Layer } from "effect";
+import { Console, Effect } from "effect";
 import { EXIT } from "../../lib/errors.ts";
-import { ROUTED_COMMANDS, routingLines, routingRow } from "../../lib/model-routing.ts";
 import { commandInput } from "../cli.ts";
 import { ModelsOptions } from "../domain/flags.ts";
 import type { ModelEntry } from "../domain/models.ts";
-import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
-import { Settings, SettingsLive } from "../services/Settings.ts";
-import { WorkspaceOnGit } from "../services/Workspace.ts";
+import { routingTable, routingTableLines } from "../model-routing-table.ts";
+import { OpenCode } from "../services/OpenCode.ts";
+import { Settings } from "../services/Settings.ts";
+
+export { layer } from "../model-routing-table.ts";
 
 /** Base prices of a model, USD per 1M tokens. */
 export interface ModelPrice {
-  readonly input: number;
-  readonly output: number;
+  readonly input: number | undefined;
+  readonly output: number | undefined;
   readonly cacheRead: number | null;
   readonly tiered: boolean;
 }
@@ -84,7 +85,7 @@ export function formatTokens(n: number | null): string {
   return String(n);
 }
 
-const usd = (value: number | null): string => (value !== null && Number.isFinite(value) ? `$${+value.toFixed(4)}` : "?");
+const usd = (value: number | null | undefined): string => (typeof value === "number" && Number.isFinite(value) ? `$${+value.toFixed(4)}` : "?");
 
 export function formatPrice(price: ModelPrice | null): string {
   if (!price) return "?";
@@ -105,14 +106,6 @@ function catalogTable(rows: ReadonlyArray<CatalogRow>, typed: boolean): string[]
   return lines;
 }
 
-/** The model of every routed command in a workspace. */
-export const routingTable = (workspace: string) =>
-  Effect.gen(function* () {
-    const settings = yield* Settings;
-    return yield* Effect.forEach(ROUTED_COMMANDS, (command) =>
-      settings.model(undefined, { workspace, command }).pipe(Effect.map((choice) => routingRow(command, choice))));
-  });
-
 export const models = (argv: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const { options, workspace } = yield* commandInput(argv, ModelsOptions);
@@ -121,8 +114,10 @@ export const models = (argv: ReadonlyArray<string>) =>
     const config = yield* (yield* Settings).get(workspace);
     const rows = catalog(listed.models, { ...options, all, profiles: config.profiles, serverDefault: listed.serverDefault });
     const routing = yield* routingTable(workspace);
-    const exitCode = listed.models.length === 0 ? EXIT.FAILED : EXIT.OK;
-    const warning = listed.models.length === 0
+    const exitCode = listed.listed === 0 ? EXIT.FAILED : EXIT.OK;
+    const unread = listed.listed - listed.models.length;
+    if (unread > 0) yield* Console.error(`opencode-companion models: ${unread} listed model${unread === 1 ? "" : "s"} could not be read and ${unread === 1 ? "is" : "are"} not shown.`);
+    const warning = listed.listed === 0
       ? "OpenCode listed no models. Check the providers with /opencode:setup, or run the command again if OpenCode is still loading this folder."
       : listed.complete ? null : "The model list was still changing; it may be incomplete. Run the command again.";
     if (warning) yield* Console.error(`opencode-companion models: ${warning}`);
@@ -146,9 +141,7 @@ export const models = (argv: ReadonlyArray<string>) =>
       "- Prices: USD per 1M tokens (input / output / cache read)\n",
       ...catalogTable(rows, all),
       "",
-      ...routingLines(config, routing),
+      ...routingTableLines(config, routing),
     ].join("\n"));
     return exitCode;
   });
-
-export const layer = Layer.mergeAll(OpenCodeLive, SettingsLive, WorkspaceOnGit);

@@ -2,7 +2,7 @@ import type { ReportJob } from "../../core/domain/report.ts";
 import { registerReportSection } from "../render.ts";
 
 /** The routing lines of a job: profile, escalation, chain. */
-function routingLines(job: ReportJob): string[] {
+function jobRoutingLines(job: ReportJob): string[] {
   const routing = job.routing;
   if (!routing) return [];
   const lines: string[] = [];
@@ -26,8 +26,8 @@ registerReportSection({
   id: "model-routing",
   order: 160,
   render: (job) => {
-    const lines = routingLines(job);
+    const lines = jobRoutingLines(job);
     return lines.length > 0 ? ["### Model Routing", "", ...lines].join("\n") : null;
   },
-  summary: (job) => routingLines(job).join("\n") || null,
+  summary: (job) => jobRoutingLines(job).join("\n") || null,
 });

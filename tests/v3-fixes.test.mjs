@@ -6,9 +6,9 @@ import { describe, it, test } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
 import { cli, runStopHook, serveV2 } from "./v2-fixture.mjs";
 import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { EXTENSIONS } from "../plugins/opencode/src/lib/extensions.ts";
 
 const lib = "../plugins/opencode/scripts/lib";
-const sectionsDir = path.resolve("plugins/opencode/scripts/lib/report-sections");
 const hooksDir = path.resolve("plugins/opencode/scripts/lib/job-hooks");
 
 /**
@@ -30,9 +30,13 @@ function useData(t) {
   return workspace;
 }
 
-async function importAll(dir) {
-  for (const name of fs.readdirSync(dir).filter((file) => file.endsWith(".mjs")).sort()) {
-    await import(new URL(`file:///${path.join(dir, name).replace(/\\/g, "/")}`).href);
+/**
+ * Load the packs of one folder ("report-sections" or "job-hooks"), JavaScript and TypeScript.
+ * @param {string} folder
+ */
+async function importAll(folder) {
+  for (const [file, load] of Object.entries(EXTENSIONS)) {
+    if (file.startsWith(`${folder}/`)) await load();
   }
 }
 
@@ -175,7 +179,7 @@ describe("file lock", () => {
 
 describe("summary reports", () => {
   it("show every pack field and the blocks that need an answer", async () => {
-    await importAll(sectionsDir);
+    await importAll("report-sections");
     const { renderSummary } = await import(`${lib}/report-summary.mjs`);
     const job = {
       id: "task-1", type: "task", status: "completed", title: "make b", opencodeSessionId: "ses_1",
@@ -205,7 +209,7 @@ describe("summary reports", () => {
   });
 
   it("put header lines without a heading before the Model Routing section", async () => {
-    await importAll(sectionsDir);
+    await importAll("report-sections");
     const { renderResult } = await import(`${lib}/render.mjs`);
     const text = renderResult({ id: "task-3", type: "task", status: "completed", title: "t", routing: { profile: "cheap", source: "config" } }, { rendered: "ok" });
     assert.ok(text.indexOf("**Title**") < text.indexOf("### Model Routing"), text);
@@ -274,7 +278,7 @@ describe("blocking approval", () => {
 
 describe("parent commands", () => {
   it("accept --escalate for the children", async () => {
-    await importAll(hooksDir);
+    await importAll("job-hooks");
     const { withTaskOptions } = await import(`${lib}/parallel.mjs`);
     const { schema } = await import("../plugins/opencode/scripts/commands/task.mjs");
     const merged = withTaskOptions(schema, {});

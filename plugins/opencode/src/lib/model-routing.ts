@@ -5,7 +5,7 @@
 import process from "node:process";
 import { worktreeChanges } from "../../scripts/lib/git.mjs";
 import { usageForSession } from "../../scripts/lib/usage.mjs";
-import { ROUTED_COMMANDS, type Config, type ModelChoice, type RoutedCommand } from "../core/domain/config.ts";
+import type { Config } from "../core/domain/config.ts";
 import type { Usage } from "../core/domain/usage.ts";
 import { configuredModel, getConfig, resolveProfile } from "./config.ts";
 import { EXIT, messageOf, usageError } from "./errors.ts";
@@ -17,22 +17,12 @@ import { jobLogPath, upsertJob } from "./state.ts";
 import { runTask } from "./task-runner.ts";
 import { createJobRecord } from "./tracked-jobs.ts";
 
-export { ROUTED_COMMANDS };
-
 const VERIFY_OUTPUT_CHARS = 4000;
 
 /** The model of one command, with the routing details a job record keeps. */
 export interface RoutedModel {
   readonly model: string | undefined;
   readonly routing: { readonly profile: string | null; readonly source: string };
-}
-
-/** One line of the routing table: the model a command runs with, and why. */
-export interface RoutingRow {
-  readonly command: RoutedCommand;
-  readonly model: string | null;
-  readonly source: string;
-  readonly profile: string | null;
 }
 
 /** One entry of an `--escalate` list: a profile name or a model, and the model it means. */
@@ -96,24 +86,6 @@ function unknownProfile(ref: string, source: string, profiles: Readonly<Record<s
 function profileNames(profiles: Readonly<Record<string, string>>): string {
   const known = Object.keys(profiles);
   return known.length > 0 ? known.join(", ") : "(none)";
-}
-
-export const routingRow = (command: RoutedCommand, { model, source, profile }: ModelChoice): RoutingRow =>
-  ({ command, model: model ?? null, source, profile });
-
-/** Markdown lines for profiles, per-command models and the escalate list. */
-export function routingLines(config: EscalationProfiles, rows: ReadonlyArray<RoutingRow>): string[] {
-  const lines = ["### Model routing", ""];
-  for (const row of rows) {
-    const via = row.profile ? `profile ${row.profile}, ` : "";
-    lines.push(`- ${row.command}: ${row.model ?? "(agent default)"} [${via}${row.source}]`);
-  }
-  const profiles = Object.entries(config.profiles);
-  lines.push("", "Profiles:");
-  if (profiles.length === 0) lines.push("- (none) Add one with: config --set profiles.<name>=<provider/model>");
-  for (const [name, model] of profiles) lines.push(`- ${name} = ${model}`);
-  lines.push("", `Escalate list: ${config.escalate.length > 0 ? config.escalate.join(" -> ") : "(none)"}`);
-  return lines;
 }
 
 /**

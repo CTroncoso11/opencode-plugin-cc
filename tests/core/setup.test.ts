@@ -5,9 +5,9 @@ import { TestClock } from "effect/testing";
 import { setup, SERVER_PROBE_TIMEOUT } from "../../plugins/opencode/src/core/commands/setup.ts";
 import { exitCodeOf, OpenCodeError } from "../../plugins/opencode/src/core/errors.ts";
 import { bundledClientVersion } from "../../plugins/opencode/scripts/lib/version-check.mjs";
+import { field, keysOf, parseStdout } from "../support.ts";
 import { makeWorld, MISSING_DIR, run, SETUP_RETRY, WORKSPACE } from "./fakes.ts";
 
-const parse = (stdout: ReadonlyArray<string>): unknown => JSON.parse(stdout.join("\n"));
 const CLIENT = bundledClientVersion();
 const compat = (serverVersion: string | null = null, versionWarning: string | null = null) =>
   ({ serverVersion, clientVersion: CLIENT, versionWarning });
@@ -16,10 +16,10 @@ test("setup reports a missing OpenCode without probing the service", async () =>
   const { layer } = makeWorld({ serverRunning: Effect.die("must not probe") });
   const out = await run(setup(["--json"]), layer);
   assert.equal(out.value, 0);
-  assert.deepEqual(parse(out.stdout), {
+  assert.deepEqual(parseStdout(out.stdout), {
     installed: false, version: null, serverRunning: false, ...compat(), providers: [], providersError: null, reviewGate: false,
   });
-  assert.deepEqual(Object.keys(parse(out.stdout) as object), [
+  assert.deepEqual(keysOf(parseStdout(out.stdout)), [
     "installed", "version", "serverRunning", "serverVersion", "clientVersion", "versionWarning", "providers", "providersError", "reviewGate",
   ]);
 });
@@ -35,7 +35,7 @@ test("setup reads the version and probes the service at the same time", async ()
     states: { [WORKSPACE]: { config: { reviewGate: true } } },
   });
   const out = await run(setup(["--json"]), layer, TestClock.adjust("1 second"));
-  assert.deepEqual(parse(out.stdout), {
+  assert.deepEqual(parseStdout(out.stdout), {
     installed: true, version: "opencode v2.6.3", serverRunning: true, ...compat("2.6.3"),
     providers: ["anthropic", "openai"], providersError: null, reviewGate: true,
   });
@@ -44,7 +44,7 @@ test("setup reads the version and probes the service at the same time", async ()
 test("setup gives up on a service that does not answer the probe", async () => {
   const { layer } = makeWorld({ opencodeBinary: "/bin/opencode", serverRunning: Effect.never, providers: Effect.fail(new OpenCodeError({ message: "down" })) });
   const out = await run(setup(["--json"]), layer, TestClock.adjust(SERVER_PROBE_TIMEOUT).pipe(Effect.andThen(TestClock.adjust(SETUP_RETRY))));
-  assert.deepEqual(parse(out.stdout), {
+  assert.deepEqual(parseStdout(out.stdout), {
     installed: true, version: "opencode v2.6.3", serverRunning: false, ...compat(), providers: [], providersError: "down", reviewGate: false,
   });
 });
@@ -57,7 +57,7 @@ test("setup lists the providers again after a short wait when the first answer i
   });
   const out = await run(setup(["--json"]), layer, TestClock.adjust(SETUP_RETRY));
   assert.deepEqual(recorder.providerCalls, [1, 2]);
-  assert.deepEqual((parse(out.stdout) as { providers: unknown }).providers, ["deepseek"]);
+  assert.deepEqual(field(parseStdout(out.stdout), "providers"), ["deepseek"]);
 });
 
 test("setup reports a provider error that lasts instead of sending the user to /connect", async () => {
@@ -91,11 +91,11 @@ test("setup asks any server for its version when no V2 server runs, and warns ab
     }),
   });
   const out = await run(setup(["--json"]), layer, TestClock.adjust(SETUP_RETRY));
-  const parsed = parse(out.stdout) as { serverRunning: boolean; serverVersion: string; versionWarning: string };
+  const parsed = parseStdout(out.stdout);
   assert.deepEqual(asked, [true]);
-  assert.equal(parsed.serverRunning, false);
-  assert.equal(parsed.serverVersion, "9.0.0");
-  assert.match(parsed.versionWarning, /newer major release/);
+  assert.equal(field(parsed, "serverRunning"), false);
+  assert.equal(field(parsed, "serverVersion"), "9.0.0");
+  assert.match(String(field(parsed, "versionWarning")), /newer major release/);
 });
 
 test("setup probes again when the first probe missed a server that listed providers", async () => {
@@ -107,7 +107,7 @@ test("setup probes again when the first probe missed a server that listed provid
   });
   const out = await run(setup(["--json"]), layer);
   assert.equal(probes, 2);
-  assert.equal((parse(out.stdout) as { serverRunning: boolean }).serverRunning, true);
+  assert.equal(field(parseStdout(out.stdout), "serverRunning"), true);
 });
 
 test("setup turns the review gate on (from the current tree) and off for the workspace", async () => {

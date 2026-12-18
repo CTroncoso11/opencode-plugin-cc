@@ -1,5 +1,5 @@
 import { Effect, Layer } from "effect";
-import { runRoutedTask } from "../../../scripts/lib/model-routing.mjs";
+import { runRoutedTask } from "../../lib/model-routing.ts";
 import { workspaceOption } from "../../lib/args.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { findJob } from "../../lib/job-control.ts";

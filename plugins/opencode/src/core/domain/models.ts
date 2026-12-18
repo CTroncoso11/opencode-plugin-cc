@@ -2,10 +2,10 @@
 
 import { Schema } from "effect";
 
-/** One price tier of a model, USD per 1M tokens. */
+/** One price tier of a model, USD per 1M tokens; a missing price reads as free, like a zero one. */
 export const ModelCost = Schema.Struct({
-  input: Schema.Number,
-  output: Schema.Number,
+  input: Schema.optional(Schema.Number),
+  output: Schema.optional(Schema.Number),
   cache: Schema.optional(Schema.Struct({ read: Schema.optional(Schema.Number) })),
   tier: Schema.optional(Schema.Unknown),
 });
@@ -30,6 +30,8 @@ export type ModelEntry = typeof ModelEntry.Type;
 /** The server's models for a directory and its default model. */
 export interface ModelCatalog {
   readonly models: ReadonlyArray<ModelEntry>;
+  /** How many models the server listed, `models` plus the ones that did not decode. */
+  readonly listed: number;
   /** False when the list was still changing after the last read. */
   readonly complete: boolean;
   /** "provider/model[#variant]", or null when the server has none or cannot say. */

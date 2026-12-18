@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { isActiveJob, jobTitle, type Enrichment } from "../../lib/jobs.ts";
-import { lenientDecoder } from "./decode.ts";
+import { lenientDecoder, optionalLenient } from "./decode.ts";
 import { InboxItem } from "./inbox.ts";
 import { Limits } from "./limits.ts";
 import { BackgroundJob, JobProgress } from "./progress.ts";
@@ -36,7 +36,7 @@ export interface JobChanges {
 
 /** Where an `--escalate` retry went (`to`), or why there was none (`to: null`, `reason`). */
 export const Escalation = Loose({
-  to: Schema.NullOr(Schema.String),
+  to: Schema.optional(Schema.NullOr(Schema.String)),
   reason: Schema.optional(Schema.String),
   profile: Schema.optional(Schema.NullOr(Schema.String)),
   model: Schema.optional(Schema.NullOr(Schema.String)),
@@ -49,8 +49,8 @@ export const Routing = Loose({
   source: Schema.optional(Schema.String),
   from: Schema.optional(Schema.String),
   root: Schema.optional(Schema.String),
-  escalation: Schema.optional(Escalation),
-  chain: Schema.optional(Loose({ attempts: Schema.Number, usage: Schema.optional(Schema.NullOr(Usage)) })),
+  escalation: optionalLenient(Escalation),
+  chain: optionalLenient(Loose({ attempts: Schema.Number, usage: Schema.optional(Schema.NullOr(Usage)) })),
 });
 export type Routing = typeof Routing.Type;
 
