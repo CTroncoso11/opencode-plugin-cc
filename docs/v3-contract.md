@@ -941,8 +941,6 @@ Known limits:
   review cache hit stores none. Reviews have no automatic fallback.
 - Queue batching shares one session between small queued tasks; it does not
   merge their prompts.
-- Lines written to a job log between the rotation copy and the truncate can be
-  lost.
 - The audit hash chain is built at export, so it proves a copy was not changed
   after the export, not that the log was not edited before.
 
