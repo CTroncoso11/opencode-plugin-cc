@@ -4,7 +4,6 @@ import { retentionOf, type Retention } from "../../lib/prune.ts";
 import { commandInput } from "../cli.ts";
 import { PruneOptions } from "../domain/flags.ts";
 import { UsageError } from "../errors.ts";
-import { loadPacks } from "../legacy.ts";
 import { JobPruner, JobPrunerLive, type PruneReport } from "../services/JobPruner.ts";
 import { Settings, SettingsLive } from "../services/Settings.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
@@ -41,7 +40,6 @@ export const prune = (argv: ReadonlyArray<string>) =>
     const { options, workspace } = yield* commandInput(argv, PruneOptions);
     const days = yield* wholeNumber("days", options.days);
     const maxJobs = yield* wholeNumber("max-jobs", options["max-jobs"]);
-    yield* loadPacks;
     const overrides: Retention = { ...(days === undefined ? {} : { days }), ...(maxJobs === undefined ? {} : { maxJobs }) };
     const dryRun = options["dry-run"] === true;
     const workspaces = options.all === true

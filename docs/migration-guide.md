@@ -77,8 +77,8 @@ chunk stays small.
 | `StateStore` | `load`, `listWorkspaces`, `workspacesWith`, `setReviewGate`, `stateRoot`, `jobLogPath`, `readLogTail`, `modify` | native; `modify` runs under `FileLock` with an atomic write (`StateStoreWithLock`) |
 | `Settings` | `get`, `scope`, `set`, `model` | on `src/lib/config.ts` |
 | `OpenCode` | `serverRunning`, `endpoint`, `serverVersion`, `providers`, `lastActivity`, `backgroundJobs`, `client` | promise client of `@opencode/client` |
-| `JobHealer` | `heal(workspace, jobIds?)`, `healable`, `healEach` (per-job actions, `dryRun`) | wraps the v3 `healJobs`, `healableJobs`, `autoHealJobs` |
-| `JobPruner` | `prune(workspace, retention)`, `sweepSnapshots` | wraps `src/lib/prune.ts` (time from `Clock`) and `sweepSnapshots` of `isolation.mjs` |
+| `JobHealer` | `heal(workspace, jobIds?)`, `healable(workspace, include)` (the stuck records), `healEach(workspace, jobs, { dryRun })` (per-job actions; loads the packs first) | wraps the v3 `healJobs`, `healableJobs`, `autoHealJobs` |
+| `JobPruner` | `prune(workspace, retention)` (loads the packs first), `sweepSnapshots` | plans with `src/lib/prune.ts` and writes through `StateStore.modify` (time from `Clock`); `sweepSnapshots` of `isolation.mjs` |
 | `ReviewGate` | `resetBaseline` | wraps `scripts/lib/review-gate.mjs` |
 | `Worktree` | `acquire` (scoped: discard on failure, apply or keep on success), `diff`, `apply`, `discard` | wraps `scripts/lib/worktree.mjs` |
 | `Notifier` | `notify` | `NotifierLive`, `NotifierSilent` |

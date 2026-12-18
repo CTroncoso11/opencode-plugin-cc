@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Config } from "../core/domain/config.ts";
 import { getConfig } from "./config.ts";
-import { loadState, pinnedJobIds, pruneJobs, stateRoot, updateState, type JobData, type StateData } from "./state.ts";
+import { loadState, pinnedJobIds, pruneJobs, stateFilePath, stateRoot, updateState, type JobData, type StateData } from "./state.ts";
 
 const DAY_MS = 86_400_000;
 const ORPHAN_GRACE_MS = 3_600_000;
@@ -84,34 +84,53 @@ function jobFilesToRemove(dir: string, keptIds: ReadonlySet<string>, removed: Re
   return files;
 }
 
-/**
- * Drop jobs beyond the retention limits and delete their files, plus files
- * in the jobs folder that no job owns (older than an hour, so a job being
- * created is never touched).
- */
-export function pruneWorkspace(workspace: string, { days = 0, maxJobs = 0, dryRun = false, now = Date.now() }: PruneOptions = {}): PruneReport {
-  const root = stateRoot(workspace);
-  let removedJobs: string[] = [];
-  let keptIds = new Set<string>();
-  const select = (state: StateData) => {
-    const jobs = state.jobs ?? [];
-    const kept = selectJobsToKeep(jobs, { days, maxJobs, now });
-    removedJobs = jobs.filter((job) => !kept.includes(job)).map((job) => job.id);
-    keptIds = new Set(kept.map((job) => job.id));
-    if (!dryRun) state.jobs = kept;
-  };
-  if (fs.existsSync(path.join(root, "state.json"))) {
-    if (dryRun) select(loadState(workspace));
-    else updateState(workspace, select);
-  }
+/** The jobs a prune keeps and the IDs of those it drops. */
+export interface PrunePlan {
+  readonly kept: JobData[];
+  readonly removedJobs: string[];
+}
 
-  const files = jobFilesToRemove(path.join(root, "jobs"), keptIds, new Set(removedJobs), now);
+/** Split a workspace's jobs into the ones the retention keeps and the ones it drops. */
+export function planPrune(state: StateData, retention: Retention & { readonly now: number }): PrunePlan {
+  const jobs = state.jobs ?? [];
+  const kept = selectJobsToKeep(jobs, retention);
+  return { kept, removedJobs: jobs.filter((job) => !kept.includes(job)).map((job) => job.id) };
+}
+
+/** Whether the workspace has a state.json to prune. */
+export const hasState = (workspace: string): boolean => fs.existsSync(stateFilePath(workspace));
+
+/**
+ * Delete the files of the dropped jobs, plus files in the jobs folder that no
+ * job owns (older than an hour, so a job being created is never touched); a
+ * dry run only counts them. `plan` is null when the workspace has no state.
+ */
+export function removeJobFiles(workspace: string, plan: PrunePlan | null, { dryRun, now }: { readonly dryRun: boolean; readonly now: number }): PruneReport {
+  const removedJobs = plan?.removedJobs ?? [];
+  const keptIds = new Set(plan?.kept.map((job) => job.id) ?? []);
+  const files = jobFilesToRemove(path.join(stateRoot(workspace), "jobs"), keptIds, new Set(removedJobs), now);
   if (!dryRun) for (const { file } of files) fs.rmSync(file, { force: true });
   return {
     workspace, removedJobs, removedFiles: files.length,
     freedBytes: files.reduce((sum, f) => sum + f.bytes, 0),
     keptJobs: keptIds.size, dryRun,
   };
+}
+
+/** Drop jobs beyond the retention limits and delete their files and old orphan files. */
+export function pruneWorkspace(workspace: string, { days = 0, maxJobs = 0, dryRun = false, now = Date.now() }: PruneOptions = {}): PruneReport {
+  let plan: PrunePlan | null = null;
+  if (hasState(workspace)) {
+    if (dryRun) plan = planPrune(loadState(workspace), { days, maxJobs, now });
+    else {
+      updateState(workspace, (state) => {
+        const next = planPrune(state, { days, maxJobs, now });
+        state.jobs = next.kept;
+        plan = next;
+      });
+    }
+  }
+  return removeJobFiles(workspace, plan, { dryRun, now });
 }
 
 /** A light prune with the configured retention, at most once an hour per workspace. Never throws; null when skipped. */

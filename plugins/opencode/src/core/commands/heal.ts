@@ -1,12 +1,9 @@
 import { Console, Effect, Layer } from "effect";
 import { EXIT } from "../../lib/errors.ts";
 import { commandInput } from "../cli.ts";
-import type { JobRecord } from "../domain/job.ts";
 import { HealOptions } from "../domain/flags.ts";
-import { loadPacks } from "../legacy.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
-import { JobHealer, JobHealerLive, type HealEntry } from "../services/JobHealer.ts";
-import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
+import { JobHealer, JobHealerLive, type HealEntry, type StoredJob } from "../services/JobHealer.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 
 /** What `heal --json` prints, in this key order. */
@@ -17,19 +14,12 @@ export interface HealReport {
   readonly actions: ReadonlyArray<HealEntry>;
 }
 
-/** The IDs of the jobs `include` selects that may have finished on the server unnoticed. */
-export const stuckJobs = (workspace: string, include: (job: JobRecord) => boolean) =>
-  Effect.gen(function* () {
-    const { jobs } = yield* (yield* StateStore).load(workspace);
-    return yield* (yield* JobHealer).healable(workspace, jobs.filter(include).map((job) => job.id));
-  });
+/** The jobs `include` selects that may have finished on the server unnoticed. */
+export const stuckJobs = (workspace: string, include: (job: StoredJob) => boolean) =>
+  Effect.flatMap(JobHealer, (healer) => healer.healable(workspace, include));
 
-/** Heal jobs; healing writes job records, so the packs that keep jobs from being pruned are loaded first. */
-export const healStuck = (workspace: string, jobIds: ReadonlyArray<string>, dryRun: boolean) =>
-  Effect.gen(function* () {
-    if (jobIds.length > 0) yield* loadPacks;
-    return yield* (yield* JobHealer).healEach(workspace, jobIds, { dryRun });
-  });
+export const healStuck = (workspace: string, jobs: ReadonlyArray<StoredJob>, dryRun: boolean) =>
+  Effect.flatMap(JobHealer, (healer) => healer.healEach(workspace, jobs, { dryRun }));
 
 const renderHeal = ({ workspaceRoot, dryRun, scanned, actions }: HealReport): string => {
   const lines = [`## Auto-Heal ${dryRun ? "(dry-run)" : ""}\n`, `- Workspace: ${workspaceRoot}`, `- Scanned stuck jobs: ${scanned}`];
@@ -48,7 +38,7 @@ export const heal = (argv: ReadonlyArray<string>) =>
     const { claudeSessionId } = yield* CompanionConfig;
     const dryRun = options["dry-run"] === true;
     const mine = options.all !== true && claudeSessionId
-      ? (job: JobRecord) => !job.sessionId || job.sessionId === claudeSessionId
+      ? (job: StoredJob) => !job.sessionId || job.sessionId === claudeSessionId
       : () => true;
     const stuck = yield* stuckJobs(workspace, mine);
     const actions = yield* healStuck(workspace, stuck, dryRun);
@@ -57,4 +47,4 @@ export const heal = (argv: ReadonlyArray<string>) =>
     return EXIT.OK;
   });
 
-export const layer = Layer.mergeAll(CompanionConfigLive, JobHealerLive, StateStoreWithLock, WorkspaceOnGit);
+export const layer = Layer.mergeAll(CompanionConfigLive, JobHealerLive, WorkspaceOnGit);

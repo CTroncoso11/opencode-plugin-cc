@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { heal } from "../../plugins/opencode/src/core/commands/heal.ts";
+import { keysOf } from "../support.ts";
 import { job, makeWorld, run, WORKSPACE } from "./fakes.ts";
 
 const states = {
@@ -31,7 +32,7 @@ test("heal scans the stuck jobs of this Claude session and the unowned ones, and
       { id: "task-unowned", action: "would-complete", details: { finish: "stop" } },
     ],
   });
-  assert.deepEqual(Object.keys(report as object), ["workspaceRoot", "dryRun", "scanned", "actions"]);
+  assert.deepEqual(keysOf(report), ["workspaceRoot", "dryRun", "scanned", "actions"]);
 });
 
 test("heal --all scans the jobs of every session and lists each action", async () => {

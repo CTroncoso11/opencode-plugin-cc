@@ -17,6 +17,7 @@ import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.
 import { Settings } from "../../plugins/opencode/src/core/services/Settings.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
+import { readJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
 import type { JobData, StateData } from "../../plugins/opencode/src/lib/state.ts";
 
@@ -116,10 +117,11 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     }),
     Layer.succeed(JobHealer, {
       heal: (workspace, jobIds) => Effect.sync(() => void recorder.healed.push({ workspace, jobIds })),
-      healable: (_workspace, jobIds) => Effect.succeed(jobIds.filter((id) => world.stuckJobIds?.includes(id) ?? false)),
-      healEach: (workspace, jobIds, { dryRun }) => Effect.sync(() => {
-        recorder.healRequests.push({ workspace, jobIds, dryRun });
-        return jobIds.flatMap((id) => {
+      healable: (workspace, include) =>
+        Effect.succeed(stateOf(workspace).jobs.map(readJob).filter((job) => include(job) && (world.stuckJobIds?.includes(job.id) ?? false))),
+      healEach: (workspace, jobs, { dryRun }) => Effect.sync(() => {
+        recorder.healRequests.push({ workspace, jobIds: jobs.map((job) => job.id), dryRun });
+        return jobs.flatMap(({ id }) => {
           const entry = world.healAction?.(id, dryRun);
           return entry ? [entry] : [];
         });

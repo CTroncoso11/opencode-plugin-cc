@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Effect, Option } from "effect";
 import { doctor } from "../../plugins/opencode/src/core/commands/doctor.ts";
 import { bundledClientVersion } from "../../plugins/opencode/src/lib/version-check.ts";
-import { field, records } from "../support.ts";
+import { field, keysOf, records } from "../support.ts";
 import { job, makeWorld, run, WORKSPACE, type World } from "./fakes.ts";
 
 const CLIENT = bundledClientVersion() ?? "2.6.3";
@@ -25,7 +25,7 @@ test("doctor passes every check of a working installation, in this order and sha
   const out = await run(doctor(["--json"]), layer);
   assert.equal(out.value, 0);
   const report = parse(out.stdout);
-  assert.deepEqual(Object.keys(report as object), ["summary", "checks", "workspace", "stateRoot"]);
+  assert.deepEqual(keysOf(report), ["summary", "checks", "workspace", "stateRoot"]);
   assert.deepEqual(field(report, "summary"), { failures: 0, warnings: 0, fix: false });
   assert.deepEqual(records(field(report, "checks")).map((check) => [check["name"], check["status"]]), [
     ["opencode-binary", "PASS"], ["opencode-version", "PASS"], ["opencode-permissions", "PASS"], ["opencode-server", "PASS"],

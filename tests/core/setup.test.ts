@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing";
 import { setup, SERVER_PROBE_TIMEOUT } from "../../plugins/opencode/src/core/commands/setup.ts";
 import { exitCodeOf, OpenCodeError } from "../../plugins/opencode/src/core/errors.ts";
 import { bundledClientVersion } from "../../plugins/opencode/scripts/lib/version-check.mjs";
+import { keysOf } from "../support.ts";
 import { makeWorld, MISSING_DIR, run, SETUP_RETRY, WORKSPACE } from "./fakes.ts";
 
 const parse = (stdout: ReadonlyArray<string>): unknown => JSON.parse(stdout.join("\n"));
@@ -19,7 +20,7 @@ test("setup reports a missing OpenCode without probing the service", async () =>
   assert.deepEqual(parse(out.stdout), {
     installed: false, version: null, serverRunning: false, ...compat(), providers: [], providersError: null, reviewGate: false,
   });
-  assert.deepEqual(Object.keys(parse(out.stdout) as object), [
+  assert.deepEqual(keysOf(parse(out.stdout)), [
     "installed", "version", "serverRunning", "serverVersion", "clientVersion", "versionWarning", "providers", "providersError", "reviewGate",
   ]);
 });

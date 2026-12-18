@@ -66,8 +66,8 @@ export function watchSession(client: EventSource, sessionID: string, { signal }:
     wake?.();
   };
 
-  const subscribe = client.subscribeEvents;
-  if (typeof subscribe === "function") {
+  const subscribe = client.subscribeEvents?.bind(client);
+  if (subscribe) {
     const options: SubscribeInput = { signal: stop, types: [...WAKE_TYPES] };
     (async () => {
       for await (const event of subscribe(options)) {

@@ -5,7 +5,7 @@ import type { JobContext } from "../../core/domain/hooks.ts";
 import { messageOf } from "../errors.ts";
 import { findJob } from "../job-control.ts";
 import { registerJobHook } from "../job-hooks.ts";
-import { isRecord, isStringArray } from "../json.ts";
+import { isRecord, isStringArray, numberOrNull } from "../json.ts";
 import { collectProgress, fetchBackgroundJobs, mergeBackgroundJobs, messageReader, progressFromUsage, type MeasuredProgress } from "../progress.ts";
 import { autoPrune } from "../prune.ts";
 
@@ -75,10 +75,7 @@ function recordedUsage(value: unknown) {
   if (!isRecord(value) || typeof value["steps"] !== "number" || typeof value["costUSD"] !== "number") return null;
   const tokens = value["tokens"];
   if (!isRecord(tokens)) return null;
-  const count = (key: string): number => {
-    const n = tokens[key];
-    return typeof n === "number" ? n : 0;
-  };
+  const count = (key: string): number => numberOrNull(tokens[key]) ?? 0;
   return {
     steps: value["steps"],
     costUSD: value["costUSD"],

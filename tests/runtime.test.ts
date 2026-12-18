@@ -117,6 +117,26 @@ describe("session events", () => {
     watch.close();
   });
 
+  it("subscribes through the client, so a method that uses `this` works", async () => {
+    const events = eventQueue();
+    class StreamClient {
+      readonly #source = events.client;
+      subscribeEvents(options: SubscribeInput) {
+        const subscribe = this.#source.subscribeEvents;
+        assert.ok(subscribe);
+        return subscribe(options);
+      }
+    }
+    const watch = watchSession(new StreamClient(), "ses_a");
+    try {
+      events.push({ type: "server.connected", data: {} });
+      await watch.next(10);
+      assert.equal(watch.live, true);
+    } finally {
+      watch.close();
+    }
+  });
+
   it("finds the session of job events", () => {
     assert.equal(eventSessionId({ type: "experimental.job.updated", data: { info: { sessionID: "s1" } } }), "s1");
     assert.equal(eventSessionId({ type: "session.idle", data: { sessionID: "s2" } }), "s2");
@@ -420,7 +440,7 @@ describe("prune", () => {
     saveState(workspace, {
       config: {}, settings: { retention: { maxJobs: 1 } },
       jobs: [
-        { id: "task-gone", status: "completed", updatedAt: old, worktree: { path: path.join(tree, "missing") } },
+        { id: "task-gone", status: "completed", updatedAt: old, worktree: { path: path.join(tree, "missing") }, isolation: { state: "discarded" } },
         { id: "task-tree", status: "completed", updatedAt: old, worktree: { path: tree } },
       ],
     });

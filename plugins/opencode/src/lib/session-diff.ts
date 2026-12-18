@@ -5,7 +5,7 @@ import path from "node:path";
 import { worktreeChanges } from "../../scripts/lib/git.mjs";
 import { sessionMessages } from "../../scripts/lib/usage.mjs";
 import type { JobChanges } from "../core/domain/job.ts";
-import { isRecord, type JsonRecord } from "./json.ts";
+import { isRecord, numberOrNull, recordOf, type JsonRecord } from "./json.ts";
 
 export type { JobChanges };
 
@@ -36,11 +36,8 @@ const PATCH_FILE = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm;
 const countLines = (text: unknown): number =>
   typeof text === "string" && text ? text.replace(/\r?\n$/, "").split(/\r?\n/).length : 0;
 
-const record = (value: unknown): JsonRecord => (isRecord(value) ? value : {});
-const numberOr = (value: unknown, fallback: number): number => (typeof value === "number" ? value : fallback);
-
 /** When a V2 message was created (epoch ms); 0 when unknown. */
-export const createdAt = (message: unknown): number => numberOr(record(record(message)["time"])["created"], 0);
+export const createdAt = (message: unknown): number => numberOrNull(recordOf(recordOf(message)["time"])["created"]) ?? 0;
 
 const byCreation = (a: unknown, b: unknown): number => createdAt(a) - createdAt(b);
 
@@ -81,12 +78,12 @@ function relativeTo(directory: string | undefined, file: string): string {
 /** The files and line counts one completed write, edit or patch tool call changed. */
 function toolPartChanges(part: JsonRecord): Array<readonly [unknown, number]> {
   const name = toolName(part);
-  const state = record(part["state"]);
-  const input = record(state["input"]);
-  const patched = record(state["metadata"])["files"];
+  const state = recordOf(part["state"]);
+  const input = recordOf(state["input"]);
+  const patched = recordOf(state["metadata"])["files"];
   if (Array.isArray(patched) && patched.length > 0) {
     return patched.map((value) => {
-      const entry = record(value);
+      const entry = recordOf(value);
       const patch = entry["patch"];
       return [entry["file"] ?? entry["path"], patch ? patchLines(patch) : 0] as const;
     });
@@ -102,7 +99,7 @@ function toolPartChanges(part: JsonRecord): Array<readonly [unknown, number]> {
 
 /** The tool parts of an assistant message; none for other messages. */
 function assistantParts(message: unknown): JsonRecord[] {
-  const value = record(message);
+  const value = recordOf(message);
   const content = value["content"];
   return value["type"] === "assistant" && Array.isArray(content) ? content.filter(isRecord) : [];
 }
@@ -115,7 +112,7 @@ export function toolChanges(messages: ReadonlyArray<unknown>, directory?: string
   const perFile = new Map<string, number>();
   for (const message of [...messages].sort(byCreation)) {
     for (const part of assistantParts(message)) {
-      if (part["type"] !== "tool" || record(part["state"])["status"] !== "completed") continue;
+      if (part["type"] !== "tool" || recordOf(part["state"])["status"] !== "completed") continue;
       const name = toolName(part);
       if (typeof name !== "string" || (!PATH_TOOLS.has(name) && !PATCH_TOOLS.has(name))) continue;
       for (const [file, lines] of toolPartChanges(part)) {
@@ -136,7 +133,7 @@ export function toolChangedFiles(messages: ReadonlyArray<unknown>, directory?: s
 /** The first and last user turns among session messages, for session.diff. */
 export function turnRange(messages: ReadonlyArray<unknown>): TurnRange | null {
   const turns = messages
-    .map(record)
+    .map(recordOf)
     .filter((message) => message["type"] === "user" && typeof message["id"] === "string" && message["id"])
     .sort(byCreation)
     .map((message) => String(message["id"]));
@@ -147,10 +144,10 @@ export function turnRange(messages: ReadonlyArray<unknown>): TurnRange | null {
 
 const diffEntries = (raw: unknown): DiffStatEntry[] =>
   (Array.isArray(raw) ? raw : []).flatMap((value) => {
-    const entry = record(value);
+    const entry = recordOf(value);
     const file = entry["file"];
     if (typeof file !== "string" || !file) return [];
-    return [{ file, additions: numberOr(entry["additions"], 0), deletions: numberOr(entry["deletions"], 0) }];
+    return [{ file, additions: numberOrNull(entry["additions"]) ?? 0, deletions: numberOrNull(entry["deletions"]) ?? 0 }];
   });
 
 export interface SessionDiffOptions {
