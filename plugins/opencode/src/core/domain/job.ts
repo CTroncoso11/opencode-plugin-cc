@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { isActiveJob, jobTitle, type Enrichment } from "../../lib/jobs.ts";
+import { isActiveJob, type Enrichment } from "../../lib/jobs.ts";
 import { lenientDecoder, optionalLenient } from "./decode.ts";
 import { InboxItem } from "./inbox.ts";
 import { Limits } from "./limits.ts";
@@ -186,65 +186,6 @@ export function decodeJobs(raw: ReadonlyArray<unknown>): ReadonlyArray<JobRecord
 /** A stored job plus the values computed for display. */
 export interface EnrichedJob extends JobRecord, Enrichment {
   readonly breadcrumb?: string;
-}
-
-/** The public shape of a job in `status --json` (schema version 2). */
-export interface JobView {
-  readonly id: string;
-  readonly type: string | null;
-  readonly title: string | null;
-  readonly parentJobId: string | null;
-  readonly status: string | null;
-  readonly phase: string | null;
-  readonly agent: string | null;
-  readonly model: string | null;
-  readonly workspace: string;
-  readonly opencodeSessionId: string | null;
-  readonly claudeSessionId: string | null;
-  readonly createdAt: string | null;
-  readonly updatedAt: string | null;
-  readonly completedAt: string | null;
-  readonly elapsedMs: number | null;
-  readonly elapsed: string | null;
-  readonly filesChanged: FilesChanged | null;
-  readonly errorMessage: string | null;
-  readonly logFile: string;
-  readonly progressPreview: string | null;
-  readonly breadcrumb: string | null;
-  readonly progress: JobProgress | null;
-  readonly backgroundJobs: ReadonlyArray<BackgroundJob> | null;
-  readonly inbox: ReadonlyArray<InboxItem>;
-}
-
-export const STATUS_SCHEMA_VERSION = 2;
-
-export function toJobView(job: EnrichedJob, workspace: string, logFile: string): JobView {
-  return {
-    id: job.id,
-    type: job.type ?? null,
-    title: jobTitle(job),
-    parentJobId: job.parentJobId ?? null,
-    status: job.status ?? null,
-    phase: job.phase ?? null,
-    agent: job.agent ?? null,
-    model: job.model ?? null,
-    workspace: job.workspace ?? workspace,
-    opencodeSessionId: job.opencodeSessionId ?? null,
-    claudeSessionId: job.sessionId ?? null,
-    createdAt: job.createdAt ?? null,
-    updatedAt: job.updatedAt ?? null,
-    completedAt: job.completedAt ?? null,
-    elapsedMs: job.elapsedMs ?? null,
-    elapsed: job.elapsed ?? null,
-    filesChanged: job.filesChanged ?? null,
-    errorMessage: job.errorMessage ?? null,
-    logFile: job.logFile ?? logFile,
-    progressPreview: job.progressPreview ?? null,
-    breadcrumb: job.breadcrumb ?? null,
-    progress: job.progress ?? null,
-    backgroundJobs: job.backgroundJobs ?? null,
-    inbox: isActiveJob(job) ? job.inbox ?? [] : [],
-  };
 }
 
 export interface StatusSnapshot<J> {

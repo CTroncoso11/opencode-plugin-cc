@@ -17,6 +17,7 @@ const JOB_VIEW_KEYS = [
   "id", "type", "title", "parentJobId", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
   "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage",
   "logFile", "progressPreview", "breadcrumb", "progress", "backgroundJobs", "inbox",
+  "usage", "profile", "routing", "escalation", "worktree", "isolation", "undone", "queue", "verify", "planApproval", "budget",
 ];
 
 function sessionCalls(calls: ReadonlyArray<RecordedCall>, suffix: string): RecordedCall[] {
@@ -131,7 +132,7 @@ test("--cwd picks the workspace and status/result/wait find a job by ID from any
   const status = await run.exec({ cwd: elsewhere }, "status", jobID, "--json");
   assert.equal(status.exitCode, 0, status.stderr);
   const parsed: unknown = JSON.parse(status.stdout);
-  assert.equal(field(parsed, "schemaVersion"), 2);
+  assert.equal(field(parsed, "schemaVersion"), 3);
   assert.equal(field(parsed, "workspaceRoot"), repo);
   assert.deepEqual(keysOf(field(parsed, "job")), JOB_VIEW_KEYS);
   assert.equal(field(parsed, "job", "status"), "completed");

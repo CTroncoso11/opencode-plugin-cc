@@ -35,7 +35,8 @@ or a job wait) loads the core module on first use and runs it with
 
 | File | Contents |
 | --- | --- |
-| `job.ts` | `JobRecord` (every v3 job field, unknown keys kept), `decodeWorkspaceState`, `decodeJobs`, `EnrichedJob`, `JobView` and `STATUS_SCHEMA_VERSION` (2), `toJobView`, `buildSnapshot`, `Activity`, `breadcrumbOf`, `FilesChanged`, `Routing`, `Escalation`, `JobRequest`, `PlanApproval`, `EditRules`, `JOB_FIELD_DEFAULTS`; re-exports the helpers of `src/lib/jobs.ts` |
+| `job-view.ts` | `JobViewSchema` (the `status --json` job shape, one source of truth), `JobView`, `JOB_VIEW_KEYS`, `STATUS_SCHEMA_VERSION` (3), `toJobView`, `queueStateOf`, `QueueState`, `VerifyView`, `BudgetView` |
+| `job.ts` | `JobRecord` (every v3 job field, unknown keys kept), `decodeWorkspaceState`, `decodeJobs`, `EnrichedJob`, `buildSnapshot`, `Activity`, `breadcrumbOf`, `FilesChanged`, `Routing`, `Escalation`, `JobRequest`, `PlanApproval`, `EditRules`, `JOB_FIELD_DEFAULTS`; re-exports the helpers of `src/lib/jobs.ts` |
 | `config.ts` | `ConfigSettings` (every v3 setting), `Config` (merged, with defaults), `CONFIG_DEFAULTS`, `ROUTED_COMMANDS`, `GLOBAL_SCOPE`, `ModelChoice` |
 | `options.ts` | `Flag`, `Value`, `List`, `FlagOrValue`, `defineOptions`, `OptionsOf` |
 | `flags.ts` | The option spec (`<Name>Options`) of every subcommand, and the decoded flags type (`<Name>Flags`) of those that pass their flags on |

@@ -790,7 +790,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `--summary` (on `task`, `run`, `review`, `result` and `wait-and-result`), or
   the `reportMode: "summary"` setting, prints a summary report instead (see
   below); `--full` prints the full report whatever the setting.
-- `status --json` has a stable, versioned shape (`schemaVersion: 2`); see
+- `status --json` has a stable, versioned shape (`schemaVersion: 3`); see
   `plugins/opencode/skills/opencode-result-handling/SKILL.md`.
 - `prune` removes old jobs with their logs and result files:
   `prune [--days <n>] [--max-jobs <n>] [--dry-run] [--all] [--json]`. Without

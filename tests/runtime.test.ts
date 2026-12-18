@@ -311,7 +311,7 @@ describe("live progress and background jobs", () => {
     assert.ok(jobID);
     assert.match(task.stdout, /### OpenCode Background Jobs/);
     const status = (await run("status", jobID, "--json")).stdout;
-    assert.equal(jsonField(status, "schemaVersion"), 2);
+    assert.equal(jsonField(status, "schemaVersion"), 3);
     assert.equal(field(records(jsonField(status, "job", "backgroundJobs"))[0], "title"), "npm test");
     assert.deepEqual(jsonField(status, "job", "progress", "files"), ["src/fixed.js"], "the final progress matches the report");
     assert.equal(jsonField(status, "job", "progress", "steps"), 1);

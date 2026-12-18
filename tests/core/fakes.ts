@@ -7,6 +7,7 @@ import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../..
 import type { InboxItem } from "../../plugins/opencode/src/core/domain/inbox.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CONFIG_DEFAULTS, GLOBAL_SCOPE, type Config, type ModelChoice } from "../../plugins/opencode/src/core/domain/config.ts";
+import type { QueueFile } from "../../plugins/opencode/src/core/domain/parallel.ts";
 import type { ModelCatalog } from "../../plugins/opencode/src/core/domain/models.ts";
 import { CommandFailedError, GitError, OpenCodeError, UsageError, type CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
 import type {
@@ -38,6 +39,8 @@ export const SETUP_RETRY = Duration.millis(1_500);
 export interface World {
   readonly states?: Readonly<Record<string, Partial<WorkspaceState>>>;
   readonly logs?: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** queue.json of each workspace; none by default. */
+  readonly queues?: Readonly<Record<string, QueueFile>>;
   readonly opencodeBinary?: string;
   readonly version?: Effect.Effect<CommandResult>;
   readonly serverRunning?: Effect.Effect<boolean>;
@@ -308,6 +311,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         return job ? readJob({ ...job }) : null;
       }),
       read: (workspace) => Effect.sync(() => stateDataOf(workspace)),
+      readQueue: (workspace) => Effect.sync(() => structuredClone(world.queues?.[workspace] ?? { items: [], runner: null })),
       listWorkspaces: Effect.sync(entries),
       workspacesWith: (current) => Effect.sync(() => {
         const all = entries();

@@ -48,7 +48,7 @@ test("status --json shows this session's jobs with elapsed time from the clock a
   const parsed = parseStatus(out.stdout);
   assert.equal(out.value, 0);
   assert.deepEqual(recorder.healed, [{ workspace: WORKSPACE, jobIds: undefined }]);
-  assert.equal(parsed.schemaVersion, 2);
+  assert.equal(parsed.schemaVersion, 3);
   assert.equal(parsed.workspaceRoot, WORKSPACE);
   assert.deepEqual(parsed.running.map((j) => [j["id"], j["elapsed"], j["phase"], j["progressPreview"]]), [
     ["task-run1", "1m 5s", "editing", "line 2\nediting src/app.ts\nline 4"],
@@ -61,6 +61,7 @@ test("status --json shows this session's jobs with elapsed time from the clock a
     "id", "type", "title", "parentJobId", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
     "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage", "logFile",
     "progressPreview", "breadcrumb", "progress", "backgroundJobs", "inbox",
+    "usage", "profile", "routing", "escalation", "worktree", "isolation", "undone", "queue", "verify", "planApproval", "budget",
   ]);
 });
 
@@ -114,7 +115,7 @@ test("status <ref> exits 4 for an unknown or ambiguous reference", async () => {
   const { layer } = makeWorld({ states: { [WORKSPACE]: { jobs: [finished, running] } } });
   const missing = await run(status(["nope", "--json"]), layer);
   assert.equal(missing.value, 4);
-  assert.deepEqual(JSON.parse(missing.stdout.join("\n")), { schemaVersion: 2, workspaceRoot: WORKSPACE, job: null, error: "not_found" });
+  assert.deepEqual(JSON.parse(missing.stdout.join("\n")), { schemaVersion: 3, workspaceRoot: WORKSPACE, job: null, error: "not_found" });
 
   const ambiguous = await run(status(["task-"]), layer);
   assert.equal(ambiguous.value, 4);

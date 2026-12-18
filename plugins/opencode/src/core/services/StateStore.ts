@@ -2,10 +2,12 @@ import { Clock, Context, Effect, Layer } from "effect";
 import { tailLines } from "../../lib/fs.ts";
 import { findJob, type StoredJob } from "../../lib/job-control.ts";
 import { isRecord } from "../../lib/json.ts";
+import { readQueue } from "../../lib/queue.ts";
 import {
   jobLogPath, listWorkspaceStates, loadState, readStateForUpdate, stateFilePath, stateRoot, upsertJobIn, withWorkspace, workspaceStatesWith,
   type JobData, type StateData,
 } from "../../lib/state.ts";
+import type { QueueFile } from "../domain/parallel.ts";
 import { decodeJobs, decodeWorkspaceState, type WorkspaceJobs, type WorkspaceState } from "../domain/job.ts";
 import { stateError, type LockTimeoutError, type StateError } from "../errors.ts";
 import { writeJsonAtomic } from "../fs.ts";
@@ -18,6 +20,8 @@ export class StateStore extends Context.Service<StateStore, {
   readonly findJob: (workspace: string, jobId: string) => Effect.Effect<StoredJob | null>;
   /** state.json as stored, records that do not decode included. */
   readonly read: (workspace: string) => Effect.Effect<StateData>;
+  /** The workspace's queue.json; empty when there is none. */
+  readonly readQueue: (workspace: string) => Effect.Effect<QueueFile>;
   /** Every workspace that has state, for job lookups across folders. */
   readonly listWorkspaces: Effect.Effect<ReadonlyArray<WorkspaceJobs>>;
   /** Every workspace that has state, `current` first even without state. */
@@ -59,6 +63,7 @@ export const StateStoreLive = Layer.effect(StateStore, Effect.gen(function* () {
     load: (workspace) => Effect.sync(() => decodeWorkspaceState(loadState(workspace))),
     findJob: (workspace, jobId) => Effect.sync(() => findJob(workspace, jobId)),
     read: (workspace) => Effect.sync(() => loadState(workspace)),
+    readQueue: (workspace) => Effect.sync(() => readQueue(workspace)),
     listWorkspaces: Effect.sync(() => toJobs(listWorkspaceStates())),
     workspacesWith: (current) => Effect.sync(() => toJobs(workspaceStatesWith(current))),
     setReviewGate: (workspace, enabled) =>

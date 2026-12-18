@@ -7,8 +7,9 @@ import { commandInput } from "../cli.ts";
 import { StatusOptions } from "../domain/flags.ts";
 import {
   breadcrumbOf, buildSnapshot, enrichJob, isActiveJob, PHASE_LOG_LINES, sortNewestFirst,
-  STATUS_SCHEMA_VERSION, toJobView, type EnrichedJob, type JobRecord, type StatusSnapshot,
+  type EnrichedJob, type JobRecord, type StatusSnapshot,
 } from "../domain/job.ts";
+import { queueStateOf, STATUS_SCHEMA_VERSION, toJobView } from "../domain/job-view.ts";
 import type { BackgroundJob } from "../domain/progress.ts";
 import { fromLegacy } from "../errors.ts";
 import { locateJob } from "../job-lookup.ts";
@@ -37,7 +38,8 @@ const enrich = (fallback: string) => (job: JobRecord) =>
 const view = (fallback: string) => (job: EnrichedJob) =>
   Effect.gen(function* () {
     const owner = ownerOf(job, fallback);
-    return toJobView(job, owner, yield* (yield* StateStore).jobLogPath(owner, job.id));
+    const store = yield* StateStore;
+    return toJobView(job, owner, yield* store.jobLogPath(owner, job.id), queueStateOf(job, yield* store.readQueue(owner)));
   });
 
 /** Add what each running job is doing now, as reported by its OpenCode session. */

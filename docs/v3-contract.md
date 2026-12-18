@@ -494,9 +494,39 @@ under the state lock and keeps the last answered item IDs in
 `answeredInput`, so a stale poll cannot bring an answered item back. `cancel`
 and the end of a run clear `inbox`.
 
-`status --json` (`toJobView`) has a fixed key list that a test checks. Adding a
-key there is a schema change: bump `STATUS_SCHEMA_VERSION` in
-`src/core/domain/job.ts` and update `skills/opencode-result-handling/SKILL.md`.
+### `status --json` job shape
+
+`JobViewSchema` in `src/core/domain/job-view.ts` (Effect Schema) defines the
+job object of `status --json` and `status <job> --json`; `toJobView` builds it
+and `JOB_VIEW_KEYS` lists its keys in output order. `schemaVersion` is 3. Keys
+are only added, never changed or removed; adding one is a schema change: bump
+`STATUS_SCHEMA_VERSION` and update `skills/opencode-result-handling/SKILL.md`.
+`tests/core/status-json.test.ts` checks every key, with and without a value,
+and for job records written before the field existed.
+
+Keys of schema version 2 (unchanged): `id`, `type`, `title`, `parentJobId`,
+`status`, `phase`, `agent`, `model`, `workspace`, `opencodeSessionId`,
+`claudeSessionId`, `createdAt`, `updatedAt`, `completedAt`, `elapsedMs`,
+`elapsed`, `filesChanged`, `errorMessage`, `logFile`, `progressPreview`,
+`breadcrumb`, `progress`, `backgroundJobs`, `inbox` (the questions a
+`waiting-input` job waits on, empty otherwise).
+
+Keys added in schema version 3 (`null` when the job record has no such value;
+`budget` is always an object):
+
+| key | shape | source in the job record |
+| --- | --- | --- |
+| `usage` | `{ tokens: { input, output, reasoning, cacheRead, cacheWrite }, costUSD, steps, cacheHitRatio, cacheSavingsUSD? }` | `usage` |
+| `profile` | string | `routing.profile`, else `request.profile` |
+| `routing` | `{ profile, source, from?, root?, escalation?, chain? }` | `routing` |
+| `escalation` | `{ to, reason?, profile?, model? }` | `routing.escalation` |
+| `worktree` | `{ path, branch, base }` | `worktree` |
+| `isolation` | `{ state, files, stat, tree, patchFile, at }` | `isolation` |
+| `undone` | `{ at, files?, skipped? }` | `undone` |
+| `queue` | `{ runner, itemId, itemStatus, position, queued }` | `queue.json`: `runner` is this job, or an item's `jobId` is |
+| `verify` | `{ cmd, state: "passed"\|"failed"\|"pending", passed, attempts, retries }` | `verify` (`retries = max(attempts - 1, 0)`, no output) |
+| `planApproval` | `{ status, approvedBy?, approvedAt?, supersededBy? }` | `planApproval` |
+| `budget` | `{ limits, warnings, stopReason, stopKind, spentUSD, remainingUSD }` | `limits`, `limitWarnings`, `stopReason`, `usage.costUSD` |
 
 ## Names
 
