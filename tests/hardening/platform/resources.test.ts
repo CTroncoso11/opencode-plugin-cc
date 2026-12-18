@@ -42,6 +42,26 @@ test("a job log rotates at its cap into one .1 file and keeps appending", (t) =>
   assert.equal(logMaxBytes({ OPENCODE_COMPANION_LOG_MAX_BYTES: "-1" }), 8 * 1024 * 1024);
 });
 
+test("rotation loses no line a writer holding the log open appends before or after it", (t) => {
+  const dir = createTmpDir("opencode-log-held");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "task-1.log");
+  fs.writeFileSync(file, "before\n".repeat(30));
+  const held = fs.openSync(file, "a");
+  t.after(() => fs.closeSync(held));
+  assert.equal(rotateLog(file, 100), true);
+  fs.writeSync(held, "from the open descriptor\n");
+  appendLogLine(file, "after rotation", 100);
+  const everything = `${fs.readFileSync(rotatedLogPath(file), "utf8")}${fs.readFileSync(file, "utf8")}`;
+  assert.equal(everything.split("\n").filter((entry) => entry === "before").length, 30);
+  assert.match(everything, /from the open descriptor/);
+  assert.match(fs.readFileSync(file, "utf8"), /^after rotation\n$/);
+
+  fs.writeFileSync(file, "again\n".repeat(30));
+  assert.equal(rotateLog(file, 100), true, "a second rotation replaces .1 even while a descriptor holds it");
+  assert.match(fs.readFileSync(rotatedLogPath(file), "utf8"), /again/);
+});
+
 test("rotation skips while another process rotates, and the audit append runs under the audit lock", async (t) => {
   const dir = createTmpDir("opencode-log-lock");
   useDataDir(t, createTmpDir("opencode-audit-lock"));

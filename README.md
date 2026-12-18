@@ -290,7 +290,7 @@ branch and as a GitHub Release. See [docs/release.md](docs/release.md).
 | `/opencode:diff` | Show a job's patch, or open it in VS Code |
 | `/opencode:save-recipe` | Save a job's prompt as a recipe |
 | `/opencode:dashboard` | A local HTML dashboard of jobs, spend, success rate and time saved |
-| `/opencode:selftest` | One live check: setup, a tiny task, the MCP server and the hooks |
+| `/opencode:selftest` | One live check: setup, a tiny task, the MCP server and the hooks; the tiny task's job record and files are removed at the end |
 | `/opencode:update` | Check for a new plugin release and show the update steps |
 | `/opencode:policy` | Team policy and approval rules; check paths; export or verify a signed audit log |
 | `/opencode:issue` | Solve a GitHub issue in an isolated worktree, then open a pull request |
@@ -660,9 +660,12 @@ Every setting below already has a default; set it with
 ### Notifications and small commands
 
 - `notifications.ntfy`, `notifications.discord` and `notifications.slack` get a
-  message when a job of 30 seconds or more ends with an event of
-  `notifications.events` (`completed`, `failed`, `stopped`, `budget`). A failed
-  delivery names the service, never the URL.
+  message when a job that ran `notifications.minSeconds` seconds or more (default
+  30; 0 notifies every job) ends or waits, with an event of
+  `notifications.events` (`completed`, `failed`, `stopped`, `waiting`,
+  `budget`). The `waiting` event fires once when a job starts to wait for an
+  answer or a checkpoint, and names what it waits on. A failed delivery names
+  the service, never the URL.
 - `open`, `diff`, `save-recipe`, `dashboard`, `selftest` and `update`: see the
   table above.
 
@@ -684,8 +687,10 @@ Every setting below already has a default; set it with
 ### GitHub and schedules
 
 - `issue <n>` builds an isolated task from a GitHub issue; `open-pr <job>`
-  commits the worktree, pushes `opencode/<job-id>` and opens a pull request
-  (`--dry-run` changes nothing). `fix-ci [--run id]` builds a fix from the
+  commits the worktree, scans the commit for secrets and protected paths
+  (`--allow-secrets`, `--allow-protected` lift the checks), pushes
+  `opencode/<job-id>`, opens a pull request and marks the job's isolation
+  `published` (`--dry-run` changes nothing). `fix-ci [--run id]` builds a fix from the
   annotations of a failed Actions run. They use `gh`, or the REST API with
   `GH_TOKEN` or `GITHUB_TOKEN`.
 - `schedule deps-update|flaky-hunt [--scheduler cron|systemd|schtasks|claude]`

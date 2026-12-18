@@ -1,8 +1,8 @@
 // Send a finished job to the services in the `notifications` setting.
 
-import { Effect, Layer } from "effect";
+import { Clock, Effect, Layer } from "effect";
 import { CONFIG_DEFAULTS } from "./domain/config.ts";
-import { remoteMessage, remoteRequests, type RemoteTarget } from "./domain/remote-notify.ts";
+import { MIN_NOTIFY_SECONDS, remoteMessage, remoteRequests, type RemoteTarget } from "./domain/remote-notify.ts";
 import type { JobRecord } from "./domain/job.ts";
 import { Http, HttpLive, post } from "./services/Http.ts";
 import { Settings, SettingsLive } from "./services/Settings.ts";
@@ -13,11 +13,14 @@ export interface RemoteDelivery {
   readonly reason?: string;
 }
 
-/** Notify every configured service of the job's ending; a service that fails does not stop the others, and nothing fails. */
+/** Notify every configured service of the job's ending or of its wait for input; a service that fails does not stop the others, and nothing fails. */
 export const notifyRemote = (job: JobRecord, workspace: string): Effect.Effect<ReadonlyArray<RemoteDelivery>, never, Settings | Http> =>
   Effect.gen(function* () {
     const { notifications } = yield* (yield* Settings).get(workspace);
-    const message = remoteMessage(job, notifications.events ?? CONFIG_DEFAULTS.notifications.events ?? []);
+    const message = remoteMessage(job, notifications.events ?? CONFIG_DEFAULTS.notifications.events ?? [], {
+      minSeconds: notifications.minSeconds ?? MIN_NOTIFY_SECONDS,
+      nowMs: yield* Clock.currentTimeMillis,
+    });
     if (!message) return [];
     return yield* Effect.forEach(
       remoteRequests(notifications, message),

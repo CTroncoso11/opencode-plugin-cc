@@ -14,4 +14,4 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" schedule --cwd "<repo>" $ARGUMENTS
 - Without a preset, or with `list`, it lists the presets.
 - It writes the prompt and a launcher script into the workspace's state folder and prints the install commands. It installs nothing: show the output verbatim and let the user run the install commands.
 - Each scheduled run starts an isolated background job tagged `scheduled`; the changes wait in a worktree until the user applies them. See the runs with `/opencode:status --tag scheduled`.
-- The default scheduler is `schtasks` on Windows and `cron` elsewhere. `claude` prints a recipe for Claude Code's own scheduling, which runs only while the session is open.
+- The default scheduler is `schtasks` on Windows and `cron` elsewhere. `claude` prints a recipe for Claude Code's own scheduling, which lives only in that session, fires while it is idle, and expires after 30 days when recurring.

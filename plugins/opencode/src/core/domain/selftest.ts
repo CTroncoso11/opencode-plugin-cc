@@ -15,6 +15,13 @@ export const pass = (name: string, detail: string): SelftestCheck => ({ name, st
 export const fail = (name: string, detail: string): SelftestCheck => ({ name, status: "FAIL", detail: oneLine(detail) });
 export const skip = (name: string, detail: string): SelftestCheck => ({ name, status: "SKIP", detail });
 
+export const SELFTEST_JOB_NAME = "selftest";
+
+/** The jobs the selftest task created: named for it and not there before it ran. */
+export function selftestJobs<J extends { readonly id: string; readonly name?: unknown }>(before: ReadonlySet<string>, jobs: ReadonlyArray<J>): ReadonlyArray<J> {
+  return jobs.filter((job) => job.name === SELFTEST_JOB_NAME && !before.has(job.id));
+}
+
 export const TASK_PROMPT = "Reply with the single word OK. Do not use any tool and do not change any file.";
 
 /** The JSON-RPC requests sent to the MCP server, one per line. */

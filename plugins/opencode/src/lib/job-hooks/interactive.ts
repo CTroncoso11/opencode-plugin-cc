@@ -3,10 +3,11 @@
 
 import { extendOptions } from "../args.ts";
 import { commandName } from "../command-name.ts";
-import { readPendingInput } from "../inbox.ts";
 import { saveInbox } from "../inbox-state.ts";
 import { findJob } from "../job-control.ts";
 import { registerJobHook, type JobContext } from "../job-hooks.ts";
+import { readPendingInput, WAITING_STATUS } from "../inbox.ts";
+import { announceWaiting } from "../tracked-jobs.ts";
 
 extendOptions("task", { booleanOptions: ["no-questions", "unattended"] });
 
@@ -31,7 +32,10 @@ registerJobHook({
   async onProgress(ctx) {
     if (!ctx.promptOptions.relayInput) return;
     const items = await readPendingInput(ctx.client, ctx.sessionId).catch(() => null);
-    if (items) saveInbox(ctx.workspace, ctx.job.id, items);
+    if (!items) return;
+    const waitedBefore = findJob(ctx.workspace, ctx.job.id)?.status === WAITING_STATUS;
+    saveInbox(ctx.workspace, ctx.job.id, items);
+    if (!waitedBefore && findJob(ctx.workspace, ctx.job.id)?.status === WAITING_STATUS) void announceWaiting(ctx.workspace, ctx.job.id);
   },
   onAfterRun(ctx) {
     if (!ctx.promptOptions.relayInput) return;

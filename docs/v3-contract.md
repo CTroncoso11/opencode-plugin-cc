@@ -175,7 +175,7 @@ value in the workspace scope (`config --scope workspace`).
 | `stall` | `{ idleMs, repeatLimit, action: "warn" \| "abort" }` | `{ idleMs: 300000, repeatLimit: 5, action: "warn" }` |
 | `checkpoints` | `{ intervalSteps }` (0: off) | `{ intervalSteps: 0 }` |
 | `worktreePool` | `{ size }` (0: off) | `{ size: 0 }` |
-| `notifications` | `{ ntfy, discord, slack }` (http(s) URLs), `events: ["completed" \| "failed" \| "stopped" \| "waiting" \| "budget"]` | `{ events: ["completed", "failed", "stopped"] }` |
+| `notifications` | `{ ntfy, discord, slack }` (http(s) URLs), `events: ["completed" \| "failed" \| "stopped" \| "waiting" \| "budget"]`, `minSeconds` (0: every job) | `{ events: ["completed", "failed", "stopped"], minSeconds: 30 }` |
 | `approvalRules` | `[{ path: glob, action: "allow" \| "ask" \| "deny" }]` | `[]` |
 | `team` | `{ configFile }` | `{}` |
 | `batch` | `{ enabled, maxTasks }` | `{ enabled: false, maxTasks: 10 }` |
@@ -328,7 +328,7 @@ after `apply --keep` or undo it removes only the leftover folder and branch) and
 end state of a job stopped from outside (`cancel` calls it). They
 release the OpenCode server's hold on the worktree folder
 (`client.releaseDirectory`) before removing it, and keep
-`job.isolation = { state: "pending"|"applied"|"discarded"|"undone", files, stat, tree, patchFile, at }`
+`job.isolation = { state: "pending"|"applied"|"discarded"|"undone"|"published", pullRequest?, files, stat, tree, patchFile, at }`
 up to date on every job that shares the worktree. In-place task runs also save
 `job.worktreeAfter` (the snapshot `undo` reverses to `worktreeBefore`),
 `job.editedFiles` (the files OpenCode's own steps changed, from the session's
@@ -947,13 +947,6 @@ Known limits:
   does (`route` and `escalation` of its entry, `maxCostUSD` with every step).
 - Queue batching shares one session between small queued tasks; it does not
   merge their prompts.
-- Notifications have no `waiting` event and no minimum-duration setting
-  (`MIN_NOTIFY_SECONDS` is 30).
-- Lines written to a job log between the rotation copy and the truncate can be
-  lost.
-- `open-pr` leaves the job's isolation state `pending`, and does not re-run the
-  secret and protected-path checks on the commit.
-- `selftest` leaves its `selftest` job record behind.
 - The audit hash chain is built at export, so it proves a copy was not changed
   after the export, not that the log was not edited before.
 

@@ -1,8 +1,9 @@
 // Job logs grow while a worker runs; past a size cap the log rotates. The
-// current file is copied to `<log>.1` (the one rotation kept) and emptied in
-// place, so a worker that writes to it through an inherited descriptor in
-// append mode keeps writing to the live file. Promise-free and Effect-free:
-// the hooks and the worker append through it.
+// current file is renamed to `<log>.1` (the one rotation kept) and the next
+// append starts a new file, so no line written meanwhile is lost: a writer
+// that still holds the old file open (an inherited descriptor; on Windows Node
+// opens files with delete sharing) finishes its line in `<log>.1`. Promise-free
+// and Effect-free: the hooks and the worker append through it.
 
 import fs from "node:fs";
 import { releaseLock, tryAcquireLock } from "./file-lock.ts";
@@ -21,12 +22,37 @@ export const rotatedLogPath = (file: string): string => `${file}.1`;
 
 const isFull = (file: string, maxBytes: number): boolean => fs.statSync(file).size >= maxBytes;
 
+const removeQuietly = (file: string): void => {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    // A holder keeps it until it closes; the next rotation removes it.
+  }
+};
+
+/**
+ * Rename the log to `.1`. Windows does not replace a file a process holds
+ * open, so the old `.1` is moved aside first and removed once it is free.
+ */
+function moveToRotated(file: string): void {
+  const rotated = rotatedLogPath(file);
+  try {
+    fs.renameSync(file, rotated);
+  } catch {
+    const aside = `${rotated}.stale`;
+    removeQuietly(aside);
+    fs.renameSync(rotated, aside);
+    fs.renameSync(file, rotated);
+    removeQuietly(aside);
+  }
+}
+
 /**
  * Rotate `file` when it holds `maxBytes` or more; whether it rotated. One
  * process rotates at a time (a lock beside the log): another that finds the
- * lock held skips, so `.1` is never overwritten by a near-empty copy. Lines
- * a descriptor holder writes between the copy and the truncate can still be
- * lost. Never throws.
+ * lock held skips, so `.1` is never replaced by a near-empty log. When the
+ * rename cannot replace `.1` (a process holds it open without delete sharing)
+ * the log is left as it is. Never throws.
  */
 export function rotateLog(file: string, maxBytes = logMaxBytes()): boolean {
   const lock = `${file}.rotate.lock`;
@@ -37,8 +63,7 @@ export function rotateLog(file: string, maxBytes = logMaxBytes()): boolean {
   }
   try {
     if (!isFull(file, maxBytes)) return false;
-    fs.copyFileSync(file, rotatedLogPath(file));
-    fs.truncateSync(file, 0);
+    moveToRotated(file);
     return true;
   } catch {
     return false;

@@ -39,6 +39,9 @@ describe("settings of the next packs", () => {
     assert.deepEqual(config.stall, { idleMs: 300_000, repeatLimit: 5, action: "abort" });
     assert.equal(config.notifications.ntfy, "https://ntfy.sh/topic");
     assert.deepEqual(config.notifications.events, ["completed", "failed", "stopped"]);
+    assert.equal(config.notifications.minSeconds, 30);
+    setConfigValue(GLOBAL_SCOPE, "notifications.minSeconds", 0);
+    assert.equal(getConfig(workspace).notifications.minSeconds, 0);
     assert.deepEqual(config.approvalRules, [{ path: "src/db/**", action: "ask" }]);
     assert.deepEqual(config.billing, { compare: false, keys: { anthropic: "ANTHROPIC_ADMIN_KEY" } });
     assert.deepEqual(getConfig().routing, CONFIG_DEFAULTS.routing);
@@ -53,6 +56,7 @@ describe("settings of the next packs", () => {
     rejects(() => setConfigValue(GLOBAL_SCOPE, "pricing.fallback", [{ model: "x/y", input: 1 }]), /a "output" field/);
     rejects(() => setConfigValue(GLOBAL_SCOPE, "routing.fallback", ["nobody"]), /no profile "nobody"/);
     rejects(() => setConfigValue(GLOBAL_SCOPE, "stall.action", "panic"), /one of warn, abort/);
+    rejects(() => setConfigValue(GLOBAL_SCOPE, "notifications.minSeconds", -1), /notifications\.minSeconds/);
   });
 
   it("parse command-line text by type", () => {

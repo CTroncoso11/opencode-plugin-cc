@@ -3,6 +3,8 @@ import path from "node:path";
 import { describe, it, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Effect } from "effect";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { cli, serveV2, type CliRunner, type RecordedCall } from "./v2-fixture.mjs";
 import {
   formItem, permissionItem, readPendingInput, pickInboxItem, permissionDecision, formAnswer,
@@ -15,7 +17,7 @@ import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import { upsertJob } from "../plugins/opencode/src/lib/state.ts";
 import { Inbox, InboxWithDeps } from "../plugins/opencode/src/core/services/Inbox.ts";
 import { createTmpDir } from "./helpers.mjs";
-import { callWhere, field, jsonField, records, usageError, useDataDir } from "./support.ts";
+import { callWhere, field, jsonField, records, usageError, useDataDir, waitFor } from "./support.ts";
 
 const colorForm = () => ({
   id: "frm_color", sessionID: "ses_fixture", title: "Questions",
@@ -319,4 +321,30 @@ test("the stop hook names every waiting job, also behind a running one", async (
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stderr, /task-ask is waiting for an answer\./);
   assert.match(result.stderr, /task-run is still running\./);
+});
+
+test("a background task that waits for input sends a waiting notification once", async (t) => {
+  const { baseUrl } = await serveV2(t, { waiting: { forms: [colorForm()], permissions: [] } });
+  const bodies: string[] = [];
+  const hook = http.createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      bodies.push(Buffer.concat(chunks).toString("utf8"));
+      response.end("ok");
+    });
+  });
+  await new Promise<void>((resolve) => hook.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => hook.close(() => resolve())));
+  const run = cli(t, baseUrl, relayEnv);
+  const url = `http://127.0.0.1:${(hook.address() as AddressInfo).port}/hook`;
+  assert.equal((await run("config", "--set", `notifications.discord=${url}`)).exitCode, 0);
+  assert.equal((await run("config", "--set", "notifications.minSeconds=0")).exitCode, 0);
+  assert.equal((await run("config", "--set", "notifications.events=waiting")).exitCode, 0);
+  const jobID = backgroundJobId((await run("task", "--background", "Ask before you act")).stdout);
+  await waitForStatus(run, jobID, "waiting-input");
+  await waitFor("the waiting notification", () => bodies.length >= 1);
+  assert.match(bodies[0] ?? "", /OpenCode job waits for input/);
+  assert.match(bodies[0] ?? "", /waits for input: Questions/);
+  assert.equal(bodies.length, 1);
 });
