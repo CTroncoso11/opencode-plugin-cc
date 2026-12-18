@@ -6,7 +6,7 @@
 // answer needs no worker and is kept.
 
 import process from "node:process";
-import { isActiveJob, readJob, workspaceJobs, type StoredJob } from "./lib/job-control.ts";
+import { healJobs, isActiveJob, readJob, workspaceJobs, type StoredJob } from "./lib/job-control.ts";
 import { isProcessAlive } from "./lib/process.ts";
 import { upsertJobWhen } from "./lib/state.ts";
 import { resolveWorkspace } from "./lib/workspace.ts";
@@ -21,7 +21,6 @@ async function main(): Promise<void> {
   const workspace = await resolveWorkspace();
   const stuck = workspaceJobs(workspace).filter(orphaned);
   if (stuck.length === 0) return;
-  const { healJobs } = await import("./lib/auto-heal.ts");
   await healJobs(workspace, stuck).catch(() => undefined);
   for (const job of workspaceJobs(workspace).filter(orphaned)) {
     upsertJobWhen(workspace, {

@@ -1,8 +1,9 @@
 import "./fixtures/fast-polling.ts";
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
+import { escalationAttempts, escalationPending, lastAttempt } from "../../../plugins/opencode/src/lib/attempts.ts";
 import {
-  escalateJob, escalationAttempts, escalationPending, escalationPrompt, latestAttempt, remainingLimits, routeModel, runRoutedTask,
+  escalateJob, escalationPrompt, remainingLimits, routeModel, runRoutedTask,
 } from "../../../plugins/opencode/src/lib/model-routing.ts";
 import { setConfigValue, GLOBAL_SCOPE, MODEL_ENV } from "../../../plugins/opencode/src/lib/config.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
@@ -261,9 +262,9 @@ describe("escalation chains in the state", () => {
     const { root, second, third } = chain(workspace);
     const rootJob = findJob(workspace, root);
     assert.deepEqual(escalationAttempts(workspace, rootJob).map((job) => job.id), [root, second, third]);
-    assert.equal(rootJob && latestAttempt(workspace, rootJob).id, third);
+    assert.equal(rootJob && lastAttempt(workspace, rootJob).id, third);
     const last = findJob(workspace, third);
-    assert.equal(last && latestAttempt(workspace, last).id, third);
+    assert.equal(last && lastAttempt(workspace, last).id, third);
   });
 
   it("is empty for no job and stops at a missing attempt", (t) => {

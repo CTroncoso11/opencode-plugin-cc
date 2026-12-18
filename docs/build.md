@@ -42,7 +42,13 @@ an `any` or an import (see [v3-contract.md](v3-contract.md#code-mode-api)). The 
 The build splits code (`splitting: true`): what a dynamic `import()` loads goes
 into `dist/chunks/` and is read only when that code runs. The companion imports
 the Effect core that way, so `--help`, a bad subcommand and the hooks never
-load Effect. The check after the build allows imports of Node.js
+load Effect. Never write `import("effect")`: it puts all of Effect (480 KiB)
+into the chunk that every subcommand loads. A promise-based module loads a core
+module instead, which has named imports and exports a promise function (such as
+`saveResultPromise`). `tests/startup-modules.test.ts` lists the modules a cold
+`status`, `setup`, `statusline` and Stop hook may load; add one only when the
+start needs it, else load it with a dynamic `import()` where it is used. The
+check after the build allows imports of Node.js
 built-ins and of other chunks (`./...`) only.
 
 ## Requirements
@@ -167,18 +173,18 @@ modules, all other subcommands JavaScript):
 | Bun 1.4.3 | setup | 402 | 263 | 399 | 258 |
 | Bun 1.4.3 | Stop hook | 185 | 108 | 182 | 106 |
 
-After the migration (every subcommand on Effect, no JavaScript sources), the
+With every subcommand on Effect and the extension packs, the
 same benchmark against a build of `c796e60` on the same machine, 15 runs each,
 Node 24.24.0 and Bun 1.4.5:
 
 | Runtime | Command | Dist median | Baseline median | Δ median | Dist min | Baseline min |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Node 24.24.0 | status | 150 | 149 | +1 | 146 | 146 |
-| Node 24.24.0 | setup | 303 | 304 | -1 | 297 | 297 |
-| Node 24.24.0 | Stop hook | 111 | 131 | -20 | 107 | 128 |
-| Bun 1.4.5 | status | 123 | 123 | 0 | 121 | 120 |
-| Bun 1.4.5 | setup | 270 | 268 | +2 | 266 | 266 |
-| Bun 1.4.5 | Stop hook | 97 | 110 | -13 | 95 | 108 |
+| Node 24.24.0 | status | 156 | 149 | +7 | 151 | 145 |
+| Node 24.24.0 | setup | 309 | 309 | 0 | 304 | 301 |
+| Node 24.24.0 | Stop hook | 114 | 132 | -18 | 112 | 129 |
+| Bun 1.4.5 | status | 131 | 128 | +3 | 128 | 124 |
+| Bun 1.4.5 | setup | 280 | 277 | +3 | 276 | 272 |
+| Bun 1.4.5 | Stop hook | 102 | 113 | -11 | 99 | 110 |
 
 The Stop hook (review gate off) loads no Effect code; it loads the review
 chunk only when a stop needs a review.

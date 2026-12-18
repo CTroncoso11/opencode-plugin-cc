@@ -1,5 +1,4 @@
 import { Context, Effect, Layer } from "effect";
-import { resetGateBaseline } from "../../lib/review-gate.ts";
 import { messageOf, StateError } from "../errors.ts";
 
 /** The stop review gate's record of what it last reviewed. */
@@ -10,5 +9,5 @@ export class ReviewGate extends Context.Service<ReviewGate, {
 
 export const ReviewGateLive = Layer.succeed(ReviewGate, {
   resetBaseline: (workspace) =>
-    Effect.tryPromise({ try: () => resetGateBaseline(workspace), catch: (cause) => new StateError({ message: messageOf(cause), cause }) }),
+    Effect.tryPromise({ try: async () => (await import("../../lib/review-gate.ts")).resetGateBaseline(workspace), catch: (cause) => new StateError({ message: messageOf(cause), cause }) }),
 });

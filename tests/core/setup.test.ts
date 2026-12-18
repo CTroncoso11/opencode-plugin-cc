@@ -5,7 +5,8 @@ import { TestClock } from "effect/testing";
 import { setup, SERVER_PROBE_TIMEOUT } from "../../plugins/opencode/src/core/commands/setup.ts";
 import { exitCodeOf, OpenCodeError } from "../../plugins/opencode/src/core/errors.ts";
 import { bundledClientVersion } from "../../plugins/opencode/src/lib/version-check.ts";
-import { field, keysOf, parseStdout } from "../support.ts";
+import { createTmpDir } from "../helpers.mjs";
+import { field, keysOf, parseStdout, useDataDir } from "../support.ts";
 import { makeWorld, MISSING_DIR, run, SETUP_RETRY, WORKSPACE } from "./fakes.ts";
 
 const CLIENT = bundledClientVersion();
@@ -60,7 +61,8 @@ test("setup lists the providers again after a short wait when the first answer i
   assert.deepEqual(field(parseStdout(out.stdout), "providers"), ["deepseek"]);
 });
 
-test("setup reports a provider error that lasts instead of sending the user to /connect", async () => {
+test("setup reports a provider error that lasts instead of sending the user to /connect", async (t) => {
+  useDataDir(t, createTmpDir());
   const { layer, recorder } = makeWorld({
     opencodeBinary: "/bin/opencode",
     serverRunning: Effect.succeed(true),
@@ -72,7 +74,8 @@ test("setup reports a provider error that lasts instead of sending the user to /
   assert.doesNotMatch(out.stdout.join("\n"), /\/connect/);
 });
 
-test("setup lists no providers after two empty answers and points to /connect", async () => {
+test("setup lists no providers after two empty answers and points to /connect", async (t) => {
+  useDataDir(t, createTmpDir());
   const { layer } = makeWorld({ opencodeBinary: "/bin/opencode", serverRunning: Effect.succeed(true) });
   const out = await run(setup([]), layer, TestClock.adjust(SETUP_RETRY));
   assert.match(out.stdout.join("\n"), /Providers\*\*: None configured/);

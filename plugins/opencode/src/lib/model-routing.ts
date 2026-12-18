@@ -1,8 +1,8 @@
 // Model routing: per-command models, profiles, and escalation to the next
-// profile after a failed task. No Effect import: the extension packs and the
-// hooks read escalation chains too.
+// profile after a failed task. No Effect import: the extension packs load it.
 
 import process from "node:process";
+import { escalationAttempts } from "./attempts.ts";
 import { worktreeChanges } from "./git.ts";
 import { usageForSession } from "./usage.ts";
 import type { Config } from "../core/domain/config.ts";
@@ -13,7 +13,6 @@ import { EXIT, messageOf, usageError } from "./errors.ts";
 import { findJob, type StoredJob } from "./job-control.ts";
 import { isRecord, recordField, stringField, type JsonRecord } from "./json.ts";
 import { connect, parseModel } from "./opencode-server.ts";
-import { isProcessAlive } from "./process.ts";
 import { takeRunShortcut } from "./run-shortcuts.ts";
 import { runSignal } from "./run-signal.ts";
 import { jobLogPath, upsertJob } from "./state.ts";
@@ -292,26 +291,6 @@ async function chainUsage(workspace: string, jobId: string, request: Readonly<Js
   }
 }
 
-const escalatedTo = (job: StoredJob): string | undefined => stringField(recordField(job, "routing")?.["escalation"], "to");
-
-/** The jobs of an escalation chain from `job` on: the job, then each retry that replaced it. */
-export function escalationAttempts(workspace: string, job: StoredJob | null | undefined): StoredJob[] {
-  const attempts: StoredJob[] = [];
-  const seen = new Set<string>();
-  for (let current = job; current && !seen.has(current.id);) {
-    seen.add(current.id);
-    attempts.push(current);
-    const next = escalatedTo(current);
-    current = next ? findJob(workspace, next) : null;
-  }
-  return attempts;
-}
-
-/** The last attempt of the chain that starts at `job`: the job itself when it was not escalated. */
-export function latestAttempt(workspace: string, job: StoredJob): StoredJob {
-  return escalationAttempts(workspace, job).at(-1) ?? job;
-}
-
 /**
  * Record the chain on the last attempt of an escalated task: the files
  * changed since the first attempt (when the attempt failed, so its own
@@ -357,14 +336,4 @@ export async function runRoutedTask(workspace: string, jobId: string, request: R
     }
     current = next;
   }
-}
-
-/**
- * Whether a failed job may still hand over to an escalation job: its worker
- * is alive and has not recorded a decision yet.
- */
-export function escalationPending(job: StoredJob | null | undefined): boolean {
-  if (job?.status !== "failed") return false;
-  const escalate = recordField(recordField(job, "request"), "flags")?.["escalate"];
-  return Boolean(escalate) && !recordField(job, "routing")?.["escalation"] && isProcessAlive(job.pid);
 }

@@ -215,3 +215,9 @@ export const shapePrompt = ({ prompt, files, settings, redact, copyDir, display 
     };
     return { prompt: finalPrompt, files: paths, record };
   });
+
+/** shapePrompt for the promise-based job hooks; `summarizer` is null when nothing may be summarized. */
+export const shapePromptPromise = (
+  input: ShapeInput, summarizer: { readonly client: CompanionClient; readonly model: string } | null,
+): Promise<Shaped> =>
+  Effect.runPromise(shapePrompt(input).pipe(Effect.provide(summarizer ? summarizerOn(summarizer.client, summarizer.model) : NoSummarizer)));

@@ -6,7 +6,6 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { Scope } from "effect";
 import { codegraphCalls } from "../../core/domain/prompt-helpers.ts";
 import type { CodegraphRecord } from "../../core/domain/prompt-pack.ts";
 import { displayPath } from "../attachments.ts";
@@ -21,20 +20,13 @@ import { jobDataPath } from "../state.ts";
 import { registerStepHook, unregisterStepHook, type StepHook } from "../step-hooks.ts";
 
 interface CodegraphState {
-  readonly scope: Scope.Closeable;
+  readonly close: () => Promise<void>;
   record: CodegraphRecord;
 }
 
 const codegraphRuns = new WeakMap<JobContext, CodegraphState>();
 
 const attachmentsDir = (ctx: JobContext): string => path.join(path.dirname(jobDataPath(ctx.workspace, ctx.job.id)), `${ctx.job.id}-attachments`);
-
-const layers = async () => {
-  const [{ Layer }, { CodegraphLive }, { SettingsLive }] = await Promise.all([
-    import("effect"), import("../../core/services/Codegraph.ts"), import("../../core/services/Settings.ts"),
-  ]);
-  return Layer.mergeAll(CodegraphLive, SettingsLive);
-};
 
 const countQueries: StepHook = {
   id: "codegraph-queries",
@@ -61,16 +53,9 @@ function unwatchQueries(): void {
 }
 
 async function startCodegraph(ctx: JobContext): Promise<void> {
-  const [{ Effect, Exit, Scope }, { prepareCodegraph }] = await Promise.all([import("effect"), import("../../core/codegraph-run.ts")]);
-  const scope = await Effect.runPromise(Scope.make());
-  const run = await Effect.runPromise(prepareCodegraph({ workspace: ctx.workspace, directory: ctx.directory, prompt: ctx.prompt }).pipe(
-    Scope.provide(scope),
-    Effect.provide(await layers()),
-  )).catch(async (error: unknown) => {
-    await Effect.runPromise(Scope.close(scope, Exit.void));
-    throw error;
-  });
-  codegraphRuns.set(ctx, { scope, record: run.record });
+  const { openCodegraph } = await import("../../core/codegraph-run.ts");
+  const { run, close } = await openCodegraph({ workspace: ctx.workspace, directory: ctx.directory, prompt: ctx.prompt });
+  codegraphRuns.set(ctx, { close, record: run.record });
   if (run.record.mode === "none") return;
   watchQueries();
   ctx.prompt = run.prefix + ctx.prompt;
@@ -82,14 +67,13 @@ async function finishCodegraph(ctx: JobContext): Promise<void> {
   const state = codegraphRuns.get(ctx);
   if (!state) return;
   codegraphRuns.delete(ctx);
-  const { Effect, Exit, Scope } = await import("effect");
-  await Effect.runPromise(Scope.close(state.scope, Exit.void));
+  await state.close();
   if (state.record.mode === "none") return;
   unwatchQueries();
-  const { syncAfterEdits } = await import("../../core/codegraph-run.ts");
+  const { syncAfterEditsPromise } = await import("../../core/codegraph-run.ts");
   const changed = findJob(ctx.workspace, ctx.job.id)?.filesChanged;
   const files = isRecord(changed) && isStringArray(changed["files"]) ? changed["files"].length : 0;
-  const synced = await Effect.runPromise(syncAfterEdits(ctx.workspace, ctx.directory, files).pipe(Effect.provide(await layers())));
+  const synced = await syncAfterEditsPromise(ctx.workspace, ctx.directory, files);
   if (synced) ctx.log("[codegraph] Index synced with the run's edits");
   updatePack(ctx, { codegraph: { ...state.record, synced } });
 }
@@ -105,12 +89,12 @@ async function shape(ctx: JobContext): Promise<void> {
   const redact = !ctx.options.flags?.["allow-secrets"];
   if (!needsShaping(ctx, redact)) return;
   const config = getConfig(ctx.workspace);
-  const [{ Effect }, { shapePrompt, summarizerOn, NoSummarizer }] = await Promise.all([import("effect"), import("../../core/prompt-shape.ts")]);
+  const { shapePromptPromise } = await import("../../core/prompt-shape.ts");
   const cheapModel = config.routing.cheapModel ?? null;
-  const summarizer = config.prompt.inputTokenBudget && cheapModel ? summarizerOn(ctx.client, cheapModel) : NoSummarizer;
-  const shaped = await Effect.runPromise(shapePrompt({
+  const summarizer = config.prompt.inputTokenBudget && cheapModel ? { client: ctx.client, model: cheapModel } : null;
+  const shaped = await shapePromptPromise({
     prompt: ctx.prompt, files: ctx.files, settings: config.prompt, redact, copyDir: attachmentsDir(ctx), display: (file) => displayPath(ctx.workspace, file),
-  }).pipe(Effect.provide(summarizer)));
+  }, summarizer);
   ctx.prompt = shaped.prompt;
   ctx.files.splice(0, ctx.files.length, ...shaped.files);
   updatePack(ctx, shaped.record);
