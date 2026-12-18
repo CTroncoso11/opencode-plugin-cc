@@ -3,14 +3,11 @@ import { compareServerVersion } from "../../lib/version-check.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { renderSetup } from "../../lib/render.ts";
 import { commandInput } from "../cli.ts";
-import { codegraphTip } from "../codegraph-advice.ts";
 import { opencodeVersion } from "../installation.ts";
 import { SetupOptions } from "../domain/flags.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
 import { Process, ProcessLive } from "../services/Process.ts";
-import { printLocalServerHint } from "../local-hint.ts";
-import { LocalServersLive } from "../services/LocalServers.ts";
 import { ReviewGate, ReviewGateLive } from "../services/ReviewGate.ts";
 import { SettingsLive } from "../services/Settings.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
@@ -113,9 +110,8 @@ export const setup = (argv: ReadonlyArray<string>) =>
       reviewGate: gate,
     };
     yield* Console.log(options.json ? JSON.stringify(status, null, 2) : renderSetup(status));
-    if (!options.json) yield* printLocalServerHint(workspace);
-    if (!options.json) yield* codegraphTip(workspace).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (tip) => Console.log(tip) })));
+    if (!options.json) yield* Effect.flatMap(Effect.promise(() => import("../setup-hints.ts")), ({ printSetupHints }) => printSetupHints(workspace));
     return EXIT.OK;
   });
 
-export const layer = Layer.mergeAll(CompanionConfigLive, LocalServersLive, OpenCodeLive, ProcessLive, ReviewGateLive, SettingsLive, StateStoreWithLock, WorkspaceOnGit);
+export const layer = Layer.mergeAll(CompanionConfigLive, OpenCodeLive, ProcessLive, ReviewGateLive, SettingsLive, StateStoreWithLock, WorkspaceOnGit);
