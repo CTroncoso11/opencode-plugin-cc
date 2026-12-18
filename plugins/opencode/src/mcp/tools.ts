@@ -200,7 +200,7 @@ function tool<const Fields extends InputFields>(
 const optionalText = (description: string) => Schema.optionalKey(Schema.String.annotate({ description }));
 const flag = (description: string) => Schema.optionalKey(Schema.Boolean.annotate({ description }));
 const seconds = (description: string) => Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description }));
-const cwd = optionalText("Repository folder");
+const cwd = Schema.optionalKey(Schema.String);
 const JOB_REFERENCE = "Job id or reference";
 const jobId = Schema.String.annotate({ description: JOB_REFERENCE });
 const jobName = optionalText("Name for @<name> references");
@@ -274,6 +274,8 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
     verify: optionalText("Shell command run in the workspace at the end; it must pass"),
     maxCost: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: "Budget in USD" })),
     resume: optionalText("Finished task whose session to continue, or last"),
+    topic: optionalText("Continue the recent session of this topic"),
+    cheapFirst: flag("Try the cheap model first; needs verify"),
   }, async ({ prompt, wait = 0, resume, ...options }, { signal }) => {
     if (resume !== undefined && resume !== "last") await ownJob(resume, { ...options, signal });
     const taskOptions: oc.TaskOptions = { ...options, ...resumeOptions(resume), signal };
@@ -362,7 +364,15 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
     cwd,
     days: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: "Days back from today" })),
     since: optionalText("First day, YYYY-MM-DD"),
-  }, async (options, { signal }) => {
+    estimate: optionalText("Estimate this task prompt instead"),
+  }, async ({ estimate, ...options }, { signal }) => {
+    if (estimate !== undefined) {
+      const { data } = await oc.command("costs", ["estimate", "--", estimate], { ...(options.cwd === undefined ? {} : { cwd: options.cwd }), signal });
+      const estimated = asRecord(data);
+      const price = estimated["costUSD"];
+      const model = estimated["model"];
+      return { text: `estimate for ${typeof model === "string" ? model : "the default model"}: ${typeof price === "number" ? `$${price.toFixed(4)}` : "no price"}`, data: estimated };
+    }
     const report = await oc.cost({ ...options, signal });
     return plainShape(`plugin: $${report.plugin.costUSD.toFixed(4)} in ${report.plugin.jobs} job(s) since ${report.range.from.slice(0, 10)}`, report);
   }),

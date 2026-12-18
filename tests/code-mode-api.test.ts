@@ -6,6 +6,7 @@ import { describe, it, type TestContext } from "node:test";
 import * as oc from "../plugins/opencode/src/api.ts";
 import { OpenCodeApiError, type ErrorKind } from "../plugins/opencode/src/api.ts";
 import { writeTextAtomic } from "../plugins/opencode/src/lib/fs.ts";
+import { isRecord } from "../plugins/opencode/src/lib/json.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import { jobReportPath } from "../plugins/opencode/src/lib/state.ts";
 import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
@@ -154,6 +155,29 @@ describe("code mode API: tasks", () => {
     await assert.rejects(oc.list({ cwd: repo, limit: 0 }), apiError("usage", 3, /--limit/));
     await assert.rejects(oc.result(undefined, { cwd: repo }), apiError("not_found", 4));
     await assert.rejects(oc.bestOf("x", { cwd: repo, models: ["vendor/requested"] }), apiError("usage", 3, /2 to 5/));
+  });
+});
+
+describe("code mode API: pack options and other commands", () => {
+  it("passes the pack task options to the CLI flags", async (t) => {
+    const repo = await setup(t);
+    await assert.rejects(oc.task("Do it", { cwd: repo, stallSteps: 0 }), apiError("usage", 3, /--stall-steps/));
+    await assert.rejects(oc.task("Do it", { cwd: repo, cheapFirst: true }), apiError("usage", 3, /cheap/));
+    const done = await oc.run("write t.txt=1", {
+      cwd: repo, maxWait: 60, topic: "api", redactSecrets: true, noReuse: true, checkpointEvery: 50, noCheapFirst: true,
+    });
+    assert.equal(done.status, "completed");
+  });
+
+  it("runs another subcommand with --json and maps a failure without JSON to its kind", async (t) => {
+    const repo = await setup(t);
+    const estimated = await oc.command("costs", ["estimate", "--", "write e.txt=1"], { cwd: repo });
+    assert.equal(estimated.exitCode, 0);
+    assert.ok(isRecord(estimated.data));
+    assert.equal(estimated.data["kind"], "task");
+    await assert.rejects(oc.command("task-worker", [], { cwd: repo }), apiError("usage", 3, /Unknown command/));
+    await assert.rejects(oc.command("nothing", [], { cwd: repo }), apiError("usage", 3, /Unknown command/));
+    await assert.rejects(oc.command("history", ["task-nothing"], { cwd: repo }), apiError("not_found", 4));
   });
 });
 

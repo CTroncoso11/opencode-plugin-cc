@@ -152,6 +152,12 @@ describe("MCP server: tools against a fake OpenCode", () => {
     assert.equal(field(cost, "plugin", "jobs"), 2);
     assert.equal(field(cost, "range", "days"), 2);
     assert.equal("workspace" in cost, false);
+    const estimate = await mcp.call("cost", { estimate: "write c.txt=3" });
+    assert.match(estimate.text, /^estimate for /);
+    assert.equal(field(ok(estimate), "kind"), "task");
+    const topical = ok(await mcp.call("task", { prompt: "write d.txt=4", topic: "mcp", wait: 60 }));
+    assert.equal(topical["status"], "completed");
+    assert.equal(errorKind(await mcp.call("task", { prompt: "write e.txt=5", cheapFirst: true })), "usage");
   });
 
   it("applies one isolated task and discards another", async (t) => {

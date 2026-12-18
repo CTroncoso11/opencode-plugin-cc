@@ -5,11 +5,13 @@
 import { Clock, Effect, Exit, Layer } from "effect";
 import type * as Api from "../api.ts";
 import { readJobReport, reportExitCode, requireJob } from "../lib/cli.ts";
+import { isCommand } from "../lib/commands.ts";
 import { EXIT } from "../lib/errors.ts";
 import { parseJobFilters, parseLimit } from "../lib/job-filters.ts";
 import { enrichJob, findJob, type StoredJob } from "../lib/job-control.ts";
 import { isActiveJob, jobReferenceMiss } from "../lib/jobs.ts";
 import { liveEntries } from "../lib/parallel.ts";
+import { entryArgs } from "../lib/plugin-paths.ts";
 import { renderResult } from "../lib/render.ts";
 import { outputExcerpt, writeFullReport } from "../lib/report-summary.ts";
 import { jobLogPath } from "../lib/state.ts";
@@ -24,12 +26,15 @@ import { layer as taskLayer, startTask as startTaskJob } from "./commands/task.t
 import type { JobView } from "./domain/job-view.ts";
 import type { ParallelApplyOutcome, ParallelEntry } from "./domain/parallel.ts";
 import { WAITING_STATUS } from "./domain/inbox.ts";
-import { failureInfo, NotFoundError, type CompanionFailure } from "./errors.ts";
+import {
+  BudgetExceededError, CommandFailedError, failureInfo, JobRunningError, JobWaitingError, NotFoundError, UsageError, type CompanionFailure,
+} from "./errors.ts";
 import { applyJobRef, discardJobRef } from "./isolation.ts";
 import { layer as waitLayer, waitForJob } from "./job-wait.ts";
 import { legacy, loadPacks } from "./legacy.ts";
 import { applyParentEntries, createParentJobs, discardEntries, followUpContext, spawnCoordinator, type ParentPlan } from "./parallel.ts";
 import { Logging } from "./runtime.ts";
+import { Process, ProcessLive } from "./services/Process.ts";
 import { StateStoreWithLock } from "./services/StateStore.ts";
 import { Workspace, WorkspaceOnGit } from "./services/Workspace.ts";
 import { WorktreeLive } from "./services/Worktree.ts";
@@ -122,6 +127,8 @@ const CHILD_TASK_FLAGS = {
   maxCost: "max-cost", maxSteps: "max-steps", maxFiles: "max-files", maxLines: "max-lines", timeout: "timeout",
   escalate: "escalate", planFirst: "plan-first", allowPaths: "allow-path", allowProtected: "allow-protected",
   allowSecrets: "allow-secrets", unattended: "unattended", noQuestions: "no-questions", notify: "notify",
+  checkpointEvery: "checkpoint-every", stallSteps: "stall-steps", topic: "topic", redactSecrets: "redact-secrets", noReuse: "no-reuse",
+  verifyRelated: "verify-related", verifyFull: "verify-full", cheapFirst: "cheap-first", noCheapFirst: "no-cheap-first",
 } as const satisfies Record<keyof ChildTaskFlags, string>;
 
 const LABEL_FLAGS = { name: "name", tags: "tag" } as const;
@@ -451,3 +458,45 @@ export const costReport = (options: Api.CostOptions): Promise<Outcome<Api.CostRe
     const workspace = yield* workspaceOf(options);
     return yield* spendReport({ days: options.days === undefined ? undefined : String(options.days), since: options.since, all: options.all === true ? true : undefined }, workspace);
   }), costLayer, options.signal);
+
+/** Subcommands that the other calls cover, or that only the companion itself starts. */
+const NOT_A_COMMAND_CALL: ReadonlySet<string> = new Set(["task-worker", "task-resume-candidate", "wait-and-result"]);
+
+/** The failure a subcommand's exit code stands for, so the call rejects with the same kind and exit code. */
+const failureOfExit = (exitCode: number, message: string): CompanionFailure => {
+  switch (exitCode) {
+    case EXIT.RUNNING: return new JobRunningError({ message });
+    case EXIT.USAGE: return new UsageError({ message });
+    case EXIT.NOT_FOUND: return new NotFoundError({ message });
+    case EXIT.WAITING: return new JobWaitingError({ message });
+    case EXIT.BUDGET: return new BudgetExceededError({ message });
+    default: return new CommandFailedError({ message });
+  }
+};
+
+const isJson = (value: unknown): value is Api.JsonValue =>
+  value === null || ["string", "number", "boolean"].includes(typeof value) ||
+  (Array.isArray(value) ? value.every(isJson) : typeof value === "object" && Object.values(value).every(isJson));
+
+const parsedJson = (text: string): Api.JsonValue | null => {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isJson(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+export const companionCommand = (name: string, args: ReadonlyArray<string>, options: Api.CallOptions): Promise<Outcome<Api.CommandOutput>> =>
+  call(Effect.gen(function* () {
+    if (!isCommand(name) || NOT_A_COMMAND_CALL.has(name)) return yield* new UsageError({ message: `Unknown command: ${name}.` });
+    const workspace = yield* workspaceOf(options);
+    const end = args.indexOf("--");
+    const [flags, text] = end === -1 ? [args, []] : [args.slice(0, end), args.slice(end)];
+    const argv = [name, ...flags.filter((arg) => arg !== "--json"), "--json", `--cwd=${workspace}`, ...text];
+    const ran = yield* (yield* Process).run(process.execPath, entryArgs("opencode-companion.mjs", argv), { cwd: workspace });
+    const data = parsedJson(ran.stdout.trim());
+    if (ran.exitCode === EXIT.OK || data !== null) return { exitCode: ran.exitCode, data, text: ran.stdout } satisfies Api.CommandOutput;
+    const message = (ran.stderr.trim() || ran.stdout.trim()) || `${name} exited with code ${ran.exitCode}.`;
+    return yield* Effect.fail(failureOfExit(ran.exitCode, message));
+  }), Layer.mergeAll(ProcessLive, WorkspaceOnGit), options.signal);

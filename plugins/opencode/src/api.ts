@@ -78,6 +78,24 @@ export interface TaskOptions extends CallOptions {
   readonly name?: string;
   /** Labels the status filters match (list({ tags })). */
   readonly tags?: ReadonlyArray<string>;
+  /** Pause for an answer (or stop a run that cannot wait) after every N-th step; 0 is off. */
+  readonly checkpointEvery?: number;
+  /** Report a stall (stall.action) after N write steps in a row that change no file. */
+  readonly stallSteps?: number;
+  /** Continue the session of the newest recent task with the same topic, while its cache is warm. */
+  readonly topic?: string;
+  /** Redact secrets in the prompt instead of refusing it. */
+  readonly redactSecrets?: boolean;
+  /** Never reuse the saved result of an identical read-only task (cache.resultTtlMs). */
+  readonly noReuse?: boolean;
+  /** With verify: run only the tests the changed files affect. */
+  readonly verifyRelated?: boolean;
+  /** With verify: run the whole command even when verify.relatedTests is on. */
+  readonly verifyFull?: boolean;
+  /** Run routing.cheapModel first and escalate only when verify fails (needs verify and escalate profiles). */
+  readonly cheapFirst?: boolean;
+  /** Turn routing.cheapFirst off for this task. */
+  readonly noCheapFirst?: boolean;
 }
 
 export interface WaitOptions extends CallOptions {
@@ -398,6 +416,17 @@ export interface CostReport {
   readonly budget: { readonly dailyUSD: number | null; readonly perJobUSD: number | null; readonly spentTodayUSD: number };
 }
 
+export type JsonValue = string | number | boolean | null | ReadonlyArray<JsonValue> | { readonly [key: string]: JsonValue };
+
+export interface CommandOutput {
+  /** The CLI exit code: 0 done, 1 failed, 2 still running, 3 usage, 4 not found, 5 waiting for input, 6 budget. */
+  readonly exitCode: number;
+  /** The `--json` output, parsed; null when the command printed no JSON. */
+  readonly data: JsonValue | null;
+  /** What the command printed on stdout. */
+  readonly text: string;
+}
+
 type Outcome<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly kind: ErrorKind; readonly exitCode: number; readonly message: string };
@@ -487,4 +516,15 @@ export function bestOf(prompt: string, options: BestOfOptions): Promise<StartedP
 /** Spend of the plugin's jobs and of the OpenCode server, and the budget. */
 export function cost(options: CostOptions = {}): Promise<CostReport> {
   return settle((core) => core.costReport(options));
+}
+
+/**
+ * Run any other companion subcommand with `--json` (added when missing), such
+ * as command("costs", ["estimate", "--", "fix the test"]), command("route",
+ * ["explain", "--", text]), command("history", [id]) or command("policy",
+ * ["show"]). It resolves with the parsed output, also for a non-zero exit code
+ * that printed JSON; a failure without JSON rejects with OpenCodeApiError.
+ */
+export function command(name: string, args: ReadonlyArray<string> = [], options: CallOptions = {}): Promise<CommandOutput> {
+  return settle((core) => core.companionCommand(name, args, options));
 }
