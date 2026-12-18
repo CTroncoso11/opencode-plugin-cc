@@ -1,25 +1,39 @@
-import { Console, Effect, Option } from "effect";
-import { renderSetup } from "../../../scripts/lib/render.mjs";
+import { Console, Data, Effect, Layer, Option, Schedule } from "effect";
+import { compareServerVersion } from "../../../scripts/lib/version-check.mjs";
 import { EXIT } from "../../lib/errors.ts";
-import { commandInput, defineOptions, Flag } from "../cli.ts";
-import { OpenCode } from "../services/OpenCode.ts";
-import { Process } from "../services/Process.ts";
-import { StateStore } from "../services/StateStore.ts";
-
-const OPTIONS = defineOptions({ json: Flag, "enable-review-gate": Flag, "disable-review-gate": Flag });
+import { renderSetup } from "../../lib/render.ts";
+import { commandInput } from "../cli.ts";
+import { SetupOptions } from "../domain/flags.ts";
+import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
+import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
+import { Process, ProcessLive } from "../services/Process.ts";
+import { ReviewGate, ReviewGateLive } from "../services/ReviewGate.ts";
+import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
+import { WorkspaceOnGit } from "../services/Workspace.ts";
 
 /** How long setup waits for the service to answer before it reports it as not running. */
 export const SERVER_PROBE_TIMEOUT = "5 seconds";
 
+/** What `setup --json` prints, in this key order. */
 export interface SetupStatus {
   readonly installed: boolean;
   readonly version: string | null;
   readonly serverRunning: boolean;
+  readonly serverVersion: string | null;
+  readonly clientVersion: string | null;
+  readonly versionWarning: string | null;
   readonly providers: ReadonlyArray<string>;
+  readonly providersError: string | null;
   readonly reviewGate: boolean;
 }
 
-const NO_PROVIDERS: ReadonlyArray<string> = [];
+interface Providers {
+  readonly providers: ReadonlyArray<string>;
+  readonly providersError: string | null;
+}
+
+/** The first answer listed no providers: the server may still be loading the folder. */
+class NoProvidersYet extends Data.TaggedError("NoProvidersYet") {}
 
 const opencodeVersion = (binary: string) =>
   Effect.gen(function* () {
@@ -27,20 +41,51 @@ const opencodeVersion = (binary: string) =>
     return result.exitCode === 0 ? result.stdout.trim() : null;
   });
 
-const serverRunning = Effect.gen(function* () {
+const probeServer = Effect.gen(function* () {
   const running = yield* (yield* OpenCode).serverRunning.pipe(Effect.timeoutOption(SERVER_PROBE_TIMEOUT));
   return Option.getOrElse(running, () => false);
 });
 
+/**
+ * Connect and list the configured providers. A server that is down, still
+ * starting, or still loading a new folder (which lists no providers) gets one
+ * more try after a short wait; a second failure is reported.
+ */
+const listProviders = (workspace: string) =>
+  Effect.gen(function* () {
+    const { setupRetry } = yield* CompanionConfig;
+    const opencode = yield* OpenCode;
+    let attempt = 0;
+    const once = Effect.suspend(() => {
+      attempt++;
+      return opencode.providers(workspace).pipe(
+        Effect.filterOrFail((providers) => providers.length > 0 || attempt > 1, () => new NoProvidersYet()),
+      );
+    });
+    return yield* once.pipe(
+      Effect.retry(Schedule.spaced(setupRetry).pipe(Schedule.upTo({ times: 1 }))),
+      Effect.map((providers): Providers => ({ providers, providersError: null })),
+      Effect.catchTags({
+        NoProvidersYet: () => Effect.succeed<Providers>({ providers: [], providersError: null }),
+        OpenCodeError: (error) => Effect.succeed<Providers>({ providers: [], providersError: error.message }),
+      }),
+    );
+  });
+
+const NOT_INSTALLED = { installed: false, version: null, serverRunning: false, providers: [], providersError: null } as const;
+
 const installation = (workspace: string) =>
   Effect.gen(function* () {
+    const opencode = yield* OpenCode;
     const binary = yield* (yield* Process).which("opencode");
-    if (Option.isNone(binary)) return { installed: false, version: null, serverRunning: false, providers: NO_PROVIDERS };
-    const [version, running] = yield* Effect.all([opencodeVersion(binary.value), serverRunning], { concurrency: 2 });
-    const providers = running
-      ? yield* (yield* OpenCode).providers(workspace).pipe(Effect.orElseSucceed(() => NO_PROVIDERS))
-      : NO_PROVIDERS;
-    return { installed: true, version, serverRunning: running, providers };
+    if (Option.isNone(binary)) {
+      return { ...NOT_INSTALLED, ...compareServerVersion(null) };
+    }
+    const [version, probed] = yield* Effect.all([opencodeVersion(binary.value), probeServer], { concurrency: 2 });
+    const providers = yield* listProviders(workspace);
+    const serverRunning = probed || (providers.providersError === null && (yield* probeServer));
+    const found = yield* opencode.serverVersion({ anyVersion: !serverRunning });
+    return { installed: true, version, serverRunning, ...providers, ...compareServerVersion(Option.getOrNull(found)) };
   });
 
 const reviewGate = (workspace: string, enable: boolean, disable: boolean) =>
@@ -48,16 +93,28 @@ const reviewGate = (workspace: string, enable: boolean, disable: boolean) =>
     const store = yield* StateStore;
     if (!enable && !disable) return (yield* store.load(workspace)).config.reviewGate ?? false;
     yield* store.setReviewGate(workspace, enable);
+    if (enable) yield* (yield* ReviewGate).resetBaseline(workspace);
     return enable;
   });
 
 export const setup = (argv: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const { options, workspace } = yield* commandInput(argv, OPTIONS);
+    const { options, workspace } = yield* commandInput(argv, SetupOptions);
+    const found = yield* installation(workspace);
+    const gate = yield* reviewGate(workspace, options["enable-review-gate"] === true, options["disable-review-gate"] === true);
     const status: SetupStatus = {
-      ...(yield* installation(workspace)),
-      reviewGate: yield* reviewGate(workspace, options["enable-review-gate"] === true, options["disable-review-gate"] === true),
+      installed: found.installed,
+      version: found.version,
+      serverRunning: found.serverRunning,
+      serverVersion: found.serverVersion,
+      clientVersion: found.clientVersion,
+      versionWarning: found.warning,
+      providers: found.providers,
+      providersError: found.providersError,
+      reviewGate: gate,
     };
     yield* Console.log(options.json ? JSON.stringify(status, null, 2) : renderSetup(status));
     return EXIT.OK;
   });
+
+export const layer = Layer.mergeAll(CompanionConfigLive, OpenCodeLive, ProcessLive, ReviewGateLive, StateStoreWithLock, WorkspaceOnGit);

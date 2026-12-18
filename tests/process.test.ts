@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   runCommand, resolveExecutable, buildSpawnCommand, escapeCmdArgument, spawnDetached, isProcessAlive,
-} from "../plugins/opencode/scripts/lib/process.mjs";
+} from "../plugins/opencode/src/lib/process.ts";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -17,7 +17,11 @@ const TRICKY_ARGS = [
 ];
 const PRINT_ARGV = "process.stdout.write(JSON.stringify(process.argv.slice(1)))";
 
-const fakeFs = (files) => (file) => files.includes(file);
+const parsedArgs = (text: string): unknown[] => {
+  const parsed: unknown = JSON.parse(text);
+  return Array.isArray(parsed) ? parsed : [];
+};
+const fakeFs = (files: ReadonlyArray<string>) => (file: string) => files.includes(file);
 
 describe("process", () => {
   it("runCommand captures stdout, stderr and exit codes without a shell", async () => {
@@ -107,6 +111,6 @@ describe("Windows batch shims (real cmd.exe)", { skip: !IS_WINDOWS && "Windows o
     const env = { PATH: `${dir};${process.env.PATH}` };
     const { stdout, stderr, exitCode } = await runCommand("print-args", args, { env });
     assert.equal(exitCode, 0, stderr);
-    assert.deepEqual(JSON.parse(stdout).slice(1), args);
+    assert.deepEqual(parsedArgs(stdout).slice(1), args);
   });
 });

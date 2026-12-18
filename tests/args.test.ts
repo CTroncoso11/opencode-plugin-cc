@@ -2,9 +2,10 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { parseArgs, readPrompt, workspaceOption, extendOptions, commandSchema } from "../plugins/opencode/scripts/lib/args.mjs";
-import { commandContext, setCommandName } from "../plugins/opencode/scripts/lib/cli.mjs";
+import { parseArgs, readPrompt, workspaceOption, extendOptions, commandSchema } from "../plugins/opencode/src/lib/args.ts";
+import { commandContext, setCommandName } from "../plugins/opencode/src/lib/cli.ts";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { usageError } from "./support.ts";
 
 describe("parseArgs", () => {
   it("parses value options", () => {
@@ -53,7 +54,7 @@ describe("parseArgs", () => {
   });
 
   it("rejects unknown options and missing values as usage errors", () => {
-    assert.throws(() => parseArgs(["--modle", "x"], { valueOptions: ["model"] }), (err) => err.exitCode === 3 && /--modle/.test(err.message));
+    assert.throws(() => parseArgs(["--modle", "x"], { valueOptions: ["model"] }), usageError(/--modle/));
     assert.throws(() => parseArgs(["--model"], { valueOptions: ["model"] }), /--model needs a value/);
     assert.throws(() => parseArgs(["--wait=yes"], { booleanOptions: ["wait"] }), /Unknown option --wait/);
   });
@@ -78,7 +79,7 @@ describe("readPrompt", () => {
   });
 
   it("refuses a file plus positional text, and unreadable files", () => {
-    assert.throws(() => readPrompt({ "prompt-file": "-" }, ["x"]), (err) => err.exitCode === 3);
+    assert.throws(() => readPrompt({ "prompt-file": "-" }, ["x"]), usageError());
     assert.throws(() => readPrompt({ "prompt-file": path.join(dir, "missing") }, []), /Cannot read prompt file .*ENOENT/);
   });
 });

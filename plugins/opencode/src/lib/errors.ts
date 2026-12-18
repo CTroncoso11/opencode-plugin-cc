@@ -30,6 +30,10 @@ export function oneLine(message: unknown): string {
   return String(message ?? "").replace(/\s*[\r\n]+\s*/g, " ").trim();
 }
 
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** The `code` of a Node.js system error, such as "ENOENT". */
 export function errorCode(err: unknown): string | undefined {
   if (typeof err !== "object" || err === null || !("code" in err)) return undefined;

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, test } from "node:test";
@@ -122,10 +123,19 @@ describe("job selection", () => {
     assert.equal((await requireFinishedJob("task-a", workspace)).job.id, "task-a");
   });
 
-  it("checks that a pid still runs the companion before cancel kills it", async () => {
+  it("checks that a pid still runs the companion before cancel kills it", async (t) => {
     const { isScriptProcess } = await import(`${lib}/process.mjs`);
-    assert.equal(isScriptProcess(process.pid, path.basename(process.argv[1] ?? "node")), true);
-    assert.equal(isScriptProcess(process.pid, "opencode-companion.mjs"), false);
+    const dir = createTmpDir("opencode-pid");
+    const script = path.join(dir, "pid-probe.mjs");
+    fs.writeFileSync(script, "setTimeout(() => {}, 30_000);\n");
+    const child = spawn(process.execPath, [script], { stdio: "ignore" });
+    t.after(() => {
+      child.kill();
+      cleanupTmpDir(dir);
+    });
+    await new Promise((resolve) => child.once("spawn", resolve));
+    assert.equal(isScriptProcess(child.pid, "pid-probe.mjs"), true);
+    assert.equal(isScriptProcess(child.pid, "opencode-companion.mjs"), false);
     assert.equal(isScriptProcess(999_999_999, "opencode-companion.mjs"), false);
   });
 });

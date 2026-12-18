@@ -4,33 +4,34 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
-import { writeJson } from "../plugins/opencode/scripts/lib/fs.mjs";
-import { withFileLock } from "../plugins/opencode/scripts/lib/file-lock.mjs";
+import { jsonField, storedJobs } from "./support.ts";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { writeJson } from "../plugins/opencode/src/lib/fs.ts";
+import { withFileLock } from "../plugins/opencode/src/lib/file-lock.ts";
 import {
-  loadState, upsertJob, updateState, stateRoot, loadPluginConfig, updatePluginConfig,
-} from "../plugins/opencode/scripts/lib/state.mjs";
+  upsertJob, updateState, stateRoot, loadPluginConfig, updatePluginConfig,
+} from "../plugins/opencode/src/lib/state.ts";
 
-const STATE_MODULE = pathToFileURL(path.resolve("plugins/opencode/scripts/lib/state.mjs")).href;
-const FS_MODULE = pathToFileURL(path.resolve("plugins/opencode/scripts/lib/fs.mjs")).href;
+const STATE_MODULE = pathToFileURL(path.resolve("plugins/opencode/src/lib/state.ts")).href;
+const FS_MODULE = pathToFileURL(path.resolve("plugins/opencode/src/lib/fs.ts")).href;
 
-let dataDir;
-let savedData;
+let dataDir = "";
+let savedData: string | undefined;
 
 beforeEach(() => {
   dataDir = createTmpDir("opencode-concurrency");
-  savedData = process.env.OPENCODE_COMPANION_DATA;
-  process.env.OPENCODE_COMPANION_DATA = dataDir;
+  savedData = process.env["OPENCODE_COMPANION_DATA"];
+  process.env["OPENCODE_COMPANION_DATA"] = dataDir;
 });
 
 afterEach(() => {
-  if (savedData === undefined) delete process.env.OPENCODE_COMPANION_DATA;
-  else process.env.OPENCODE_COMPANION_DATA = savedData;
+  if (savedData === undefined) delete process.env["OPENCODE_COMPANION_DATA"];
+  else process.env["OPENCODE_COMPANION_DATA"] = savedData;
   cleanupTmpDir(dataDir);
 });
 
 /** Run a module script in a separate process with the shared data directory. */
-function runScript(name, source, args = []) {
+function runScript(name: string, source: string, args: ReadonlyArray<string> = []) {
   const file = path.join(dataDir, name);
   fs.writeFileSync(file, source);
   return runCommand(process.execPath, [...process.execArgv, file, ...args], {
@@ -66,15 +67,16 @@ describe("parallel companions", () => {
   it("lose no job updates when many processes write the same and different workspaces", async () => {
     const writers = 8;
     const perWriter = 10;
-    const workspaces = ["/parallel/a", "/parallel/b"];
-    upsertJob(workspaces[0], { id: "seed", type: "task", status: "running" });
-    const reader = runScript("reader.mjs", READER, [path.join(stateRoot(workspaces[0]), "state.json"), "3000"]);
+    const [first, second] = ["/parallel/a", "/parallel/b"] as const;
+    const workspaces = [first, second];
+    upsertJob(first, { id: "seed", type: "task", status: "running" });
+    const reader = runScript("reader.mjs", READER, [path.join(stateRoot(first), "state.json"), "3000"]);
     const results = await Promise.all(Array.from({ length: writers }, (_, w) =>
       runScript(`writer-${w}.mjs`, WRITER, [String(w), String(perWriter), ...workspaces])));
     for (const result of results) assert.equal(result.exitCode, 0, result.stderr);
 
     for (const workspace of workspaces) {
-      const jobs = loadState(workspace).jobs;
+      const jobs = storedJobs(workspace);
       const ids = new Set(jobs.map((job) => job.id));
       for (let w = 0; w < writers; w++) {
         for (let i = 0; i < perWriter; i++) {
@@ -88,10 +90,11 @@ describe("parallel companions", () => {
 
     const read = await reader;
     assert.equal(read.exitCode, 0, read.stderr);
-    const { reads, invalid } = JSON.parse(read.stdout);
-    assert.ok(reads > 0);
+    const reads = jsonField(read.stdout, "reads");
+    const invalid = jsonField(read.stdout, "invalid");
+    assert.ok(typeof reads === "number" && reads > 0);
     assert.equal(invalid, 0, "a reader never sees a partial state file");
-    const leftovers = fs.readdirSync(stateRoot(workspaces[0])).filter((name) => name !== "state.json");
+    const leftovers = fs.readdirSync(stateRoot(first)).filter((name) => name !== "state.json");
     assert.deepEqual(leftovers, [], "no temporary or lock files are left behind");
   });
 
@@ -119,7 +122,7 @@ describe("state lock", () => {
     const started = Date.now();
     upsertJob(workspace, { id: "after-stale", status: "running" });
     assert.ok(Date.now() - started < 5_000);
-    assert.equal(loadState(workspace).jobs[0].id, "after-stale");
+    assert.equal(storedJobs(workspace)[0]?.id, "after-stale");
     assert.equal(fs.existsSync(lock), false);
   });
 
@@ -138,10 +141,10 @@ describe("state file safety", () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "{ not json");
     upsertJob(workspace, { id: "fresh", status: "running" });
-    assert.deepEqual(loadState(workspace).jobs.map((job) => job.id), ["fresh"]);
+    assert.deepEqual(storedJobs(workspace).map((job) => job.id), ["fresh"]);
     const kept = fs.readdirSync(path.dirname(file)).filter((name) => name.startsWith("state.json.corrupt-"));
     assert.equal(kept.length, 1);
-    assert.equal(fs.readFileSync(path.join(path.dirname(file), kept[0]), "utf8"), "{ not json");
+    assert.equal(fs.readFileSync(path.join(path.dirname(file), kept[0] ?? ""), "utf8"), "{ not json");
   });
 
   it("prunes only finished jobs beyond the limit", () => {
@@ -153,7 +156,7 @@ describe("state file safety", () => {
       ];
     });
     upsertJob(workspace, { id: "new", status: "completed" });
-    const ids = loadState(workspace).jobs.map((job) => job.id);
+    const ids = storedJobs(workspace).map((job) => job.id);
     assert.equal(ids.length, 50);
     for (let i = 0; i < 5; i++) assert.ok(ids.includes(`run-${i}`));
     assert.ok(ids.includes("new"));
@@ -170,8 +173,8 @@ describe("state file safety", () => {
   });
 
   it("updatePluginConfig keeps existing keys", () => {
-    updatePluginConfig((config) => { config.model = "a/b"; });
-    updatePluginConfig((config) => { config.other = true; });
+    updatePluginConfig((config) => { config["model"] = "a/b"; });
+    updatePluginConfig((config) => { config["other"] = true; });
     assert.deepEqual(loadPluginConfig(), { model: "a/b", other: true });
   });
 });

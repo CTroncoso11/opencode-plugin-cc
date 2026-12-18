@@ -1,6 +1,8 @@
-import { Context, Effect, Layer } from "effect";
-import { resolveWorkspace } from "../../../scripts/lib/workspace.mjs";
+import path from "node:path";
+import { Context, Effect, Layer, Option } from "effect";
+import { workspaceDirectory } from "../../lib/workspace.ts";
 import { fromLegacy, type CompanionFailure } from "../errors.ts";
+import { Git, GitLive } from "./Git.ts";
 
 /** Resolves the workspace a command works on. */
 export class Workspace extends Context.Service<Workspace, {
@@ -8,6 +10,17 @@ export class Workspace extends Context.Service<Workspace, {
   readonly resolve: (cwd: string | undefined) => Effect.Effect<string, CompanionFailure>;
 }>()("opencode/Workspace") {}
 
-export const WorkspaceLive = Layer.succeed(Workspace, {
-  resolve: (cwd) => Effect.tryPromise({ try: () => resolveWorkspace(cwd), catch: fromLegacy }),
-});
+export const WorkspaceLive = Layer.effect(Workspace, Effect.gen(function* () {
+  const git = yield* Git;
+  return {
+    resolve: (cwd) =>
+      Effect.gen(function* () {
+        const dir = yield* Effect.try({ try: () => workspaceDirectory(cwd), catch: fromLegacy });
+        const root = yield* git.root(dir);
+        return Option.match(root, { onNone: () => dir, onSome: (found) => path.resolve(found) });
+      }),
+  };
+}));
+
+/** Workspace resolution on git. */
+export const WorkspaceOnGit = WorkspaceLive.pipe(Layer.provide(GitLive));

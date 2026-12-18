@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 import { cli, serveV2 } from "./v2-fixture.mjs";
+import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 
 const TRICKY_PROMPT = [
   `Line 1: "double" and 'single' quotes, $HOME and \`backticks\``,

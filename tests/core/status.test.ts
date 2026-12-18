@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Exit, Option, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { BREADCRUMB_TIMEOUT, status } from "../../plugins/opencode/src/core/commands/status.ts";
+import { exitCodeOf } from "../../plugins/opencode/src/core/errors.ts";
 import { job, makeWorld, run, WORKSPACE } from "./fakes.ts";
 
 const T0 = Date.parse("2026-03-01T10:00:00.000Z");
@@ -47,7 +48,7 @@ test("status --json shows this session's jobs with elapsed time from the clock a
   const parsed = parseStatus(out.stdout);
   assert.equal(out.value, 0);
   assert.deepEqual(recorder.healed, [{ workspace: WORKSPACE, jobIds: undefined }]);
-  assert.equal(parsed.schemaVersion, 1);
+  assert.equal(parsed.schemaVersion, 2);
   assert.equal(parsed.workspaceRoot, WORKSPACE);
   assert.deepEqual(parsed.running.map((j) => [j["id"], j["elapsed"], j["phase"], j["progressPreview"]]), [
     ["task-run1", "1m 5s", "editing", "line 2\nediting src/app.ts\nline 4"],
@@ -57,9 +58,9 @@ test("status --json shows this session's jobs with elapsed time from the clock a
   assert.deepEqual(parsed.recent.map((j) => j["id"]), ["task-done1"]);
   assert.equal(parsed.running[0]?.["logFile"], `${WORKSPACE}/.state/jobs/task-run1.log`);
   assert.deepEqual(Object.keys(parsed.running[0] ?? {}), [
-    "id", "type", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
+    "id", "type", "title", "parentJobId", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
     "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage", "logFile",
-    "progressPreview", "breadcrumb",
+    "progressPreview", "breadcrumb", "progress", "backgroundJobs", "inbox",
   ]);
 });
 
@@ -113,9 +114,91 @@ test("status <ref> exits 4 for an unknown or ambiguous reference", async () => {
   const { layer } = makeWorld({ states: { [WORKSPACE]: { jobs: [finished, running] } } });
   const missing = await run(status(["nope", "--json"]), layer);
   assert.equal(missing.value, 4);
-  assert.deepEqual(JSON.parse(missing.stdout.join("\n")), { schemaVersion: 1, workspaceRoot: WORKSPACE, job: null, error: "not_found" });
+  assert.deepEqual(JSON.parse(missing.stdout.join("\n")), { schemaVersion: 2, workspaceRoot: WORKSPACE, job: null, error: "not_found" });
 
   const ambiguous = await run(status(["task-"]), layer);
   assert.equal(ambiguous.value, 4);
   assert.deepEqual(ambiguous.stderr, ['opencode-companion status: "task-" matches more than one job.']);
+});
+
+const OTHER = "/work/other";
+const titled = job({
+  id: "task-titled", type: "task", status: "failed", sessionId: "claude-a", title: "Fix login", stopReason: "budget: $0.50 spent",
+  createdAt: iso(-50_000), updatedAt: iso(-40_000), completedAt: iso(-40_000),
+});
+const otherWorkspaceJob = job({
+  id: "review-o1", type: "review", status: "completed", sessionId: "claude-z",
+  createdAt: iso(-30_000), updatedAt: iso(-20_000), completedAt: iso(-20_000),
+});
+
+test("status --all lists the jobs of every workspace, each with its workspace", async () => {
+  const { layer, recorder } = makeWorld({
+    claudeSessionId: "claude-a",
+    states: { [WORKSPACE]: { jobs: [finished] }, [OTHER]: { jobs: [otherWorkspaceJob] } },
+  });
+  const out = await run(statusAt(0, ["--json", "--all"]), layer);
+  const parsed = parseStatus(out.stdout);
+  assert.deepEqual(parsed.recent.map((j) => [j["id"], j["workspace"]]), [["review-o1", OTHER], ["task-done1", WORKSPACE]]);
+  assert.equal(parsed.recent[0]?.["logFile"], `${OTHER}/.state/jobs/review-o1.log`);
+  assert.deepEqual(recorder.healed.map((entry) => entry.workspace), [WORKSPACE, OTHER]);
+
+  const text = await run(statusAt(0, ["--all"]), layer);
+  assert.match(text.stdout.join("\n"), /\*\*review-o1\*\* \(review\) \[\/work\/other\] — completed/);
+});
+
+test("status filters by status and title, and limits the list", async () => {
+  const { layer } = makeWorld({ states: { [WORKSPACE]: { jobs: [finished, titled, otherSession, running] } } });
+  const failed = parseStatus((await run(statusAt(0, ["--json", "--all", "--status", "failed,cancelled"]), layer)).stdout);
+  assert.deepEqual([...failed.running, ...failed.recent].map((j) => j["id"]), ["review-x1", "task-titled"]);
+
+  const byTitle = parseStatus((await run(statusAt(0, ["--json", "--all", "--title", "LOGIN"]), layer)).stdout);
+  assert.deepEqual(byTitle.recent.map((j) => [j["id"], j["title"]]), [["task-titled", "Fix login"]]);
+
+  const limited = parseStatus((await run(statusAt(0, ["--json", "--all", "--limit", "2"]), layer)).stdout);
+  assert.deepEqual([...limited.running, ...limited.recent].map((j) => j["id"]), ["task-run1", "review-x1"]);
+
+  const none = await run(statusAt(0, ["--all", "--status", "queued"]), layer);
+  assert.deepEqual(none.stdout, ["No OpenCode jobs match the filters."]);
+});
+
+test("status shows a watchdog stop and the job title in text", async () => {
+  const { layer } = makeWorld({ states: { [WORKSPACE]: { jobs: [titled] } } });
+  const out = await run(statusAt(0, ["--all"]), layer);
+  assert.match(out.stdout.join("\n"), /- \*\*task-titled\*\* \(task\) "Fix login" — failed \(stopped: budget\) — 10s/);
+});
+
+for (const [flag, value] of [["--limit", "0"], ["--status", "done!"]] as const) {
+  test(`status ${flag} ${value} is a usage error`, async () => {
+    const { layer } = makeWorld();
+    const out = await run(Effect.exit(status([flag, value])), layer);
+    const failure = Exit.findErrorOption(out.value);
+    assert.equal(failure._tag === "Some" ? exitCodeOf(failure.value) : undefined, 3);
+  });
+}
+
+test("status shows the live background jobs of running jobs and of a finished job that still has some", async () => {
+  const shell = { id: "bg1", kind: "shell", status: "running", title: "npm run dev", startedAt: T0 - 5_000, completedAt: null, message: null };
+  const stillWorking = job({
+    ...finished, opencodeSessionId: "ses_done",
+    backgroundJobs: [{ ...shell, id: "bg0", title: "watch" }],
+  });
+  const { layer, recorder } = makeWorld({
+    states: { [WORKSPACE]: { jobs: [running, stillWorking] } },
+    backgroundJobs: { ses_1: [shell], ses_done: [] },
+  });
+  const parsed = parseStatus((await run(statusAt(0, ["--json", "--all"]), layer)).stdout);
+  assert.deepEqual(recorder.backgroundRequests, [{ directory: WORKSPACE, sessionIds: ["ses_1", "ses_done"] }]);
+  assert.deepEqual(parsed.running[0]?.["backgroundJobs"], [shell]);
+  assert.deepEqual(parsed.latestFinished?.["backgroundJobs"], [{ ...shell, id: "bg0", title: "watch", status: "ended" }]);
+});
+
+test("status <ref> shows the inbox of a job that waits for input", async () => {
+  const inbox = [{ id: "per_1", kind: "permission", action: "edit", resources: ["src/a.ts"], save: [], message: null }] as const;
+  const waiting = job({ ...running, status: "waiting-input", inbox: [...inbox] });
+  const { layer } = makeWorld({ states: { [WORKSPACE]: { jobs: [waiting] } } });
+  const json = parseJson(SingleJobJson)((await run(statusAt(0, ["task-run1", "--json"]), layer)).stdout);
+  assert.deepEqual(json.job["inbox"], inbox);
+  const text = await run(statusAt(0, ["task-run1"]), layer);
+  assert.match(text.stdout.join("\n"), /task-run1\*\* \(task\) — waiting for input/);
+  assert.match(text.stdout.join("\n"), /Permission `per_1`: edit src\/a\.ts/);
 });

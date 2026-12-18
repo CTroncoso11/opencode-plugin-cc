@@ -1,5 +1,7 @@
 import { Cause, Data, Exit, Option } from "effect";
-import { CompanionError, EXIT, oneLine, type ExitCode } from "../lib/errors.ts";
+import { CompanionError, EXIT, messageOf, oneLine, type ExitCode } from "../lib/errors.ts";
+
+export { messageOf };
 
 export class UsageError extends Data.TaggedError("UsageError")<{ readonly message: string }> {}
 
@@ -22,30 +24,71 @@ export class StateError extends Data.TaggedError("StateError")<{
   readonly cause?: unknown;
 }> {}
 
+/** A job waits for an answer to a question or permission request (exit 5). */
+export class JobWaitingError extends Data.TaggedError("JobWaitingError")<{ readonly message: string; readonly jobId?: string }> {}
+
+export class GitError extends Data.TaggedError("GitError")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+/** The cross-process state lock was not free in time. */
+export class LockTimeoutError extends Data.TaggedError("LockTimeoutError")<{ readonly message: string; readonly path: string }> {}
+
+/** A watchdog stopped a job: its stop reason starts with "budget:", "size:" or "timeout:". */
+export class BudgetExceededError extends Data.TaggedError("BudgetExceededError")<{ readonly message: string }> {}
+export class SizeExceededError extends Data.TaggedError("SizeExceededError")<{ readonly message: string }> {}
+export class TimeoutExceededError extends Data.TaggedError("TimeoutExceededError")<{ readonly message: string }> {}
+
+/** An apply found conflicts; nothing was written. */
+export class WorktreeConflictError extends Data.TaggedError("WorktreeConflictError")<{
+  readonly message: string;
+  readonly conflicts: ReadonlyArray<string>;
+}> {}
+
+export class VerifyFailedError extends Data.TaggedError("VerifyFailedError")<{ readonly message: string; readonly output: string }> {}
+
+/** OpenCode needs a permission the run may not relay. */
+export class PermissionNeededError extends Data.TaggedError("PermissionNeededError")<{ readonly message: string }> {}
+
 /** Every failure a companion command may end with. */
 export type CompanionFailure =
   | UsageError
   | NotFoundError
   | JobRunningError
+  | JobWaitingError
   | CommandFailedError
   | OpenCodeError
-  | StateError;
+  | StateError
+  | GitError
+  | LockTimeoutError
+  | BudgetExceededError
+  | SizeExceededError
+  | TimeoutExceededError
+  | WorktreeConflictError
+  | VerifyFailedError
+  | PermissionNeededError;
 
 const EXIT_CODE_BY_TAG = {
   UsageError: EXIT.USAGE,
   NotFoundError: EXIT.NOT_FOUND,
   JobRunningError: EXIT.RUNNING,
+  JobWaitingError: EXIT.WAITING,
   CommandFailedError: EXIT.FAILED,
   OpenCodeError: EXIT.FAILED,
   StateError: EXIT.FAILED,
+  GitError: EXIT.FAILED,
+  LockTimeoutError: EXIT.FAILED,
+  BudgetExceededError: EXIT.FAILED,
+  SizeExceededError: EXIT.FAILED,
+  TimeoutExceededError: EXIT.FAILED,
+  WorktreeConflictError: EXIT.FAILED,
+  VerifyFailedError: EXIT.FAILED,
+  PermissionNeededError: EXIT.FAILED,
 } as const satisfies Record<CompanionFailure["_tag"], ExitCode>;
 
 export function exitCodeOf(failure: CompanionFailure): ExitCode {
   return EXIT_CODE_BY_TAG[failure._tag];
-}
-
-export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Map an error thrown by a JavaScript module that is not migrated yet. */
@@ -59,6 +102,8 @@ export function fromLegacy(error: unknown): CompanionFailure {
       return new NotFoundError({ message });
     case EXIT.RUNNING:
       return new JobRunningError({ message });
+    case EXIT.WAITING:
+      return new JobWaitingError({ message });
     default:
       return new CommandFailedError({ message, cause: error });
   }

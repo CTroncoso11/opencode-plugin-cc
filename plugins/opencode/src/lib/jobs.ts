@@ -1,7 +1,14 @@
 // Pure job helpers shared by the JavaScript companion and the Effect core.
 // No Effect import: the JavaScript subcommands and the hooks load this module.
 
-import { ACTIVE_STATUSES } from "../../scripts/lib/state.mjs";
+import { isRecord } from "./json.ts";
+
+// "starting", "investigating" and "finalizing" are phases that older records
+// stored as statuses; they still mean the job has not finished.
+export const ACTIVE_STATUSES: ReadonlySet<string> = new Set([
+  "pending", "queued", "running", "waiting-input", "starting", "investigating", "finalizing",
+]);
+export const FINISHED_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
 
 /** The job fields these helpers read. */
 export interface JobFields {
@@ -90,4 +97,48 @@ export function enrichJob<J extends JobFields>(job: J, now: number, logTail: Rea
     if (!job.phase) extra.phase = inferPhase(logTail);
   }
   return { ...job, ...extra };
+}
+
+export function isFinishedJob(job: { readonly status?: string | null | undefined } | null | undefined): boolean {
+  return FINISHED_STATUSES.has(job?.status ?? "");
+}
+
+export const WATCHDOG_KINDS = ["budget", "size", "timeout"] as const;
+export type WatchdogKind = (typeof WATCHDOG_KINDS)[number];
+
+/** The watchdog that stopped a job, from its stop reason ("budget: ..."). */
+export function watchdogStopKind(reason: unknown): WatchdogKind | null {
+  if (typeof reason !== "string") return null;
+  return WATCHDOG_KINDS.find((kind) => reason.startsWith(`${kind}:`)) ?? null;
+}
+
+/** A job's status for people: a job a watchdog stopped reads "failed (stopped: budget)". */
+export function statusLabel(job: { readonly status?: string | null | undefined; readonly stopReason?: unknown } | null | undefined): string | undefined {
+  const kind = job?.status === "failed" ? watchdogStopKind(job.stopReason) : null;
+  return kind ? `${job?.status} (stopped: ${kind})` : job?.status ?? undefined;
+}
+
+/** The job fields jobTitle reads. */
+export interface TitledJob {
+  readonly title?: unknown;
+  readonly recipe?: unknown;
+  readonly request?: unknown;
+}
+
+const flagOf = (request: unknown, key: string): unknown => {
+  const flags = isRecord(request) ? request["flags"] : undefined;
+  return isRecord(flags) ? flags[key] : undefined;
+};
+
+const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+
+/**
+ * The title of a job: the saved title, else the --title of a job that has
+ * not started yet, else its recipe. The prompt text is never used, so it
+ * stays out of status output.
+ */
+export function jobTitle(job: TitledJob | null | undefined): string | null {
+  const recipe = job?.recipe ?? flagOf(job?.request, "recipe");
+  const named = recipe ? `${String(recipe)} recipe` : null;
+  return text(job?.title) ?? text(flagOf(job?.request, "title")) ?? named;
 }

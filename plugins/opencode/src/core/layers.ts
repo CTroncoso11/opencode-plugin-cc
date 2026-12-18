@@ -1,17 +1,24 @@
+// Every live Layer. A command provides only the services it uses (see
+// commands/*.ts), so its lazily loaded chunk carries only their code; this
+// module is for programs that need them all.
+
 import { Layer } from "effect";
+import { AuditLogLive } from "./services/AuditLog.ts";
 import { CompanionConfigLive } from "./services/CompanionConfig.ts";
+import { FileLockLive } from "./services/FileLock.ts";
+import { GitLive } from "./services/Git.ts";
 import { JobHealerLive } from "./services/JobHealer.ts";
+import { NotifierLive } from "./services/Notifier.ts";
 import { OpenCodeLive } from "./services/OpenCode.ts";
 import { ProcessLive } from "./services/Process.ts";
-import { StateStoreLive } from "./services/StateStore.ts";
-import { WorkspaceLive } from "./services/Workspace.ts";
+import { ReviewGateLive } from "./services/ReviewGate.ts";
+import { SettingsLive } from "./services/Settings.ts";
+import { StateStoreWithLock } from "./services/StateStore.ts";
+import { WorkspaceOnGit } from "./services/Workspace.ts";
+import { WorktreeLive } from "./services/Worktree.ts";
 
-/** The services of a companion process, backed by the real system. */
+/** Every service of a companion process, backed by the real system. */
 export const CompanionLive = Layer.mergeAll(
-  CompanionConfigLive,
-  JobHealerLive,
-  OpenCodeLive,
-  ProcessLive,
-  StateStoreLive,
-  WorkspaceLive,
+  AuditLogLive, CompanionConfigLive, FileLockLive, GitLive, JobHealerLive, NotifierLive, OpenCodeLive, ProcessLive,
+  ReviewGateLive, SettingsLive, StateStoreWithLock, WorkspaceOnGit, WorktreeLive,
 );

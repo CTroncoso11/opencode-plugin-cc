@@ -2,7 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   renderStatus, renderResult, renderSetup, registerReportSection, unregisterReportSection, listReportSections,
-} from "../plugins/opencode/scripts/lib/render.mjs";
+} from "../plugins/opencode/src/lib/render.ts";
+import { emptyUsage } from "../plugins/opencode/src/core/domain/usage.ts";
 
 describe("renderStatus", () => {
   it("renders empty state", () => {
@@ -89,7 +90,7 @@ describe("report sections", () => {
     registerReportSection({ id: "usage", order: 250, render: (j) => `### Usage\n\n- Steps: ${j.usage?.steps ?? 0}` });
     registerReportSection({ id: "verify", order: 260, render: () => null });
     try {
-      const output = renderResult({ ...job, usage: { steps: 3 } }, { rendered: "done" });
+      const output = renderResult({ ...job, usage: { ...emptyUsage(), steps: 3 } }, { rendered: "done" });
       assert.match(output, /### Output\n\ndone\n\n### Usage\n\n- Steps: 3\n\n### Changed Files\n\n- a\.js$/);
       registerReportSection({ id: "usage", order: 50, render: () => "first" });
       assert.match(renderResult(job, null), /^first\n\n## Job: task-5/);
@@ -98,6 +99,19 @@ describe("report sections", () => {
       unregisterReportSection("verify");
     }
     assert.deepEqual(listReportSections().map((s) => s.id), ["header", "output", "changed-files"]);
-    assert.throws(() => registerReportSection({ id: "bad", render: () => "" }), /numeric order/);
+    assert.throws(() => registerReportSection({ id: "bad", order: Number.NaN, render: () => "" }), /numeric order/);
+  });
+
+  it("joins header extras (order 101-199 field lists) to the header fields without a blank line", () => {
+    registerReportSection({ id: "ux-details", order: 110, render: () => "- **Title**: Fix login\n- **Continue**: followup task-5" });
+    registerReportSection({ id: "inbox", order: 150, render: () => "### Waiting for Input\n\n- one form" });
+    registerReportSection({ id: "routing", order: 160, render: () => "- **Routing**: fast" });
+    try {
+      const output = renderResult(job, { rendered: "done" });
+      assert.match(output, /- \*\*Files Changed\*\*: 1 file\(s\)\n- \*\*Title\*\*: Fix login\n- \*\*Continue\*\*: followup task-5\n\n### Waiting for Input/);
+      assert.match(output, /- one form\n\n- \*\*Routing\*\*: fast\n\n### Output/, "a field list after a block stays a block");
+    } finally {
+      for (const id of ["ux-details", "inbox", "routing"]) unregisterReportSection(id);
+    }
   });
 });

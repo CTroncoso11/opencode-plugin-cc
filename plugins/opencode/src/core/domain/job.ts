@@ -1,65 +1,149 @@
-import { Option, Schema } from "effect";
-import { isActiveJob, type Enrichment } from "../../lib/jobs.ts";
+import { Schema } from "effect";
+import { isActiveJob, jobTitle, type Enrichment } from "../../lib/jobs.ts";
+import { lenientDecoder } from "./decode.ts";
+import { InboxItem } from "./inbox.ts";
+import { Limits } from "./limits.ts";
+import { BackgroundJob, JobProgress } from "./progress.ts";
+import { Usage } from "./usage.ts";
+import { VerifyResult } from "./verify.ts";
+import { IsolationInfo, WorktreeInfo, type ChangeSource } from "./worktree.ts";
 
 export {
   enrichJob, formatDuration, inferPhase, isActiveJob, matchJobReference, PHASE_LOG_LINES, sortNewestFirst, type JobMatch,
 } from "../../lib/jobs.ts";
 
 const Text = Schema.optional(Schema.NullOr(Schema.String));
+const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
+const Loose = <Fields extends Schema.Struct.Fields>(fields: Fields) => Schema.StructWithRest(Schema.Struct(fields), Rest);
 
-/** Keys besides `files` and `stat` (written by other companion versions) pass through. */
-export const FilesChanged = Schema.StructWithRest(
-  Schema.Struct({
-    files: Schema.Array(Schema.String),
-    stat: Schema.optional(Schema.NullOr(Schema.String)),
-  }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
-);
+/**
+ * Files a job changed. Other keys (`lines`, `source` of JobChanges, or keys
+ * written by other companion versions) pass through unchecked.
+ */
+export const FilesChanged = Loose({
+  files: Schema.Array(Schema.String),
+  stat: Schema.optional(Schema.NullOr(Schema.String)),
+});
 export type FilesChanged = typeof FilesChanged.Type;
 
-/** A job record as stored in a workspace's state.json. */
-export const StoredJob = Schema.Struct({
+/** What `jobChanges` (lib/session-diff.mjs) stores in `job.filesChanged`. */
+export interface JobChanges {
+  readonly files: ReadonlyArray<string>;
+  readonly stat: string | null;
+  readonly lines: number;
+  readonly source: ChangeSource;
+}
+
+/** How the model of a job was chosen, and its `--escalate` chain. */
+export const Routing = Loose({
+  profile: Schema.optional(Schema.NullOr(Schema.String)),
+  source: Schema.optional(Schema.String),
+  from: Schema.optional(Schema.String),
+  root: Schema.optional(Schema.String),
+  escalation: Schema.optional(Schema.Unknown),
+  chain: Schema.optional(Loose({ attempts: Schema.Number, usage: Schema.optional(Schema.NullOr(Usage)) })),
+});
+export type Routing = typeof Routing.Type;
+
+/** What a task asked for; `flags` holds every parsed option of the call. */
+export const JobRequest = Loose({
+  taskText: Schema.optional(Schema.String),
+  agentName: Schema.optional(Schema.NullOr(Schema.String)),
+  isWrite: Schema.optional(Schema.Boolean),
+  resumeSessionId: Schema.optional(Schema.NullOr(Schema.String)),
+  model: Schema.optional(Schema.NullOr(Schema.String)),
+  profile: Schema.optional(Schema.NullOr(Schema.String)),
+  flags: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+});
+export type JobRequest = typeof JobRequest.Type;
+
+export const PlanApproval = Loose({ status: Schema.String, approvedBy: Schema.optional(Schema.NullOr(Schema.String)) });
+export const EditRules = Loose({
+  allow: Schema.optional(Schema.Array(Schema.String)),
+  allowProtected: Schema.optional(Schema.Boolean),
+  rules: Schema.optional(Schema.Array(Schema.Unknown)),
+});
+export const DismissedInput = Schema.Struct({ id: Schema.String, at: Schema.String });
+
+/**
+ * The fields of a job record in a workspace's state.json, v3 included.
+ * Readers accept null and records without a field (older companions).
+ */
+export const JobFieldsSchema = {
   id: Schema.String,
   type: Text,
   status: Text,
   phase: Text,
+  title: Text,
   agent: Text,
   model: Text,
   workspace: Text,
   opencodeSessionId: Text,
   sessionId: Text,
+  pid: Schema.optional(Schema.NullOr(Schema.Number)),
   createdAt: Text,
   updatedAt: Text,
   completedAt: Text,
   errorMessage: Text,
   logFile: Text,
+  auditedAt: Text,
   filesChanged: Schema.optional(Schema.NullOr(FilesChanged)),
-});
-export type StoredJob = typeof StoredJob.Type;
+  usage: Schema.optional(Schema.NullOr(Usage)),
+  limits: Schema.optional(Schema.NullOr(Limits)),
+  limitWarnings: Schema.optional(Schema.Array(Schema.String)),
+  stopReason: Text,
+  worktree: Schema.optional(Schema.NullOr(WorktreeInfo)),
+  worktreeBefore: Text,
+  worktreeAfter: Text,
+  isolation: Schema.optional(Schema.NullOr(IsolationInfo)),
+  verify: Schema.optional(Schema.NullOr(VerifyResult)),
+  inbox: Schema.optional(Schema.Array(InboxItem)),
+  answeredInput: Schema.optional(Schema.Array(Schema.String)),
+  dismissedInput: Schema.optional(Schema.NullOr(DismissedInput)),
+  parentJobId: Text,
+  recipe: Text,
+  files: Schema.optional(Schema.Array(Schema.String)),
+  routing: Schema.optional(Schema.NullOr(Routing)),
+  progress: Schema.optional(Schema.NullOr(JobProgress)),
+  backgroundJobs: Schema.optional(Schema.NullOr(Schema.Array(BackgroundJob))),
+  request: Schema.optional(Schema.NullOr(JobRequest)),
+  planApproval: Schema.optional(Schema.NullOr(PlanApproval)),
+  editedFiles: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+  editRules: Schema.optional(Schema.NullOr(EditRules)),
+  editViolations: Schema.optional(Schema.Array(Schema.String)),
+  parallel: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+  review: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown))),
+} satisfies Schema.Struct.Fields;
+
+/** A job record as stored; keys this version does not know pass through unchanged. */
+export const JobRecord = Schema.StructWithRest(Schema.Struct(JobFieldsSchema), Rest);
+export type JobRecord = typeof JobRecord.Type;
+/** The name the Effect core used before the v3 fields. */
+export const StoredJob = JobRecord;
+export type StoredJob = JobRecord;
+
+/** The fields every new job record starts with. */
+export { JOB_FIELD_DEFAULTS } from "../../lib/state.ts";
 
 export const WorkspaceConfig = Schema.Struct({ reviewGate: Schema.optional(Schema.Boolean) });
 export type WorkspaceConfig = typeof WorkspaceConfig.Type;
 
 export interface WorkspaceState {
   readonly config: WorkspaceConfig;
-  readonly jobs: ReadonlyArray<StoredJob>;
+  readonly jobs: ReadonlyArray<JobRecord>;
 }
 
 export interface WorkspaceJobs {
   readonly workspace: string;
-  readonly jobs: ReadonlyArray<StoredJob>;
+  readonly jobs: ReadonlyArray<JobRecord>;
 }
 
-const RawState = Schema.Struct({
+const decodeJob = lenientDecoder(JobFieldsSchema);
+const decodeState = lenientDecoder({
   config: Schema.optional(Schema.Unknown),
   jobs: Schema.optional(Schema.Array(Schema.Unknown)),
 });
-const decodeRawState = Schema.decodeUnknownOption(RawState);
-const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
-const decodeJob = Schema.decodeUnknownOption(StoredJob);
-const decodeConfig = Schema.decodeUnknownOption(WorkspaceConfig);
-const fieldDecoders = Object.entries(StoredJob.fields).map(([key, field]) =>
-  Schema.decodeUnknownOption(Schema.Struct({ [key]: field })));
+const decodeConfig = lenientDecoder(WorkspaceConfig.fields);
 
 /**
  * Decode state.json leniently, as the JavaScript commands read it: a field
@@ -67,31 +151,32 @@ const fieldDecoders = Object.entries(StoredJob.fields).map(([key, field]) =>
  * is left out, and a missing file is empty.
  */
 export function decodeWorkspaceState(raw: unknown): WorkspaceState {
-  const state = Option.getOrUndefined(decodeRawState(raw));
+  const state = decodeState(raw);
+  const config = state._tag === "Some" ? decodeConfig(state.value.config ?? {}) : decodeConfig({});
   return {
-    config: Option.getOrElse(decodeConfig(state?.config ?? {}), () => ({})),
-    jobs: decodeJobs(state?.jobs ?? []),
+    config: config._tag === "Some" ? { ...(config.value.reviewGate === undefined ? {} : { reviewGate: config.value.reviewGate }) } : {},
+    jobs: decodeJobs(state._tag === "Some" ? state.value.jobs ?? [] : []),
   };
 }
 
-export function decodeJobs(raw: ReadonlyArray<unknown>): ReadonlyArray<StoredJob> {
-  return raw.flatMap((job) => Option.toArray(decodeValidFields(job)));
-}
-
-function decodeValidFields(raw: unknown): Option.Option<StoredJob> {
-  return Option.flatMap(decodeRecord(raw), (record) =>
-    decodeJob(Object.fromEntries(fieldDecoders.flatMap((decode) => Object.entries(Option.getOrElse(decode(record), () => ({})))))));
+export function decodeJobs(raw: ReadonlyArray<unknown>): ReadonlyArray<JobRecord> {
+  return raw.flatMap((job) => {
+    const decoded = decodeJob(job);
+    return decoded._tag === "Some" ? [decoded.value] : [];
+  });
 }
 
 /** A stored job plus the values computed for display. */
-export interface EnrichedJob extends StoredJob, Enrichment {
+export interface EnrichedJob extends JobRecord, Enrichment {
   readonly breadcrumb?: string;
 }
 
-/** The public shape of a job in `status --json` (schema version 1). */
+/** The public shape of a job in `status --json` (schema version 2). */
 export interface JobView {
   readonly id: string;
   readonly type: string | null;
+  readonly title: string | null;
+  readonly parentJobId: string | null;
   readonly status: string | null;
   readonly phase: string | null;
   readonly agent: string | null;
@@ -109,18 +194,19 @@ export interface JobView {
   readonly logFile: string;
   readonly progressPreview: string | null;
   readonly breadcrumb: string | null;
+  readonly progress: JobProgress | null;
+  readonly backgroundJobs: ReadonlyArray<BackgroundJob> | null;
+  readonly inbox: ReadonlyArray<InboxItem>;
 }
 
-export interface StatusSnapshot<J> {
-  readonly running: ReadonlyArray<J>;
-  readonly latestFinished: J | null;
-  readonly recent: ReadonlyArray<J>;
-}
+export const STATUS_SCHEMA_VERSION = 2;
 
 export function toJobView(job: EnrichedJob, workspace: string, logFile: string): JobView {
   return {
     id: job.id,
     type: job.type ?? null,
+    title: jobTitle(job),
+    parentJobId: job.parentJobId ?? null,
     status: job.status ?? null,
     phase: job.phase ?? null,
     agent: job.agent ?? null,
@@ -138,18 +224,31 @@ export function toJobView(job: EnrichedJob, workspace: string, logFile: string):
     logFile: job.logFile ?? logFile,
     progressPreview: job.progressPreview ?? null,
     breadcrumb: job.breadcrumb ?? null,
+    progress: job.progress ?? null,
+    backgroundJobs: job.backgroundJobs ?? null,
+    inbox: isActiveJob(job) ? job.inbox ?? [] : [],
   };
+}
+
+export interface StatusSnapshot<J> {
+  readonly running: ReadonlyArray<J>;
+  readonly latestFinished: J | null;
+  readonly recent: ReadonlyArray<J>;
 }
 
 const RECENT_JOBS = 5;
 
-/** Split enriched jobs, newest first, into running, latest finished and recent. */
-export function buildSnapshot<J extends EnrichedJob>(jobs: ReadonlyArray<J>): StatusSnapshot<J> {
+/**
+ * Split enriched jobs, newest first, into running, latest finished and
+ * recent. With `limit`, the caller already kept that many jobs and every
+ * finished one is listed.
+ */
+export function buildSnapshot<J extends EnrichedJob>(jobs: ReadonlyArray<J>, limit?: number): StatusSnapshot<J> {
   const finished = jobs.filter((job) => !isActiveJob(job));
   return {
     running: jobs.filter(isActiveJob),
     latestFinished: finished[0] ?? null,
-    recent: finished.slice(0, RECENT_JOBS),
+    recent: limit ? finished : finished.slice(0, RECENT_JOBS),
   };
 }
 

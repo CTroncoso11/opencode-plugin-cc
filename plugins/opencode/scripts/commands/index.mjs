@@ -62,7 +62,7 @@ export const COMMANDS = {
 /**
  * Packs that add report sections, job hooks or options, by file under lib/,
  * in the order they load. The bundle needs static imports, so a new pack file
- * gets a line here; tests/extensions.test.mjs checks the list against the folders.
+ * gets a line here; tests/extensions.test.ts checks the list against the folders.
  * @type {Record<string, () => Promise<unknown>>}
  */
 export const EXTENSIONS = {

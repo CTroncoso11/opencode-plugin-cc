@@ -1,34 +1,62 @@
 import { Context, Effect, Layer } from "effect";
-import { tailLines } from "../../../scripts/lib/fs.mjs";
-import { jobLogPath, listWorkspaceStates, loadState, updateState } from "../../../scripts/lib/state.mjs";
+import { tailLines } from "../../lib/fs.ts";
+import { isRecord } from "../../lib/json.ts";
+import {
+  jobLogPath, listWorkspaceStates, loadState, readStateForUpdate, stateFilePath, withWorkspace, workspaceStatesWith,
+  type StateData,
+} from "../../lib/state.ts";
 import { decodeJobs, decodeWorkspaceState, type WorkspaceJobs, type WorkspaceState } from "../domain/job.ts";
-import { messageOf, StateError } from "../errors.ts";
+import { messageOf, StateError, type LockTimeoutError } from "../errors.ts";
+import { writeJsonAtomic } from "../fs.ts";
+import { FileLock, FileLockLive } from "./FileLock.ts";
 
 /** The companion's per-workspace state: job records, settings and job logs. */
 export class StateStore extends Context.Service<StateStore, {
   readonly load: (workspace: string) => Effect.Effect<WorkspaceState>;
   /** Every workspace that has state, for job lookups across folders. */
   readonly listWorkspaces: Effect.Effect<ReadonlyArray<WorkspaceJobs>>;
-  readonly setReviewGate: (workspace: string, enabled: boolean) => Effect.Effect<void, StateError>;
+  /** Every workspace that has state, `current` first even without state. */
+  readonly workspacesWith: (current: string) => Effect.Effect<ReadonlyArray<WorkspaceJobs>>;
+  /** Turn the stop review gate on or off. */
+  readonly setReviewGate: (workspace: string, enabled: boolean) => Effect.Effect<void, StateError | LockTimeoutError>;
   readonly jobLogPath: (workspace: string, jobId: string) => Effect.Effect<string>;
   /** The last `lines` non-empty lines of a job log; none when it does not exist. */
   readonly readLogTail: (workspace: string, jobId: string, lines: number) => Effect.Effect<ReadonlyArray<string>>;
+  /**
+   * Read, change and write state.json under the state lock: `f` returns its
+   * result and the new state. The lock is released on interruption too.
+   */
+  readonly modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) => Effect.Effect<A, StateError | LockTimeoutError>;
 }>()("opencode/StateStore") {}
 
-export const StateStoreLive = Layer.succeed(StateStore, {
-  load: (workspace) => Effect.sync(() => decodeWorkspaceState(loadState(workspace))),
-  listWorkspaces: Effect.sync(() =>
-    listWorkspaceStates().map((entry) => ({ workspace: entry.workspace, jobs: decodeJobs(entry.jobs) }))),
-  setReviewGate: (workspace, enabled) =>
-    Effect.try({
-      try: () => {
-        updateState(workspace, (state) => {
-          const config = "config" in state && typeof state.config === "object" ? state.config : {};
-          Object.assign(state, { config: { ...config, reviewGate: enabled } });
-        });
-      },
-      catch: (cause) => new StateError({ message: messageOf(cause), cause }),
-    }),
-  jobLogPath: (workspace, jobId) => Effect.sync(() => jobLogPath(workspace, jobId)),
-  readLogTail: (workspace, jobId, lines) => Effect.sync(() => tailLines(jobLogPath(workspace, jobId), lines)),
-});
+const toJobs = (entries: ReadonlyArray<{ readonly workspace: string; readonly jobs: ReadonlyArray<unknown> }>): ReadonlyArray<WorkspaceJobs> =>
+  entries.map((entry) => ({ workspace: entry.workspace, jobs: decodeJobs(entry.jobs) }));
+
+const stateError = (cause: unknown) => new StateError({ message: messageOf(cause), cause });
+
+export const StateStoreLive = Layer.effect(StateStore, Effect.gen(function* () {
+  const locks = yield* FileLock;
+
+  const modify = <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>
+    Effect.scoped(Effect.gen(function* () {
+      const file = stateFilePath(workspace);
+      yield* locks.lock(`${file}.lock`);
+      const [result, next] = yield* Effect.try({ try: () => f(readStateForUpdate(workspace)), catch: stateError });
+      yield* Effect.uninterruptible(writeJsonAtomic(file, withWorkspace(next, workspace)));
+      return result;
+    }));
+
+  return {
+    load: (workspace) => Effect.sync(() => decodeWorkspaceState(loadState(workspace))),
+    listWorkspaces: Effect.sync(() => toJobs(listWorkspaceStates())),
+    workspacesWith: (current) => Effect.sync(() => toJobs(workspaceStatesWith(current))),
+    setReviewGate: (workspace, enabled) =>
+      modify(workspace, (state) => [undefined, { ...state, config: { ...(isRecord(state.config) ? state.config : {}), reviewGate: enabled } }]),
+    jobLogPath: (workspace, jobId) => Effect.sync(() => jobLogPath(workspace, jobId)),
+    readLogTail: (workspace, jobId, lines) => Effect.sync(() => tailLines(jobLogPath(workspace, jobId), lines)),
+    modify,
+  };
+}));
+
+/** StateStore with the state lock. */
+export const StateStoreWithLock = StateStoreLive.pipe(Layer.provide(FileLockLive));

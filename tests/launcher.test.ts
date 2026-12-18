@@ -3,17 +3,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { resolveExecutable, runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { jsonField } from "./support.ts";
+import { resolveExecutable, runCommand } from "../plugins/opencode/src/lib/process.ts";
 
 const LAUNCHER = path.resolve("plugins/opencode/scripts/run.sh");
-const SH = resolveExecutable("sh");
-const probe = (script) => `process.stdout.write(JSON.stringify({ runtime: process.versions.bun ? "bun" : "node", script: "${script}", args: process.argv.slice(2) }))`;
+const SH = resolveExecutable("sh") ?? "";
+const probe = (script: string) => `process.stdout.write(JSON.stringify({ runtime: process.versions.bun ? "bun" : "node", script: "${script}", args: process.argv.slice(2) }))`;
 
 describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
-  let dir;
-  let scripts;
-  let fakeBin;
-  let pathWithoutBun;
+  let dir = "";
+  let scripts = "";
+  let fakeBin = "";
+  let pathWithoutBun = "";
 
   before(() => {
     dir = createTmpDir("opencode-launcher");
@@ -29,16 +30,16 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     }
     fakeBin = path.join(dir, "fake-bin");
     fs.mkdirSync(fakeBin);
-    const hasBun = (entry) => ["bun", "bun.exe", "bun.cmd"].some((name) => fs.existsSync(path.join(entry, name)));
-    pathWithoutBun = process.env.PATH.split(path.delimiter).filter((entry) => entry && !hasBun(entry)).join(path.delimiter);
+    const hasBun = (entry: string) => ["bun", "bun.exe", "bun.cmd"].some((name) => fs.existsSync(path.join(entry, name)));
+    pathWithoutBun = (process.env["PATH"] ?? "").split(path.delimiter).filter((entry) => entry && !hasBun(entry)).join(path.delimiter);
   });
   after(() => cleanupTmpDir(dir));
 
-  function fakeBun(version) {
+  function fakeBun(version: string) {
     fs.writeFileSync(path.join(fakeBin, "bun"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo ${version}; exit 0; fi\nprintf 'fake-bun %s' "$*"\n`, { mode: 0o755 });
   }
 
-  const launch = (env, ...args) => runCommand(SH, [path.join(scripts, "run.sh"), ...args], {
+  const launch = (env: Readonly<Record<string, string>>, ...args: string[]) => runCommand(SH, [path.join(scripts, "run.sh"), ...args], {
     env: { OPENCODE_COMPANION_RUNTIME: "", OPENCODE_COMPANION_FROM_SOURCE: "", ...env },
   });
 
@@ -55,8 +56,8 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
 
   it("runs the source file when the bundle is missing or OPENCODE_COMPANION_FROM_SOURCE=1", async () => {
     const PATH = pathWithoutBun;
-    assert.equal(JSON.parse((await launch({ PATH }, "unbuilt.mjs")).stdout).script, "source:unbuilt");
-    assert.equal(JSON.parse((await launch({ PATH, OPENCODE_COMPANION_FROM_SOURCE: "1" }, "status")).stdout).script, "source:companion");
+    assert.equal(jsonField((await launch({ PATH }, "unbuilt.mjs")).stdout, "script"), "source:unbuilt");
+    assert.equal(jsonField((await launch({ PATH, OPENCODE_COMPANION_FROM_SOURCE: "1" }, "status")).stdout, "script"), "source:companion");
   });
 
   it("explains how to switch to the release when there is no dist/ and no @opencode/client", async (t) => {
@@ -64,7 +65,7 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     fs.mkdirSync(path.join(plugin, "scripts"), { recursive: true });
     fs.copyFileSync(LAUNCHER, path.join(plugin, "scripts", "run.sh"));
     fs.writeFileSync(path.join(plugin, "scripts", "opencode-companion.mjs"), probe("source:companion"));
-    const run = (env = {}) => runCommand(SH, [path.join(plugin, "scripts", "run.sh"), "status"], {
+    const run = (env: Readonly<Record<string, string>> = {}) => runCommand(SH, [path.join(plugin, "scripts", "run.sh"), "status"], {
       env: { PATH: pathWithoutBun, OPENCODE_COMPANION_RUNTIME: "", OPENCODE_COMPANION_FROM_SOURCE: "", ...env },
     });
     for (let parent = plugin; parent !== path.dirname(parent); parent = path.dirname(parent)) {
@@ -75,10 +76,10 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     assert.equal(missing.exitCode, 1);
     assert.match(missing.stderr, /no compiled files \(dist\/\)/);
     assert.match(missing.stderr, /marketplace add CTroncoso11\/opencode-plugin-cc#release/);
-    assert.equal(JSON.parse((await run({ OPENCODE_COMPANION_FROM_SOURCE: "1" })).stdout).script, "source:companion");
+    assert.equal(jsonField((await run({ OPENCODE_COMPANION_FROM_SOURCE: "1" })).stdout, "script"), "source:companion");
 
     fs.mkdirSync(path.join(plugin, "node_modules", "@opencode", "client"), { recursive: true });
-    assert.equal(JSON.parse((await run()).stdout).script, "source:companion");
+    assert.equal(jsonField((await run()).stdout, "script"), "source:companion");
   });
 
   it("uses bun 1.4 or later when it is on PATH", async () => {
@@ -90,10 +91,10 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
   it("falls back to node for bun older than 1.4, and honors OPENCODE_COMPANION_RUNTIME", async () => {
     fakeBun("1.3.9");
     const PATH = `${fakeBin}${path.delimiter}${pathWithoutBun}`;
-    assert.equal(JSON.parse((await launch({ PATH }, "status")).stdout).runtime, "node");
+    assert.equal(jsonField((await launch({ PATH }, "status")).stdout, "runtime"), "node");
     assert.match((await launch({ PATH, OPENCODE_COMPANION_RUNTIME: "bun" }, "status")).stdout, /^fake-bun /);
     fakeBun("2.0.0");
-    assert.equal(JSON.parse((await launch({ PATH, OPENCODE_COMPANION_RUNTIME: "node" }, "status")).stdout).runtime, "node");
+    assert.equal(jsonField((await launch({ PATH, OPENCODE_COMPANION_RUNTIME: "node" }, "status")).stdout, "runtime"), "node");
   });
 
   it("fails clearly when neither runtime is usable", async (t) => {

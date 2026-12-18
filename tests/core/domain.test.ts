@@ -5,7 +5,8 @@ import {
   decodeWorkspaceState, formatDuration, inferPhase, matchJobReference,
 } from "../../plugins/opencode/src/core/domain/job.ts";
 import {
-  CommandFailedError, exitCodeOf, fromLegacy, JobRunningError, NotFoundError, OpenCodeError, outcomeOf, StateError, UsageError,
+  CommandFailedError, exitCodeOf, fromLegacy, JobRunningError, JobWaitingError, LockTimeoutError, NotFoundError, OpenCodeError,
+  outcomeOf, StateError, UsageError,
 } from "../../plugins/opencode/src/core/errors.ts";
 import { CompanionError, EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { job } from "./fakes.ts";
@@ -17,12 +18,15 @@ test("every tagged error maps to its CLI exit code", () => {
   assert.equal(exitCodeOf(new CommandFailedError({ message: "" })), EXIT.FAILED);
   assert.equal(exitCodeOf(new OpenCodeError({ message: "" })), EXIT.FAILED);
   assert.equal(exitCodeOf(new StateError({ message: "" })), EXIT.FAILED);
+  assert.equal(exitCodeOf(new JobWaitingError({ message: "" })), EXIT.WAITING);
+  assert.equal(exitCodeOf(new LockTimeoutError({ message: "", path: "x" })), EXIT.FAILED);
 });
 
 test("errors thrown by JavaScript modules keep their exit code", () => {
   assert.equal(fromLegacy(new CompanionError("bad", EXIT.USAGE))._tag, "UsageError");
   assert.equal(fromLegacy(new CompanionError("gone", EXIT.NOT_FOUND))._tag, "NotFoundError");
   assert.equal(fromLegacy(new CompanionError("busy", EXIT.RUNNING))._tag, "JobRunningError");
+  assert.equal(fromLegacy(new CompanionError("asks", EXIT.WAITING))._tag, "JobWaitingError");
   assert.equal(fromLegacy(new Error("plain"))._tag, "CommandFailedError");
 });
 
@@ -67,8 +71,16 @@ test("state decoding drops invalid fields, keeps every job with an ID and tolera
   });
   assert.deepEqual(state, {
     config: { reviewGate: true },
-    jobs: [{ id: "task-1", status: "running" }, { id: "task-2", agent: "build" }],
+    jobs: [{ id: "task-1", status: "running", pid: 42 }, { id: "task-2", agent: "build" }],
   });
+});
+
+test("state decoding keeps keys it does not know, and v3 fields it can read", () => {
+  const usage = { tokens: { input: 1, output: 2, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, costUSD: 0.01, steps: 1, cacheHitRatio: null };
+  const { jobs } = decodeWorkspaceState({
+    jobs: [{ id: "task-1", title: "T", usage, inbox: "bad", worktree: { path: "/w", branch: "opencode/task-1", base: "abc" }, newKey: { a: 1 } }],
+  });
+  assert.deepEqual(jobs, [{ id: "task-1", title: "T", usage, worktree: { path: "/w", branch: "opencode/task-1", base: "abc" }, newKey: { a: 1 } }]);
 });
 
 test("state decoding keeps the extra keys of filesChanged and accepts it without stat", () => {

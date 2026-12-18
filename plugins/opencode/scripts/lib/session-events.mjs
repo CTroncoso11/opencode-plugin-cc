@@ -34,7 +34,7 @@ export function eventSessionId(event) {
  * wake the loop at most once per MIN_WAKE_GAP_MS; an event that usually ends
  * a run wakes it at once, and the loop then re-checks quickly for a few
  * seconds, as the session record can lag the event.
- * @param {{ subscribeEvents?: (options: { signal: AbortSignal, types?: string[] }) => AsyncIterable<object> }} client
+ * @param {import("../../src/lib/opencode-server.ts").EventSource} client
  * @param {string} sessionID
  * @param {{ signal?: AbortSignal }} [options]
  */

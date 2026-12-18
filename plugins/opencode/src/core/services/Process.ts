@@ -1,20 +1,63 @@
-import { Context, Effect, Layer, Option } from "effect";
-import { resolveExecutable, runCommand } from "../../../scripts/lib/process.mjs";
+import { spawn } from "node:child_process";
+import { Context, Effect, Layer, Option, type Scope } from "effect";
+import {
+  buildSpawnCommand, isProcessAlive, killProcessTree, mergeEnv, resolveExecutable, runCommand, spawnOrphan,
+  type CommandResult, type DetachedOptions, type RunOptions,
+} from "../../lib/process.ts";
+import { CommandFailedError, messageOf } from "../errors.ts";
 
-export interface CommandResult {
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly exitCode: number;
+export type { CommandResult };
+
+/** A child process that lives as long as its Scope. */
+export interface ScopedChild {
+  readonly pid: number;
+  /** Ends with the exit code. */
+  readonly exited: Effect.Effect<number>;
 }
 
 /** Child processes and executables on PATH. */
 export class Process extends Context.Service<Process, {
   readonly which: (name: string) => Effect.Effect<Option.Option<string>>;
   /** Run a command to completion; a spawn failure is a non-zero exit code. */
-  readonly run: (command: string, args: ReadonlyArray<string>) => Effect.Effect<CommandResult>;
+  readonly run: (command: string, args: ReadonlyArray<string>, options?: RunOptions) => Effect.Effect<CommandResult>;
+  readonly isAlive: (pid: number) => Effect.Effect<boolean>;
+  /** Start a detached process outside the caller's process tree; its pid. */
+  readonly spawnOrphan: (command: string, args: ReadonlyArray<string>, options?: DetachedOptions) => Effect.Effect<number, CommandFailedError>;
+  /** A child process whose process tree is killed when the scope closes before it exits. */
+  readonly scoped: (command: string, args: ReadonlyArray<string>, options?: RunOptions) => Effect.Effect<ScopedChild, CommandFailedError, Scope.Scope>;
 }>()("opencode/Process") {}
+
+const startScoped = (command: string, args: ReadonlyArray<string>, options: RunOptions = {}) =>
+  Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        const env = mergeEnv(options.env);
+        const spec = buildSpawnCommand(command, [...args], { env });
+        const child = spawn(spec.command, spec.args, {
+          stdio: "ignore", cwd: options.cwd, env, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments ?? false,
+        });
+        if (child.pid === undefined) throw new Error(`${command} did not start.`);
+        const exit = new Promise<number>((resolve) => {
+          child.once("close", (code) => resolve(code ?? 1));
+          child.once("error", () => resolve(1));
+        });
+        return { pid: child.pid, exited: Effect.promise(() => exit), done: () => child.exitCode !== null };
+      },
+      catch: (cause) => new CommandFailedError({ message: messageOf(cause), cause }),
+    }),
+    (child) => Effect.sync(() => {
+      if (!child.done()) killProcessTree(child.pid);
+    }),
+  ).pipe(Effect.map(({ pid, exited }): ScopedChild => ({ pid, exited })));
 
 export const ProcessLive = Layer.succeed(Process, {
   which: (name) => Effect.sync(() => Option.fromNullishOr(resolveExecutable(name))),
-  run: (command, args) => Effect.promise(() => runCommand(command, [...args])),
+  run: (command, args, options) => Effect.promise(() => runCommand(command, [...args], options)),
+  isAlive: (pid) => Effect.sync(() => isProcessAlive(pid)),
+  spawnOrphan: (command, args, options) =>
+    Effect.tryPromise({
+      try: () => spawnOrphan(command, [...args], options),
+      catch: (cause) => new CommandFailedError({ message: messageOf(cause), cause }),
+    }),
+  scoped: startScoped,
 });

@@ -1,46 +1,16 @@
-// Job control: query, sort and enrich jobs, and build status snapshots.
+// Job control: query, sort and enrich jobs.
 
 import { tailLines } from "./fs.mjs";
 import { jobLogPath, listWorkspaceStates, loadState } from "./state.mjs";
-import { jobTitle } from "./job-filters.mjs";
 import {
-  enrichJob as enrichJobFromLog, formatDuration, isActiveJob, matchJobReference, PHASE_LOG_LINES, sortNewestFirst,
+  enrichJob as enrichJobFromLog, formatDuration, isActiveJob, isFinishedJob, matchJobReference, PHASE_LOG_LINES,
+  sortNewestFirst, statusLabel, watchdogStopKind,
 } from "../../src/lib/jobs.ts";
 
-export { formatDuration, isActiveJob, matchJobReference, sortNewestFirst, sortNewestFirst as sortJobsNewestFirst };
-
-const FINISHED_STATUSES = new Set(["completed", "failed", "cancelled"]);
-
-/**
- * @param {object|null|undefined} job
- * @returns {boolean}
- */
-export function isFinishedJob(job) {
-  return FINISHED_STATUSES.has(job?.status);
-}
-
-const WATCHDOG_KINDS = ["budget", "size", "timeout"];
-
-/**
- * The watchdog that stopped a job, from its stop reason ("budget: ...").
- * @param {string|null|undefined} reason
- * @returns {"budget"|"size"|"timeout"|null}
- */
-export function watchdogStopKind(reason) {
-  if (typeof reason !== "string") return null;
-  return WATCHDOG_KINDS.find((kind) => reason.startsWith(`${kind}:`)) ?? null;
-}
-
-/**
- * A job's status for people: a job a watchdog stopped reads
- * "failed (stopped: budget)".
- * @param {object} job
- * @returns {string}
- */
-export function statusLabel(job) {
-  const kind = job?.status === "failed" ? watchdogStopKind(job.stopReason) : null;
-  return kind ? `${job.status} (stopped: ${kind})` : job?.status;
-}
+export {
+  formatDuration, isActiveJob, isFinishedJob, matchJobReference, sortNewestFirst, sortNewestFirst as sortJobsNewestFirst,
+  statusLabel, watchdogStopKind,
+};
 
 /**
  * Enrich a job with computed fields: elapsed time, progress preview, phase.
@@ -51,68 +21,6 @@ export function statusLabel(job) {
 export function enrichJob(job, workspacePath) {
   const logTail = isActiveJob(job) ? tailLines(jobLogPath(workspacePath, job.id), PHASE_LOG_LINES) : [];
   return enrichJobFromLog(job, Date.now(), logTail);
-}
-
-/**
- * The stable public shape of a job, used by `status --json`. Every key is
- * always present; unknown values are null. Internal fields (prompt text, pid)
- * are left out.
- * @param {object} job - an enriched job
- * @param {string} workspacePath
- * @returns {object}
- */
-export function toJobView(job, workspacePath) {
-  return {
-    id: job.id,
-    type: job.type ?? null,
-    title: jobTitle(job),
-    parentJobId: job.parentJobId ?? null,
-    status: job.status ?? null,
-    phase: job.phase ?? null,
-    agent: job.agent ?? null,
-    model: job.model ?? null,
-    workspace: job.workspace ?? workspacePath,
-    opencodeSessionId: job.opencodeSessionId ?? null,
-    claudeSessionId: job.sessionId ?? null,
-    createdAt: job.createdAt ?? null,
-    updatedAt: job.updatedAt ?? null,
-    completedAt: job.completedAt ?? null,
-    elapsedMs: job.elapsedMs ?? null,
-    elapsed: job.elapsed ?? null,
-    filesChanged: job.filesChanged ?? null,
-    errorMessage: job.errorMessage ?? null,
-    logFile: job.logFile ?? jobLogPath(job.workspace ?? workspacePath, job.id),
-    progressPreview: job.progressPreview ?? null,
-    breadcrumb: job.breadcrumb ?? null,
-    progress: job.progress ?? null,
-    backgroundJobs: job.backgroundJobs ?? null,
-    inbox: isActiveJob(job) ? job.inbox ?? [] : [],
-  };
-}
-
-/**
- * Build a status snapshot for display. Each job is enriched with its own
- * `workspace` when it has one, so jobs of several workspaces can be listed.
- * @param {object[]} jobs
- * @param {string} workspacePath
- * @param {{ sessionId?: string, limit?: number|null }} opts - `limit` caps the jobs listed, newest first
- * @returns {{ running: object[], latestFinished: object|null, recent: object[] }}
- */
-export function buildStatusSnapshot(jobs, workspacePath, opts = {}) {
-  let filtered = jobs;
-  if (opts.sessionId) {
-    filtered = jobs.filter((j) => j.sessionId === opts.sessionId);
-  }
-
-  const sorted = sortNewestFirst(filtered).slice(0, opts.limit ?? undefined);
-  const enriched = sorted.map((j) => enrichJob(j, j.workspace ?? workspacePath));
-
-  const running = enriched.filter(isActiveJob);
-  const finished = enriched.filter((j) => !isActiveJob(j));
-  const latestFinished = finished[0] ?? null;
-  const recent = opts.limit ? finished : finished.slice(0, 5);
-
-  return { running, latestFinished, recent };
 }
 
 /**

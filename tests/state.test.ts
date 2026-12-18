@@ -1,9 +1,9 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createTmpDir, cleanupTmpDir, setupTestEnv } from "./helpers.mjs";
-import { loadState, saveState, updateState, generateJobId, upsertJob, stateRoot, listWorkspaceStates, loadPluginConfig, updatePluginConfig, retainJobsWhen } from "../plugins/opencode/scripts/lib/state.mjs";
+import { loadState, saveState, updateState, generateJobId, upsertJob, stateRoot, listWorkspaceStates, loadPluginConfig, updatePluginConfig, retainJobsWhen } from "../plugins/opencode/src/lib/state.ts";
 
-let tmpDir;
+let tmpDir = "";
 const workspace = "/test/workspace";
 
 beforeEach(() => {
@@ -44,9 +44,9 @@ describe("state", () => {
 
   it("updateState applies mutator", () => {
     const result = updateState(workspace, (state) => {
-      state.config.reviewGate = true;
+      state.config = { ...state.config, reviewGate: true };
     });
-    assert.equal(result.config.reviewGate, true);
+    assert.equal(result.config?.["reviewGate"], true);
   });
 
   it("generateJobId creates unique IDs with prefix", () => {
@@ -59,17 +59,17 @@ describe("state", () => {
   it("upsertJob inserts new job", () => {
     upsertJob(workspace, { id: "job-1", status: "running" });
     const state = loadState(workspace);
-    assert.equal(state.jobs.length, 1);
-    assert.equal(state.jobs[0].id, "job-1");
-    assert.ok(state.jobs[0].createdAt);
+    assert.equal(state.jobs?.length, 1);
+    assert.equal(state.jobs?.[0]?.id, "job-1");
+    assert.ok(state.jobs?.[0]?.createdAt);
   });
 
   it("upsertJob updates existing job", () => {
     upsertJob(workspace, { id: "job-1", status: "running" });
     upsertJob(workspace, { id: "job-1", status: "completed" });
     const state = loadState(workspace);
-    assert.equal(state.jobs.length, 1);
-    assert.equal(state.jobs[0].status, "completed");
+    assert.equal(state.jobs?.length, 1);
+    assert.equal(state.jobs?.[0]?.status, "completed");
   });
 
   it("pruning keeps the newest 50 jobs, plus every retained job", () => {
@@ -77,10 +77,10 @@ describe("state", () => {
     upsertJob(workspace, { id: "kept", status: "completed", keepForTest: true });
     upsertJob(workspace, { id: "old", status: "completed" });
     updateState(workspace, (state) => {
-      for (const job of state.jobs) job.updatedAt = "2000-01-01T00:00:00Z";
+      for (const job of state.jobs ?? []) job["updatedAt"] = "2000-01-01T00:00:00Z";
     });
     for (let i = 0; i < 60; i++) upsertJob(workspace, { id: `job-${i}`, status: "completed" });
-    const ids = loadState(workspace).jobs.map((job) => job.id);
+    const ids = (loadState(workspace).jobs ?? []).map((job) => job.id);
     assert.equal(ids.length, 50);
     assert.ok(ids.includes("kept"));
     assert.ok(!ids.includes("old"));

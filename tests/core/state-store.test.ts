@@ -3,8 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { Effect } from "effect";
-import { StateStore, StateStoreLive } from "../../plugins/opencode/src/core/services/StateStore.ts";
+import { Effect, Exit, Fiber } from "effect";
+import { StateStore, StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { appendLine } from "../../plugins/opencode/scripts/lib/fs.mjs";
 import { jobLogPath, loadState, upsertJob } from "../../plugins/opencode/scripts/lib/state.mjs";
 
@@ -18,7 +18,7 @@ after(() => {
 });
 
 const useStore = <A, E>(f: (store: StateStore["Service"]) => Effect.Effect<A, E>) =>
-  Effect.runPromise(Effect.flatMap(StateStore, f).pipe(Effect.provide(StateStoreLive)));
+  Effect.runPromise(Effect.flatMap(StateStore, f).pipe(Effect.provide(StateStoreWithLock)));
 
 test("the live StateStore reads what the JavaScript companion writes", async () => {
   const workspace = path.join(dataDir, "repo");
@@ -38,7 +38,31 @@ test("setReviewGate keeps the jobs and the other settings", async () => {
   upsertJob(workspace, { id: "task-2", status: "completed" });
   await useStore((store) => store.setReviewGate(workspace, true));
   const raw = loadState(workspace);
-  assert.equal(raw.jobs.length, 1);
+  assert.equal(raw.jobs?.length, 1);
   assert.deepEqual(raw.config, { reviewGate: true });
   assert.equal((await useStore((store) => store.load(workspace))).config.reviewGate, true);
+});
+
+test("modify runs under the state lock, so concurrent updates are all kept", async () => {
+  const workspace = path.join(dataDir, "modify");
+  const add = (id: string) => useStore((store) => store.modify(workspace, (state) => [id, { ...state, jobs: [...(state.jobs ?? []), { id }] }]));
+  const ids = Array.from({ length: 12 }, (_, i) => `task-${i}`);
+  assert.deepEqual(await Promise.all(ids.map(add)), ids);
+  assert.deepEqual(loadState(workspace).jobs?.map((job) => job.id).sort(), [...ids].sort());
+  assert.equal(loadState(workspace).workspace, workspace);
+  assert.equal(fs.existsSync(`${path.dirname(jobLogPath(workspace, "x"))}/../state.json.lock`), false);
+});
+
+test("a modify that fails releases the state lock", async () => {
+  const workspace = path.join(dataDir, "interrupt");
+  const lock = `${path.dirname(jobLogPath(workspace, "x"))}/../state.json.lock`;
+  const exit = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(Effect.flatMap(StateStore, (store) =>
+      store.modify(workspace, () => {
+        throw new Error("boom");
+      })));
+    return yield* Fiber.await(fiber);
+  }).pipe(Effect.provide(StateStoreWithLock)));
+  assert.ok(Exit.isFailure(exit));
+  assert.equal(fs.existsSync(lock), false);
 });

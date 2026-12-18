@@ -1,26 +1,27 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createTmpDir, cleanupTmpDir, setupTestEnv } from "./helpers.mjs";
-import { loadPluginConfig, updatePluginConfig } from "../plugins/opencode/scripts/lib/state.mjs";
+import { loadPluginConfig, updatePluginConfig } from "../plugins/opencode/src/lib/state.ts";
 import {
   getConfig, getScopeConfig, setConfigValue, parseConfigValue, configuredModel, CONFIG_DEFAULTS, GLOBAL_SCOPE, MODEL_ENV,
-} from "../plugins/opencode/scripts/lib/config.mjs";
+} from "../plugins/opencode/src/lib/config.ts";
 import { cli, serveV2 } from "./v2-fixture.mjs";
+import { jsonField, usageError } from "./support.ts";
 
-let tmpDir;
-let savedData;
+let tmpDir = "";
+let savedData: string | undefined;
 const workspace = "/test/config-workspace";
 
 beforeEach(() => {
   tmpDir = createTmpDir();
   setupTestEnv(tmpDir);
-  savedData = process.env.OPENCODE_COMPANION_DATA;
-  delete process.env.OPENCODE_COMPANION_DATA;
+  savedData = process.env["OPENCODE_COMPANION_DATA"];
+  delete process.env["OPENCODE_COMPANION_DATA"];
   delete process.env[MODEL_ENV];
 });
 
 afterEach(() => {
-  if (savedData !== undefined) process.env.OPENCODE_COMPANION_DATA = savedData;
+  if (savedData !== undefined) process.env["OPENCODE_COMPANION_DATA"] = savedData;
   cleanupTmpDir(tmpDir);
 });
 
@@ -52,7 +53,7 @@ describe("config", () => {
   });
 
   it("rejects unknown settings and values of the wrong type without writing", () => {
-    for (const [key, value, pattern] of [
+    const invalid: ReadonlyArray<readonly [string, unknown, RegExp]> = [
       ["nope", 1, /Unknown setting "nope"/],
       ["limits.maxSize", 1, /Unknown setting "limits.maxSize"/],
       ["limits.maxFiles", -1, /whole number/],
@@ -64,8 +65,9 @@ describe("config", () => {
       ["escalate", ["ghost"], /not a profile/],
       ["recipes.fix", { model: "vendor/m" }, /a "prompt" field/],
       ["protectedPaths", "secrets/**", /a list/],
-    ]) {
-      assert.throws(() => setConfigValue(GLOBAL_SCOPE, key, value), (err) => err.exitCode === 3 && pattern.test(err.message), key);
+    ];
+    for (const [key, value, pattern] of invalid) {
+      assert.throws(() => setConfigValue(GLOBAL_SCOPE, key, value), usageError(pattern), key);
     }
     assert.deepEqual(loadPluginConfig(), {});
   });
@@ -111,14 +113,13 @@ describe("config subcommand", () => {
     const run = cli(t, baseUrl, { OPENCODE_PLUGIN_MODEL: "" });
     const set = await run("config", "--set", "budgets.dailyUSD=3", "--json");
     assert.equal(set.exitCode, 0, set.stderr);
-    assert.deepEqual(JSON.parse(set.stdout).settings.budgets, { dailyUSD: 3 });
+    assert.deepEqual(jsonField(set.stdout, "settings", "budgets"), { dailyUSD: 3 });
 
     assert.equal((await run("config", "--set", "profiles.fast=vendor/requested")).exitCode, 0);
     const local = await run("config", "--scope", "workspace", "--set-model", "fast", "--json");
     assert.equal(local.exitCode, 0, local.stderr);
-    const shown = JSON.parse(local.stdout);
-    assert.deepEqual(shown.defaultModel, { value: "vendor/requested", source: "config" });
-    assert.deepEqual(shown.overrides.workspace, { defaultModel: "fast" });
+    assert.deepEqual(jsonField(local.stdout, "defaultModel"), { value: "vendor/requested", source: "config" });
+    assert.deepEqual(jsonField(local.stdout, "overrides", "workspace"), { defaultModel: "fast" });
     assert.match((await run("task", "Hello")).stdout, /- \*\*Model\*\*: vendor\/requested/);
 
     const text = await run("config");
@@ -126,7 +127,7 @@ describe("config subcommand", () => {
     assert.match(text.stdout, /### Workspace settings\n\n- defaultModel = "fast"/);
 
     assert.equal((await run("config", "--unset", "budgets")).exitCode, 0);
-    assert.equal(JSON.parse((await run("config", "--json")).stdout).settings.budgets.dailyUSD, undefined);
+    assert.equal(jsonField((await run("config", "--json")).stdout, "settings", "budgets", "dailyUSD"), undefined);
 
     const bad = await run("config", "--set", "limits.maxFiles=-2");
     assert.equal(bad.exitCode, 3);

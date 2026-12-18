@@ -33,7 +33,7 @@ export function getGitRoot(cwd) {
  * take its lock.
  * @template T
  * @param {string} cwd
- * @param {(env: { GIT_INDEX_FILE: string }) => Promise<T>} fn
+ * @param {(env: { GIT_INDEX_FILE: string }) => Promise<T|null>} fn
  * @returns {Promise<T|null>} null outside a git repository
  */
 export async function withPrivateIndex(cwd, fn) {
@@ -67,10 +67,10 @@ export function snapshotWorktree(cwd) {
 /**
  * Arguments and environment that limit a git diff to some literal paths.
  * @param {string[]|undefined} paths - undefined for every path
- * @returns {{ pathspec: string[], env: Record<string, string>|undefined }}
+ * @returns {{ pathspec: string[], env: Record<string, string> }}
  */
 export function literalPathspec(paths) {
-  return paths ? { pathspec: ["--", ...paths], env: { GIT_LITERAL_PATHSPECS: "1" } } : { pathspec: [], env: undefined };
+  return paths ? { pathspec: ["--", ...paths], env: { GIT_LITERAL_PATHSPECS: "1" } } : { pathspec: [], env: {} };
 }
 
 /**
