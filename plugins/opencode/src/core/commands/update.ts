@@ -29,7 +29,7 @@ export const update = (argv: ReadonlyArray<string>) =>
       const lines = updateLines(status, installed.repository);
       yield* Console.log((checkError ? [`Could not check the release branch: ${checkError}.`, ...lines] : lines).join("\n"));
     }
-    return checkError ? EXIT.FAILED : EXIT.OK;
+    return EXIT.OK;
   });
 
 export const layer = Layer.mergeAll(HttpLive, WorkspaceOnGit);

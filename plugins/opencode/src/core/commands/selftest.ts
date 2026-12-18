@@ -12,7 +12,7 @@ import { WorkspaceOnGit } from "../services/Workspace.ts";
 
 const COMPANION = "opencode-companion.mjs";
 const MCP_SERVER = "mcp-server.mjs";
-const TASK_MAX_WAIT_SECONDS = "180";
+const DEFAULT_MAX_WAIT_SECONDS = "180";
 
 export const selftest = (argv: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -36,7 +36,7 @@ export const selftest = (argv: ReadonlyArray<string>) =>
       checks.push(skip("task", "setup failed"));
     } else {
       const model = options.model === undefined ? [] : ["--model", options.model];
-      const task = yield* companion(["task", "--wait", "--max-wait", TASK_MAX_WAIT_SECONDS, ...model, TASK_PROMPT]);
+      const task = yield* companion(["task", "--wait", "--max-wait", options["max-wait"] ?? DEFAULT_MAX_WAIT_SECONDS, "--name", "selftest", ...model, TASK_PROMPT]);
       checks.push(task.exitCode === 0 ? pass("task", "a tiny task finished") : fail("task", `exit ${task.exitCode}: ${task.stderr || task.stdout}`));
     }
 

@@ -26,6 +26,7 @@ export interface RemoteRequest {
   readonly request: HttpRequest;
 }
 
+export const MIN_NOTIFY_SECONDS = 30;
 const BUDGET_STOP = /^budget:/;
 const MAX_BODY = 500;
 const HEADER_SAFE = /[^\x20-\x7e]/g;
@@ -38,23 +39,32 @@ const TITLES: Readonly<Record<NotificationEvent, string>> = {
   budget: "OpenCode job hit its budget",
 };
 
-/** The event a finished job is; none for a cancelled job, which the user ended. */
+/** The event a finished job is (waiting-input counts as waiting); none for a cancelled job, which the user ended. */
 export function notificationEventOf(job: Pick<JobRecord, "status" | "stopReason">): NotificationEvent | null {
   if (job.status === "cancelled") return null;
   if (job.status === "completed") return "completed";
+  if (job.status === "waiting-input") return "waiting";
   if (job.stopReason) return BUDGET_STOP.test(job.stopReason) ? "budget" : "stopped";
   return "failed";
 }
 
+const ranSeconds = ({ createdAt, completedAt }: Pick<JobRecord, "createdAt" | "completedAt">): number | null => {
+  const started = Date.parse(createdAt ?? "");
+  const ended = Date.parse(completedAt ?? "");
+  return Number.isNaN(started) || Number.isNaN(ended) ? null : (ended - started) / 1000;
+};
+
 const clip = (text: string): string => (text.length > MAX_BODY ? `${text.slice(0, MAX_BODY - 3)}...` : text);
 
-/** The message for a finished job, or none when it is not an event the user asked for. */
+/** The message for a finished job, or none when it is not an event the user asked for or it ran under MIN_NOTIFY_SECONDS. */
 export function remoteMessage(
-  job: Pick<JobRecord, "id" | "type" | "status" | "stopReason" | "errorMessage" | "title" | "recipe" | "request" | "name">,
+  job: Pick<JobRecord, "id" | "type" | "status" | "createdAt" | "completedAt" | "stopReason" | "errorMessage" | "title" | "recipe" | "request" | "name">,
   events: ReadonlyArray<NotificationEvent>,
 ): RemoteMessage | null {
   const event = notificationEventOf(job);
   if (event === null || !events.includes(event)) return null;
+  const seconds = ranSeconds(job);
+  if (seconds !== null && seconds < MIN_NOTIFY_SECONDS) return null;
   const label = `${job.name ?? jobTitle(job) ?? job.type ?? "job"} (${job.id})`;
   const reason = event === "completed" ? null : oneLine(job.stopReason ?? job.errorMessage ?? "no details");
   return { event, title: TITLES[event], body: clip(reason ? `${label}: ${reason}` : label) };

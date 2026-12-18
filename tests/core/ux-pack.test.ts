@@ -15,7 +15,7 @@ import { CONFIG_DEFAULTS, GLOBAL_SCOPE } from "../../plugins/opencode/src/core/d
 import { buildDashboard, renderDashboardHtml } from "../../plugins/opencode/src/core/domain/dashboard.ts";
 import { openerFor, sessionUrl } from "../../plugins/opencode/src/core/domain/opener.ts";
 import {
-  notificationEventOf, remoteMessage, remoteRequests,
+  MIN_NOTIFY_SECONDS, notificationEventOf, remoteMessage, remoteRequests,
 } from "../../plugins/opencode/src/core/domain/remote-notify.ts";
 import { releaseManifestUrl, updateStatus } from "../../plugins/opencode/src/core/domain/update.ts";
 import { exitCodeOf } from "../../plugins/opencode/src/core/errors.ts";
@@ -188,11 +188,11 @@ test("update says the plugin is up to date, and works offline", async () => {
   assert.match(current.stdout.join(""), /The plugin is up to date/);
 });
 
-test("update exits 1 with the steps when the release branch cannot be read", async () => {
+test("update still exits 0 with the steps when the release branch cannot be read", async () => {
   const { layer } = makeWorld();
   const http = Layer.succeed(Http, { post: () => Effect.void, getText: () => Effect.fail(new CommandFailedError({ message: "the server answered 404" })) });
   const out = await run(update([]).pipe(Effect.provide(http)), layer);
-  assert.equal(out.value, 1);
+  assert.equal(out.value, 0);
   assert.match(out.stdout.join("\n"), /Could not check the release branch: the server answered 404\./);
 });
 
@@ -269,6 +269,13 @@ test("remoteMessage keeps only the events the user asked for, and one line of th
   assert.equal(remoteMessage(finished({ id: "x", status: "completed" }), ["completed"])?.body, "task (x)");
 });
 
+test("remoteMessage skips jobs shorter than the minimum and maps waiting-input to waiting", () => {
+  const span = (seconds: number) => ({ createdAt: "2026-01-01T00:00:00.000Z", completedAt: new Date(Date.parse("2026-01-01T00:00:00.000Z") + seconds * 1000).toISOString() });
+  assert.equal(remoteMessage(finished({ id: "q", status: "completed", ...span(2) }), ["completed"]), null);
+  assert.equal(remoteMessage(finished({ id: "l", status: "completed", ...span(MIN_NOTIFY_SECONDS) }), ["completed"])?.event, "completed");
+  assert.equal(remoteMessage(finished({ id: "w", status: "waiting-input", ...span(120) }), ["waiting"])?.event, "waiting");
+});
+
 test("remoteRequests builds one request per configured service", () => {
   const message = { event: "failed" as const, title: "OpenCode job failed \u2014 x", body: "b" };
   const requests = remoteRequests({ ntfy: "https://ntfy.sh/topic", discord: "https://discord.test/hook", slack: "https://slack.test/hook" }, message);
@@ -290,7 +297,7 @@ test("notifyRemote sends to every service even when one fails, and reports no UR
     config: { ...CONFIG_DEFAULTS, notifications: { ntfy: "https://ntfy.test/t", slack: "https://slack.test/h", events: ["completed"] } },
   });
   const out = await run(notifyRemote(finished({ id: "task-n1", status: "completed" }), WORKSPACE).pipe(Effect.provide(http)), layer);
-  assert.deepEqual(out.value, [{ target: "ntfy", ok: true }, { target: "slack", ok: false }]);
+  assert.deepEqual(out.value, [{ target: "ntfy", ok: true }, { target: "slack", ok: false, reason: "the server answered 500" }]);
   assert.deepEqual(sent.sort(), ["https://ntfy.test/t", "https://slack.test/h"]);
   const quiet = await run(notifyRemote(finished({ id: "task-n2", status: "failed" }), WORKSPACE).pipe(Effect.provide(http)), layer);
   assert.deepEqual(quiet.value, []);

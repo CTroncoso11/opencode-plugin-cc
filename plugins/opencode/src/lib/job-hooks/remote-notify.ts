@@ -4,5 +4,7 @@ import { onJobFinished } from "../tracked-jobs.ts";
 
 onJobFinished(async (job, workspace) => {
   const { notifyRemoteJob } = await import("../../core/remote-notify.ts");
-  await notifyRemoteJob(job, workspace);
+  for (const { target, ok, reason } of await notifyRemoteJob(job, workspace)) {
+    if (!ok) process.stderr.write(`Notification to ${target} failed: ${reason}\n`);
+  }
 });

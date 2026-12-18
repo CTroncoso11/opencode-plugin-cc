@@ -10,6 +10,7 @@ import { Settings, SettingsLive } from "./services/Settings.ts";
 export interface RemoteDelivery {
   readonly target: RemoteTarget;
   readonly ok: boolean;
+  readonly reason?: string;
 }
 
 /** Notify every configured service of the job's ending; a service that fails does not stop the others, and nothing fails. */
@@ -21,7 +22,10 @@ export const notifyRemote = (job: JobRecord, workspace: string): Effect.Effect<R
     const http = yield* Http;
     return yield* Effect.forEach(
       remoteRequests(notifications, message),
-      ({ target, request }) => http.post(request).pipe(Effect.match({ onFailure: () => ({ target, ok: false }), onSuccess: () => ({ target, ok: true }) })),
+      ({ target, request }) => http.post(request).pipe(Effect.match({
+        onFailure: ({ message }): RemoteDelivery => ({ target, ok: false, reason: message }),
+        onSuccess: (): RemoteDelivery => ({ target, ok: true }),
+      })),
       { concurrency: "unbounded" },
     );
   });

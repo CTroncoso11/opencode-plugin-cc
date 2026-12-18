@@ -1,6 +1,6 @@
 ---
 description: Run one live check of OpenCode setup, a tiny task, the MCP server and the hooks
-argument-hint: '[--skip-task] [--model <model>] [--json]'
+argument-hint: '[--skip-task] [--model <model>] [--max-wait <seconds>] [--json]'
 disable-model-invocation: true
 allowed-tools: Bash(sh:*)
 ---
