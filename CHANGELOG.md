@@ -1,10 +1,10 @@
 # Changelog
 
-All notable changes to this project are listed here. Entries after 3.0.0 are
+All notable changes to this project are listed here. Release entries are
 written by release-please from Conventional Commits; see
-[docs/release.md](docs/release.md).
+[docs/release.md](docs/release.md). The 3.0.0 highlights are written by hand.
 
-## 3.0.0
+## 3.0.0 highlights
 
 Version 3 adds cost control, model routing, safety, interactive jobs and
 parallel flows on top of the v2 companion. The companion is now a thin
