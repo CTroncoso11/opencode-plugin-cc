@@ -2,7 +2,7 @@
 # Start the OpenCode companion with Bun (>= 1.4) when it is on PATH, else Node (>= 22.6).
 #
 #   sh run.sh <subcommand> [args...]     runs opencode-companion.mjs
-#   sh run.sh <entry>.mjs [args...]      runs another entry point (hooks)
+#   sh run.sh <entry>.mjs [args...]      runs another entry point (hooks, mcp-server.mjs)
 #   sh run.sh script <file> [args...]    runs a code mode script (.mjs, .mts or .ts);
 #                                        it imports the API from process.env.OPENCODE_API
 #

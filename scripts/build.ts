@@ -21,6 +21,7 @@ export const ENTRY_POINTS = [
   "lib/orphan-launcher",
   "api",
   "script-runner",
+  "mcp-server",
 ] as const;
 
 const API_SOURCE = path.join(PLUGIN, "src", "api.ts");
