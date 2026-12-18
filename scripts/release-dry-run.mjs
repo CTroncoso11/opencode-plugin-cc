@@ -21,6 +21,7 @@ import { builtinModules } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import ts from "typescript";
 import { startMcpServer } from "./mcp-client.mjs";
 import { LICENSES_FILE, listFiles, unlicensedPackages } from "./third-party.mjs";
 import { isRecord, syncVersions } from "./version.mjs";
@@ -273,8 +274,7 @@ function validateBundles(pluginDir, errors) {
   for (const name of listFiles(dist).filter((file) => file.endsWith(".mjs"))) {
     const file = path.join(dist, name);
     const code = fs.readFileSync(file, "utf8");
-    for (const match of code.matchAll(/(?<![\w$."'])(?:from|import)\s*\(?\s*["']([\w@./:-]+)["']/g)) {
-      const specifier = match[1] ?? "";
+    for (const { fileName: specifier } of ts.preProcessFile(code, true, true).importedFiles) {
       if (specifier.startsWith("node:") || BUILTINS.has(specifier)) continue;
       if (specifier.startsWith(".") && fs.existsSync(path.resolve(path.dirname(file), specifier))) continue;
       errors.push(`dist/${name} imports "${specifier}", which a release without node_modules cannot load.`);

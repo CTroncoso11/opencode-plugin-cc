@@ -22,7 +22,8 @@ const fetchJson: HttpGet = async (url, signal) => {
 /** A LocalServers on an HTTP reader; each probe is cut off after the timeout. */
 export const makeLocalServers = (get: HttpGet, timeoutMs: number = LOCAL_PROBE_TIMEOUT_MS) => {
   const probe = (candidate: LocalCandidate): Effect.Effect<LocalServer | null> =>
-    Effect.tryPromise((signal) => get(`${candidate.baseUrl}/models`, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]))).pipe(
+    Effect.tryPromise((signal) => get(`${candidate.baseUrl}/models`, signal)).pipe(
+      Effect.timeout(timeoutMs),
       Effect.flatMap(decode),
       Effect.map((list): LocalServer | null => ({ ...candidate, models: list.data.map((model) => model.id) })),
       Effect.catch(() => Effect.succeed(null)),
