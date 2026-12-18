@@ -121,4 +121,4 @@ Only when the prompt has `--json`. After the last `run` or `wait-and-result` cal
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" agent-result <task-id> --cwd "<target folder>"
 ```
 
-The stdout is one JSON object (`schemaVersion`, `jobId`, `ok`, `status`, `summary`, `files`, `costUSD`, `verify`, `worktree`, `waiting` and more; see docs/next/integrations.md). Return it verbatim, with no text around it. If the job is still running (exit 2 after the last round) or the call fails, return `{"schemaVersion":1,"ok":false,"status":"running","jobId":"<task-id>"}` or `{"schemaVersion":1,"ok":false,"status":"unknown","error":"<the stderr line>"}`.
+The stdout is one JSON object (`schemaVersion`, `jobId`, `ok`, `status`, `summary`, `files`, `costUSD`, `verify`, `worktree`, `waiting` and more; see docs/v3-contract.md). Return it verbatim, with no text around it. If the job is still running (exit 2 after the last round) or the call fails, return `{"schemaVersion":1,"ok":false,"status":"running","jobId":"<task-id>"}` or `{"schemaVersion":1,"ok":false,"status":"unknown","error":"<the stderr line>"}`.

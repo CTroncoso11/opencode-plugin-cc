@@ -155,7 +155,7 @@ by key; lists and plain values replace.
 | `crossReview` | boolean | `false` |
 | `recipes` | `{ name: { prompt, model?, agent? } }`; `prompt` is required | `{}` |
 
-Settings for the next packs (see [next/README.md](next/README.md)). They are
+Settings for the packs (see [Extension points](#extension-points) and the README section "Costs, routing, control and team features"). They are
 validated and merged like the others; a pack reads them with `getConfig` (or
 `Settings.get`) and never adds keys of its own. A budget "per project" is the
 value in the workspace scope (`config --scope workspace`).
@@ -392,7 +392,7 @@ a section or a wrapper in the pack's own module; do not edit the base sections.
 
 Per-step events (step start and end, tool calls, files changed, tokens,
 timings) go to step hooks: `registerStepHook` in `src/lib/step-hooks.ts`, see
-[next/README.md](next/README.md#step-events-per-step-hooks).
+[Extension points](#extension-points).
 
 `registerJobHook({ id, onBeforePrompt?, onProgress?, onAfterRun? })` adds a
 hook, or replaces the hook with the same `id`. Hooks run in registration order
@@ -604,7 +604,7 @@ Flags (exact names):
 | `--limit` | count | how many jobs to list |
 | `--no-questions` | boolean | `task`: keep the question tool denied in a background run |
 | `--unattended` | boolean | `task`: relay nothing; questions denied, a permission request fails the job |
-| `--topic` | name | `task`: continue the session of the topic's newest finished task (sticky sessions, [next/prompt.md](next/prompt.md)) |
+| `--topic` | name | `task`: continue the session of the topic's newest finished task (sticky sessions, `sessions.stickyTtlMs`) |
 | `--redact-secrets` | boolean | `task`: redact secrets in the prompt instead of refusing it |
 | `--no-reuse` | boolean | `task`: never reuse a saved result (`cache.resultTtlMs`) |
 | `--verify-related` | boolean | `task`: with `--verify`, run only the tests the changed files affect |
@@ -686,11 +686,11 @@ Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
 
 | Function | Options (besides `CallOptions`) | Returns |
 | --- | --- | --- |
-| `task(prompt, options?)` | `TaskOptions`: `model`, `agent`, `title`, `recipe`, `files` (`--file`), `isolate`, `verify`, `verifyRetries`, `maxCost`, `maxSteps`, `maxFiles`, `maxLines`, `timeout` (seconds or a duration), `escalate` (`true` or a profile list), `planFirst`, `allowPaths` (`--allow-path`), `allowProtected`, `allowSecrets`, `unattended`, `noQuestions`, `notify`, `resumeJob`, `resumeLast`, `fresh` | `StartedJob`; the job runs in a detached worker (`task --background`) |
+| `task(prompt, options?)` | `TaskOptions`: `model`, `agent`, `title`, `recipe`, `files` (`--file`), `isolate`, `verify`, `verifyRetries`, `maxCost`, `maxSteps`, `maxFiles`, `maxLines`, `timeout` (seconds or a duration), `escalate` (`true` or a profile list), `planFirst`, `allowPaths` (`--allow-path`), `allowProtected`, `allowSecrets`, `unattended`, `noQuestions`, `notify`, `resumeJob`, `resumeLast`, `fresh`, `name`, `tags` (`--tag`), `checkpointEvery`, `stallSteps`, `topic`, `redactSecrets`, `noReuse`, `verifyRelated`, `verifyFull`, `cheapFirst`, `noCheapFirst` | `StartedJob`; the job runs in a detached worker (`task --background`) |
 | `wait(id, options?)` | `maxWait` (seconds, default 480; 0 checks once), `full` | `JobResult`; a job still running at `maxWait` comes back with `done: false`, `exitCode: 2`, `reportFile: null`; a job waiting for input at once with `waiting: true`, `exitCode: 5`, `reportFile: null` |
 | `run(prompt, options?)` | `TaskOptions` plus `maxWait`, `full` | `JobResult` (`task` then `wait`; `maxWait` counts from before the start) |
 | `status(id, options?)` | - | `JobSummary` (id or unique prefix, in any workspace, as `status <id>`) |
-| `list(options?)` | `all`, `status` (a status, `active`, `finished`, or a comma list), `title`, `limit` | `JobSummary[]`: running jobs, then finished ones, newest first |
+| `list(options?)` | `all`, `status` (a status, `active`, `finished`, or a comma list), `title`, `name`, `tags`, `limit` | `JobSummary[]`: running jobs, then finished ones, newest first |
 | `result(id?, options?)` | `full` | `JobResult` of the last attempt of an `--escalate` chain; without `id` the newest finished or waiting job; rejects with `running` while it runs |
 | `cancel(id?, options?)` | - | `CancelResult`; without `id` the only active job |
 | `apply(id, options?)` | `keep`, `entries` (fanout or best-of entry numbers) | `ApplyResult`: an isolated job's worktree, or a fanout's or best-of's completed children (`fanout apply`) |
@@ -700,6 +700,7 @@ Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
 | `fanout(tasks, options?)` | `tasks`: prompts or `{ prompt, title?, model?, agent? }`; `FanoutOptions`: the task options a child takes (not `isolate`, `resume*`, `fresh`), `base`, `setup`, `title`, `concurrency`, `apply` | `StartedParent`; the coordinator runs detached |
 | `bestOf(prompt, options)` | `models` (2 to 5), the same child options, `base`, `setup`, `title` | `StartedParent` |
 | `cost(options?)` | `days`, `since` (YYYY-MM-DD), `all` | `CostReport`, the document of `cost --json` |
+| `command(name, args?, options?)` | any subcommand of `COMMANDS` except `task-worker`, `task-resume-candidate` and `wait-and-result`; `--json` and `--cwd` go before a `--` in `args` | `CommandOutput`: `exitCode`, `data` (the parsed `--json` output, also for a non-zero exit that printed JSON; else null), `text` (stdout). It runs the companion as a child process; an exit without JSON rejects with the kind of its exit code |
 
 `JobSummary` (built from the `status --json` view): `id`, `type`, `title`,
 `status`, `phase`, `done` (completed, failed or cancelled), `waiting` (status
@@ -792,15 +793,15 @@ Layout:
 
 | Tool | Annotations | API call | Arguments (all take `cwd`) |
 | --- | --- | --- | --- |
-| `task` | `destructiveHint`, `openWorldHint` | `task`, or `run` with `maxWait` when `wait` > 0 | `prompt`, `wait` (default 0), `model`, `agent`, `title`, `isolate`, `verify` (a shell command), `maxCost`, `resume` (`last` is `resumeLast`, else `resumeJob`) |
+| `task` | `destructiveHint`, `openWorldHint` | `task`, or `run` with `maxWait` when `wait` > 0 | `prompt`, `wait` (default 0), `model`, `agent`, `title`, `name`, `tags`, `isolate`, `verify` (a shell command), `maxCost`, `resume` (`last` is `resumeLast`, else `resumeJob`), `topic`, `cheapFirst` |
 | `wait` | `readOnlyHint`, `openWorldHint` | `wait` | `id`, `wait` (default: the limit) |
-| `status` | `readOnlyHint` | `status(id)`, or `list` without `id` | `id`, `limit` (default 10) |
+| `status` | `readOnlyHint` | `status(id)`, or `list` without `id` | `id`, `name`, `tags`, `limit` (default 10) |
 | `result` | `readOnlyHint` | `result` | `id`, `full` |
 | `cancel` | `destructiveHint`, `idempotentHint` | `cancel` | `id` |
 | `apply` | `destructiveHint` | `apply`, or `pick` with `pick` | `id`, `entries`, `keep`, `pick` (a best-of candidate; not with `entries` or `keep`) |
 | `discard` | `destructiveHint` | `discard` | `id`, `entries` |
-| `review` | `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint` | `review` with `onJob` | `scope`, `base`, `focus`, `adversarial`, `model`, `wait` (default: the limit) |
-| `cost` | `readOnlyHint` | `cost` | `days`, `since` |
+| `review` | `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint` | `review` with `onJob` | `scope`, `base`, `focus`, `adversarial`, `model`, `name`, `tags`, `wait` (default: the limit) |
+| `cost` | `readOnlyHint` | `cost`, or `command("costs", ["estimate", ...])` with `estimate` | `days`, `since`, `estimate` (a task prompt) |
 
 Scope: the tools work only in the project. The project is the workspace (git
 root) of the folder the server runs in. A `cwd` outside it is a `usage` error,
@@ -861,6 +862,94 @@ launch, every tool, argument errors, a still-running job and review, a server
 that is not running) and `tests/core/live-mcp.test.ts` (live, with
 `OPENCODE_LIVE_SMOKE_DIR`). `scripts/mcp-client.mjs` is the stdio client the
 tests and the release dry run share.
+
+## Extension points
+
+Packs add files; they do not edit the core files. Paths are relative to
+`plugins/opencode/src/`.
+
+- **Step events.** `core/domain/step-events.ts` defines `StepEvent`:
+  `RunStarted`, `RunEnded`, `StepStarted`, `StepEnded` (tokens, cost),
+  `ToolCalled`, `ToolEnded`, `FilesChanged`; each has `jobId`, `sessionId`,
+  `at`. A pack file in `lib/job-hooks/` (listed in `lib/extensions.ts`) calls
+  `registerStepHook({ id, events?, onStep(event, ctx) })` from
+  `lib/step-hooks.ts`; `ctx` is the `JobContext` (`abort`, `update`, `log`).
+  A hook that throws is logged. Without a step hook the runner does not
+  subscribe. Effect code can use `stepEventStream(events, run)`.
+- **Settings.** Every pack key exists in `core/domain/config.ts` with its
+  default: `budgets`, `estimate`, `pricing`, `routing`, `sessions`, `cache`,
+  `prompt`, `codegraph`, `verify`, `stall`, `checkpoints`, `worktreePool`,
+  `notifications`, `approvalRules`, `team`, `batch`, `billing`. Read them with
+  `getConfig` or `Settings.get`; do not add keys. `billing.keys` holds
+  environment variable names only.
+- **Job lookup.** `findJobReference` / `matchJobReference` (`lib/jobs.ts`),
+  `locateJob` / `requireJob` (`core/job-lookup.ts`, `lib/cli.ts`). Labels:
+  `name` and `tags` (`lib/job-labels.ts`); filters in `lib/job-filters.ts`.
+- **Prices and tokens.** `Pricing` (`core/services/Pricing.ts`: the fresh
+  cache, the server's model list, the stale cache, then `pricing.fallback`; it
+  never starts the server) and `TokenEstimator`
+  (`core/services/TokenEstimator.ts`). Pure helpers in `core/domain/pricing.ts`
+  and `lib/tokens.ts`.
+- **Server versions.** `registerCapability({ name, minVersion, label })`
+  (`lib/capabilities.ts`) for every server API a pack starts to use;
+  `requireCapability(name)` fails with `CapabilityMissingError` (kind
+  `capability`, exit 1); `doctor` lists the gaps.
+- **Run shortcuts.** `registerRunShortcut({ id, run })` (`lib/run-shortcuts.ts`)
+  lets a pack finish a job without a session (reused results).
+- **Escalation gates.** `registerEscalationGate` (`lib/escalation-gates.ts`)
+  vetoes an escalation (the routing fallback uses it).
+- **HTTP.** `Http` (`core/services/Http.ts`) is the only `fetch`: `send`
+  returns any status (60 s timeout, errors name the host); `post` and
+  `getText` fail on a non-2xx status, time out after 10 s and never name the URL
+  (webhook URLs are secrets).
+
+## Packs: code map
+
+| Pack | Commands | Code |
+| --- | --- | --- |
+| Costs | `costs estimate\|dry-run\|budget\|report\|wizard\|batch\|billing`; `--estimate`, `--dry-run` on task, run, followup, fanout, best-of | `core/commands/costs.ts`, `core/costs/*.ts`, `core/domain/{cost-report,cost-budget,dry-run,model-wizard,batch,billing,http}.ts`, `core/services/{CostLedger,CostStore}.ts`, `lib/job-hooks/costs.ts` |
+| Routing | `route status\|explain\|stats\|local\|compare`; `--cheap-first`, `--no-cheap-first` | `core/domain/{routing,verdict,local-server}.ts`, `core/review-routing.ts`, services `RoutingStats`, `LocalServers`, `lib/job-hooks/routing.ts`, `lib/report-sections/routing.ts` |
+| Prompt | `verify-related`; `--topic`, `--redact-secrets`, `--no-reuse`, `--verify-related`, `--verify-full` | `core/{prompt-shape,result-cache,codegraph-run,codegraph-advice,queue-batch,verify-related}.ts`, `core/services/Codegraph.ts`, `core/domain/{prompt-pack,related-tests}.ts`, `lib/job-hooks/{prompt,wire}.ts` |
+| Control | `history`; `--checkpoint-every`, `--stall-steps` | `core/domain/control.ts`, `core/commands/history.ts`, `lib/job-hooks/control.ts`, `lib/report-sections/control.ts`, the ETA in `core/commands/statusline.ts` |
+| Platform | `daemon status\|stop\|serve`, `pool status\|fill\|clear` | `lib/warm-client.ts`, `core/warm.ts`, `lib/worktree-pool.ts`, `core/services/WorktreePool.ts`, `lib/win-processes.ts`, `lib/log-rotation.ts`, `core/resources.ts` |
+| Flows | `flow`, `tdd`, `fanout-split`, `judge`; `/opencode:ping-pong` (Markdown only) | `lib/yaml-lite.ts`, `core/domain/{flow,flow-flags,flow-prompts,split,judge}.ts`, `core/services/FlowHost.ts`, `core/{flow-task,flow-run,flow-options}.ts` |
+| UX | `open`, `save-recipe`, `diff`, `update`, `dashboard`, `selftest`; remote notifications | `core/commands/<name>.ts`, `core/domain/{opener,update,dashboard,selftest,remote-notify}.ts`, `core/job-patch.ts`, `core/remote-notify.ts`, `lib/job-hooks/remote-notify.ts` |
+| Policy | `policy show\|check\|export\|verify` | `lib/{approval-rules,team-config,audit-chain}.ts`, `core/domain/policy.ts`, services `TeamPolicy`, `AuditExport`, `lib/job-hooks/approval-rules.ts` |
+| Integrations | `agent-result`, `issue`, `open-pr`, `fix-ci`, `schedule` | `core/domain/{agent-result,github,schedule}.ts`, `core/services/GitHub.ts`, `core/commands/{agent-result,issue,fix-ci,open-pr,schedule}.ts` |
+
+Every pack command prints its data with `--json`; code mode reaches it with
+`command(name, args)`, and the task options are in `TaskOptions`. The MCP tools
+take `topic`, `cheapFirst` (`task`) and `estimate` (`cost`); the other pack
+commands stay CLI and code mode only, to keep the tool definitions small.
+
+`agent-result [<job>]` prints the `AgentResult` Schema
+(`core/domain/agent-result.ts`, key order in `AGENT_RESULT_KEYS`):
+`schemaVersion` (1; new keys go at the end), `jobId` (the settled attempt),
+`ok`, `status` (`completed`, `failed`, `cancelled`, `waiting`, `running`,
+`unknown`), `exitCode` (as `result`; nothing is printed for 2), `title`,
+`name`, `model`, `agent`, `tags`, `workspace`, `summary` (null while waiting),
+`error`, `files`, `diffStat`, `costUSD`, `steps`, `tokens`, `elapsedMs`,
+`verify` (`{ cmd, state, passed, attempts, retries }`), `worktree`
+(`{ path, branch, base, state }`), `waiting` (inbox items) and `reportFile`.
+
+Known limits:
+
+- The cost-limit job hook runs before the routing hook, so its pre-flight
+  estimate uses the model the command resolved; the budget watch uses the real
+  spend. `--dry-run` of a task ignores the model profile and escalation.
+- A default review (no `--focus`, not `--scope staged`) has no verdict, and a
+  review cache hit stores none. Reviews have no automatic fallback.
+- Queue batching shares one session between small queued tasks; it does not
+  merge their prompts.
+- Notifications have no `waiting` event and no minimum-duration setting
+  (`MIN_NOTIFY_SECONDS` is 30).
+- Lines written to a job log between the rotation copy and the truncate can be
+  lost.
+- `open-pr` leaves the job's isolation state `pending`, and does not re-run the
+  secret and protected-path checks on the commit.
+- `selftest` leaves its `selftest` job record behind.
+- The audit hash chain is built at export, so it proves a copy was not changed
+  after the export, not that the log was not edited before.
 
 ## Testing notes
 
