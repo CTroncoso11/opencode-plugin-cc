@@ -20,6 +20,7 @@
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.mjs tests/*.test.ts tests/core/*.test.ts tests/hardening/*/*.test.ts",
     "pretest:bun": "npm run build",
     "test:bun": "bun test --timeout 60000 --parallel=4 tests/",
+    "coverage": "node scripts/coverage.mjs",
     "bench": "npm run build && node scripts/bench-startup.mjs",
     "version:sync": "node scripts/version.mjs",
     "version:check": "node scripts/version.mjs --check",

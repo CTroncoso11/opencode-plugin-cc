@@ -44,12 +44,17 @@ const rejectIsolate: OptionValidator = (options) => {
     : `${command} already runs each task in its own git worktree; leave out --isolate.`);
 };
 
+const skipLeading = (words: number) => (validator: OptionValidator): OptionValidator =>
+  words === 0 ? validator : (options, positional, workspace) => validator(options, positional.slice(words), workspace);
+
 /**
  * A parent command's schema: its own options plus every task option (also
  * those other modules added with extendOptions), so task flags such as
- * --model, --agent, --verify or --max-cost reach each child.
+ * --model, --agent, --verify or --max-cost reach each child. The task
+ * validators read the prompt from the positional words, so `leadingWords`
+ * (the queue's action) are left out of what they see.
  */
-export function withTaskOptions(taskSchema: OptionSchema, own: OptionSchema): FullOptionSchema {
+export function withTaskOptions(taskSchema: OptionSchema, own: OptionSchema, leadingWords = 0): FullOptionSchema {
   const task = commandSchema("task", taskSchema);
   const merge = (key: OptionListKey): string[] =>
     [...new Set([...task[key].filter((name) => !TASK_OPTIONS_NOT_ACCEPTED.has(name)), ...(own[key] ?? [])])];
@@ -58,7 +63,7 @@ export function withTaskOptions(taskSchema: OptionSchema, own: OptionSchema): Fu
     booleanOptions: merge("booleanOptions"),
     listOptions: merge("listOptions"),
     optionalValueOptions: merge("optionalValueOptions"),
-    validators: [...task.validators, rejectIsolate, ...(own.validators ?? [])],
+    validators: [...task.validators.map(skipLeading(leadingWords)), rejectIsolate, ...(own.validators ?? [])],
   };
 }
 

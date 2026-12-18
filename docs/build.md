@@ -56,6 +56,7 @@ npm run lint        # ESLint; fails on any `any`. Never run it with --fix.
 npm test            # build, then the node:test suite
 npm run test:bun    # build, then the same suite under bun test
 npm run check       # version check + typecheck + lint + build + test
+npm run coverage    # the suite on the sources (not the bundles), with a line and branch report
 npm run bench       # build, then the cold-start benchmark
 npm run bench -- 40 --baseline main   # also time the build of another commit
 npm run release:dry-run -- --out <dir>   # build, check and package a release locally

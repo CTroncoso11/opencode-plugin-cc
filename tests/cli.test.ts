@@ -69,12 +69,11 @@ test("a background task run from source passes the type-stripping flag to its wo
   const run = cli(t, baseUrl, { NODE_OPTIONS: "--no-experimental-strip-types" });
   const source = path.resolve("plugins/opencode/src/opencode-companion.ts");
   const flags = ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"];
-  const started = await runCommand(process.execPath, [...flags, source, "task", "--background", "Reply with the final output"], {
-    cwd: run.dataDir, env: run.env,
-  });
+  const fromSource = (...args: string[]) => runCommand(process.execPath, [...flags, source, ...args], { cwd: run.dataDir, env: run.env });
+  const started = await fromSource("task", "--background", "Reply with the final output");
   assert.equal(started.exitCode, 0, started.stderr);
   const jobID = startedId(started.stdout);
-  const result = await run("wait-and-result", jobID, "--max-wait", "10");
+  const result = await fromSource("wait-and-result", jobID, "--max-wait", "10");
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stdout, /Final V2 output/);
 });
@@ -183,7 +182,7 @@ test("default model comes from OPENCODE_PLUGIN_MODEL, then config; bad models fa
 
 test("exit codes: usage 3, not found 4, still running 2, and cancel stops the job", async (t) => {
   const { baseUrl, calls } = await serveV2(t, { active: true });
-  const run = cli(t, baseUrl);
+  const run = cli(t, baseUrl, { OPENCODE_PROMPT_TIMEOUT_MS: "120000" });
   const typo = await run("task", "--modle", "x/y", "Hello");
   assert.equal(typo.exitCode, 3);
   assert.match(typo.stderr, /Unknown option --modle/);
