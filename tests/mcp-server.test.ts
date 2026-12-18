@@ -228,7 +228,7 @@ describe("MCP server: tools against a fake OpenCode", () => {
     let busy = true;
     const { mcp } = await setup(t, { active: () => busy }, { OPENCODE_MCP_MAX_WAIT: "1" });
     const tools = resultOf(await mcp.client.request("tools/list"));
-    assert.match(JSON.stringify(tools), /at most 1\)/);
+    assert.match(JSON.stringify(tools), /max 1\)/);
     const id = text(ok(await mcp.call("task", { prompt: "Keep going" }))["id"]);
 
     const running = await mcp.call("wait", { id, wait: 600 });
