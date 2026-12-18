@@ -5,10 +5,10 @@
 
 import { Effect, Layer, Schedule } from "effect";
 import { recordStoppedJob } from "../lib/isolation.ts";
+import { lastAttempt } from "../lib/attempts.ts";
 import { activeChildJobs, findJob, isActiveJob, type StoredJob } from "../lib/job-control.ts";
 import { recordJobOutcome } from "../lib/tracked-jobs.ts";
 import type { CompanionFailure } from "./errors.ts";
-import { isSettled, lastAttemptOf } from "./escalation.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
 import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
@@ -21,11 +21,6 @@ const COMPANION_SCRIPT_NAME = "opencode-companion.mjs";
 const DEFAULT_REASON = "Cancelled by user";
 
 type CancelServices = StateStore | OpenCode | Process | AuditLog;
-
-/** Whether a job can still be stopped: it runs, or it failed and its worker is about to start an escalation retry. */
-export function isCancelable(job: StoredJob | null | undefined): boolean {
-  return !isSettled(job);
-}
 
 const markCancelled = (workspace: string, id: string, reason: string) =>
   Effect.gen(function* () {
@@ -80,7 +75,7 @@ export const cancel = (workspace: string, job: StoredJob, reason = DEFAULT_REASO
       // A retry created while the worker was stopping belongs to the same chain.
       const next = (id: string) => {
         const current = findJob(workspace, id);
-        return current ? lastAttemptOf(workspace, current) : null;
+        return current ? lastAttempt(workspace, current) : null;
       };
       for (let late = next(job.id); late && !cancelled.includes(late.id) && isActiveJob(late); late = next(late.id)) {
         yield* markCancelled(workspace, late.id, reason);

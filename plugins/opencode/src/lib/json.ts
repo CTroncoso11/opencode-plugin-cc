@@ -7,11 +7,12 @@ export function isRecord(value: unknown): value is JsonRecord {
 export const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
+/** The value if it is a string, else undefined. */
+export const stringValue = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
 /** A string field of an unknown value, or undefined. */
 export function stringField(value: unknown, key: string): string | undefined {
-  if (!isRecord(value)) return undefined;
-  const field = value[key];
-  return typeof field === "string" ? field : undefined;
+  return isRecord(value) ? stringValue(value[key]) : undefined;
 }
 
 /** An object field of an unknown value, or undefined. */

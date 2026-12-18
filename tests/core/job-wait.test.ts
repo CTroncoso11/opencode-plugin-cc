@@ -89,55 +89,6 @@ test("the poller marks a job failed when its worker exited before it opened a se
   assert.equal(out.value?.completedAt, new Date(T0).toISOString());
 });
 
-test("runJobs starts at most `concurrency` jobs, skips jobs that are no longer pending, and waits for every one", async (t) => {
-  const workspace = workspaceFor(t);
-  const [a, b, c] = [1, 2, 3].map(() => createJobRecord(workspace, "task"));
-  const skipped = createJobRecord(workspace, "task", { status: "cancelled" });
-  assert.ok(a && b && c);
-  const started: string[] = [];
-  const settled: string[] = [];
-  const start = (id: string) => {
-    started.push(id);
-    upsertJob(workspace, { id, status: "running" });
-  };
-  const complete = (...ids: string[]) => Effect.sync(() => {
-    for (const id of ids) upsertJob(workspace, { id, status: "completed" });
-  });
-  const tick = Effect.andThen(TestClock.adjust("250 millis"), settle);
-
-  const drive = Effect.gen(function* () {
-    assert.deepEqual(started, [a.id, b.id]);
-    yield* complete(a.id);
-    yield* tick;
-    assert.deepEqual(started, [a.id, b.id, c.id]);
-    yield* complete(b.id, c.id);
-    yield* tick;
-  });
-  const program = runJobs(workspace, [a.id, skipped.id, b.id, c.id], {
-    start, concurrency: 2, onSettled: (_job, id) => void settled.push(id),
-  });
-  const out = await runAtT0(program, drive);
-  assert.deepEqual(out.value.map((job) => job?.status), ["completed", "cancelled", "completed", "completed"]);
-  assert.deepEqual([...settled].sort(), [a.id, b.id, c.id].sort());
-  assert.equal(findJob(workspace, skipped.id)?.status, "cancelled");
-});
-
-test("runJobs stops waiting when shouldStop turns true", async (t) => {
-  const workspace = workspaceFor(t);
-  const job = createJobRecord(workspace, "task");
-  let stop = false;
-  const settled: string[] = [];
-  const drive = Effect.gen(function* () {
-    stop = true;
-    yield* TestClock.adjust("250 millis");
-  });
-  const out = await runAtT0(runJobs(workspace, [job.id], {
-    start: (id) => upsertJob(workspace, { id, status: "running" }), shouldStop: () => stop, onSettled: (_job, id) => void settled.push(id),
-  }), drive);
-  assert.deepEqual(out.value.map((record) => record?.status), ["running"]);
-  assert.deepEqual(settled, []);
-});
-
 test("a JavaScript wait stopped by its run signal rejects as interrupted", async (t) => {
   const workspace = workspaceFor(t);
   const job = createJobRecord(workspace, "task", { status: "running" });
@@ -172,7 +123,10 @@ test("runJobs settles a job when the last attempt of its escalation chain does",
     yield* settle;
   });
   await runAtT0(runJobs(workspace, [first.id], {
-    start: (id) => upsertJob(workspace, { id, status: "running" }), onSettled: (last) => void settled.push(last?.id),
+    start: (id) => Effect.sync(() => upsertJob(workspace, { id, status: "running" })),
+    concurrency: 1,
+    shouldStop: Effect.succeed(false),
+    onSettled: (last) => Effect.sync(() => void settled.push(last?.id)),
   }), drive);
   assert.deepEqual(settled, [retry.id]);
 });

@@ -25,14 +25,14 @@ Migrated so far (`src/lib/`): `args`, `audit`, `auto-heal`, `change-output`,
 `file-lock`, `fs`, `git`, `git-state`, `hook-input`, `isolation`,
 `job-control`, `job-filters`, `job-hooks`, `job-wait` (loads
 `src/core/job-wait.ts` on its first wait), `jobs`, `json`, `limits`,
-`local-day`, `model-routing`, `opencode-server`, `orphan-launcher`,
+`local-day`, `model-routing`, `opencode-server`, `orphan-launcher`, `parallel`,
 `path-rules`, `plan-first`, `plugin-paths`, `process`, `progress`, `progress-text`,
-`prompt-template`, `prune`, `render`, `report-summary`, `review`,
+`prompt-template`, `prune`, `queue`, `render`, `report-summary`, `review`,
 `review-gate`, `run-signal`, `secret-scan`, `session-diff`, `session-events`,
 `state`, `task-launch`, `task-options`, `task-runner` (loads
 `src/core/task-runner.ts` on its first run), `tracked-jobs`, `usage`,
 `verify`, `version-check`, `workspace`, `worktree`; the `claude-efficiency`,
-`cost-limits`, `flows-verify` (its verify loop loads `src/core/verify.ts` once
+`cost-limits`, `flows-parallel`, `flows-verify` (its verify loop loads `src/core/verify.ts` once
 a task run has finished), `model-routing`, `review`, `runtime` and `safety`
 packs.
 
@@ -43,7 +43,8 @@ In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 `task-resume-candidate`, `cancel`, `cost` (server statistics in
 `src/core/spend.ts`), `config`, `models`, `result`, `wait-and-result`,
 `review`, `heal`, `doctor`, `prune`, `apply`, `discard` and `undo` (on
-`src/core/isolation.ts`), `approve` (plan approval in `src/core/approval.ts`), the stop gate's review run
+`src/core/isolation.ts`), `approve` (plan approval in `src/core/approval.ts`), `fanout`, `best-of` and
+`queue` (their coordination in `src/core/parallel.ts`), the stop gate's review run
 (`src/core/stop-gate.ts`, loaded by the Stop hook only when a stop needs a
 review), and the entry points `src/opencode-companion.ts`,
 `src/session-lifecycle-hook.ts`, `src/stop-review-gate-hook.ts` and
@@ -67,6 +68,7 @@ JavaScript (model routing, flows) is interrupted with its command.
 | `inbox.ts` | `WAITING_STATUS`, `FormItem`, `PermissionItem`, `InboxItem` |
 | `progress.ts` | `JobProgress`, `BackgroundJob` |
 | `audit.ts` | `AuditEntry` (what the companion writes), `AuditSpend` (what spend reports read, decoded leniently), `AuditFilter` |
+| `parallel.ts` | `ParallelEntry`, `ParallelInfo`, `ParallelKind`, `ChildRequest`, `ChildSpec`, `ApplyOutcome`, `QueueItem`, `QueueFile` |
 | `report.ts` | `ReportJob`, `ResultData`, `SectionText`, `ReportSection`, `REPORT_ORDER` |
 | `hooks.ts` | `JOB_HOOK_EVENTS`, `JobContext`, `RunResult`, `JobHook`, `JobFinishedListener` |
 | `models.ts` | `ModelEntry` (the fields of a listed model the companion uses), `ModelCost`, `ModelCatalog` |

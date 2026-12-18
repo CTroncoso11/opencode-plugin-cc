@@ -6,7 +6,7 @@ import { findJob, isActiveJob, isFinishedJob, sortNewestFirst, workspaceJobs, ty
 import { ResultOptions } from "../domain/flags.ts";
 import { WAITING_STATUS } from "../domain/inbox.ts";
 import { JobRunningError, NotFoundError, type CompanionFailure } from "../errors.ts";
-import { attemptIds, isSettled, lastAttemptOf } from "../escalation.ts";
+import { attemptIds, lastAttempt, stillRuns } from "../../lib/attempts.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { JobHealer, JobHealerLive } from "../services/JobHealer.ts";
 
@@ -20,8 +20,8 @@ const RESULT_SCHEMA = {};
 const printLatestAttempt = (workspace: string, job: StoredJob): Effect.Effect<ExitCode, CompanionFailure, JobHealer> =>
   Effect.gen(function* () {
     yield* (yield* JobHealer).heal(workspace, attemptIds(workspace, job));
-    const last = lastAttemptOf(workspace, findJob(workspace, job.id) ?? job);
-    if (last.status !== WAITING_STATUS && !isSettled(last)) {
+    const last = lastAttempt(workspace, findJob(workspace, job.id) ?? job);
+    if (last.status !== WAITING_STATUS && stillRuns(last)) {
       const state = isActiveJob(last) ? `still ${last.status}` : "failed and is starting a retry";
       const via = last.id === job.id ? "" : ` (retry of ${job.id})`;
       return yield* new JobRunningError({ message: `Job ${last.id}${via} is ${state}. Use wait-and-result ${job.id}.` });

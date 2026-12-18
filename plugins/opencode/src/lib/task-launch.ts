@@ -7,7 +7,7 @@ import path from "node:path";
 import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "./job-wait.ts";
 import { runRoutedTask } from "./model-routing.ts";
 import { commandName, printJobReport } from "./cli.ts";
-import { CompanionError, EXIT, messageOf, usageError, type ExitCode } from "./errors.ts";
+import { asExitCode, CompanionError, EXIT, messageOf, usageError, type ExitCode } from "./errors.ts";
 import { isRecord, stringField, type JsonRecord } from "./json.ts";
 import { entryArgs } from "./plugin-paths.ts";
 import { spawnOrphan } from "./process.ts";
@@ -80,7 +80,7 @@ export async function launchTask(workspace: string, job: { readonly id: string; 
     if (wait) {
       console.error(`OpenCode task started: ${job.id}`);
       const code: unknown = await awaitJobReport(workspace, job.id, wait);
-      return Object.values(EXIT).find((exit) => exit === code) ?? EXIT.FAILED;
+      return asExitCode(code);
     }
     console.log(`OpenCode task started in background: ${job.id}`);
     console.log(`Workspace: ${workspace}`);

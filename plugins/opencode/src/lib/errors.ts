@@ -21,6 +21,9 @@ export class CompanionError extends Error {
   }
 }
 
+/** An exit code reported by JavaScript; any other value is a failure. */
+export const asExitCode = (code: unknown): ExitCode => Object.values(EXIT).find((exit) => exit === code) ?? EXIT.FAILED;
+
 export function usageError(message: string): CompanionError {
   return new CompanionError(message, EXIT.USAGE);
 }

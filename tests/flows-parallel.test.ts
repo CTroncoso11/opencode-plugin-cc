@@ -1,19 +1,23 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { test, describe, it } from "node:test";
+import { test, describe, it, type TestContext } from "node:test";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { cli, serveV2 } from "./v2-fixture.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
-import { parseTasksFile, readTasks } from "../plugins/opencode/scripts/commands/fanout.mjs";
-import { candidateRefs, distinctCandidates, isFollowUp } from "../plugins/opencode/scripts/commands/best-of.mjs";
+import { field, jsonField, records, useDataDir } from "./support.ts";
+import { cli, serveV2, type CliRunner } from "./v2-fixture.mjs";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { parseTasksFile, readTasks } from "../plugins/opencode/src/core/commands/fanout.ts";
+import { candidateRefs, distinctCandidates, isFollowUp } from "../plugins/opencode/src/core/commands/best-of.ts";
 import {
-  statTotals, markOverlaps, forwardedFlags, withTaskOptions, deriveTitle, isApplicable,
-} from "../plugins/opencode/scripts/lib/parallel.mjs";
+  statTotals, markOverlaps, forwardedFlags, withTaskOptions, deriveTitle, isApplicable, readEntry, type ParallelEntry,
+} from "../plugins/opencode/src/lib/parallel.ts";
+import { decodeQueue } from "../plugins/opencode/src/lib/queue.ts";
+import { CompanionError } from "../plugins/opencode/src/lib/errors.ts";
+import type { StoredJob } from "../plugins/opencode/src/lib/job-control.ts";
 import { runVerifyCommand } from "../plugins/opencode/scripts/lib/verify.mjs";
-import { extendOptions } from "../plugins/opencode/scripts/lib/args.mjs";
+import { extendOptions } from "../plugins/opencode/src/lib/args.ts";
 
-async function gitRepo(t) {
+async function gitRepo(t: TestContext): Promise<string> {
   const dir = createTmpDir("opencode-flows");
   t.after(() => cleanupTmpDir(dir));
   for (const args of [["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "T"], ["config", "core.autocrlf", "false"]]) {
@@ -27,13 +31,29 @@ async function gitRepo(t) {
 
 // The fixture "agent" follows prompts like "write a.txt=hello" in the
 // directory the client works in (the task's worktree).
-function writingAgent(text, { directory }) {
+function writingAgent(text: string, { directory }: { readonly directory: string | undefined }): void {
   const match = /^write (\S+?)=(.*)$/.exec(text);
-  if (match && directory) fs.writeFileSync(path.join(directory, match[1]), `${match[2]}\n`);
+  if (match?.[1] && directory) fs.writeFileSync(path.join(directory, match[1]), `${match[2] ?? ""}\n`);
 }
 
-const jobId = (stdout, kind) => new RegExp(`${kind} started(?: in background)?: (\\S+)`).exec(stdout)?.[1];
-const statusOf = async (run, id) => JSON.parse((await run("status", id, "--json")).stdout).job;
+const jobId = (stdout: string, kind: string): string => new RegExp(`${kind} started(?: in background)?: (\\S+)`).exec(stdout)?.[1] ?? "";
+const statusOf = async (run: CliRunner, id: string): Promise<unknown> => jsonField((await run("status", id, "--json")).stdout, "job");
+const worktreeCount = async (repo: string): Promise<number> =>
+  (await runCommand("git", ["worktree", "list"], { cwd: repo })).stdout.trim().split("\n").length;
+
+const BLANK: ParallelEntry = {
+  n: 0, jobId: "task-x", label: "x", title: "x", model: null, status: "pending", files: [], insertions: 0, deletions: 0,
+  costUSD: null, tokens: null, durationMs: null, verify: null, overlaps: [], applied: null, conflicts: [], discarded: false,
+  error: null, worktree: null,
+};
+const entry = (fields: Partial<ParallelEntry>): ParallelEntry => ({ ...BLANK, ...fields });
+const WORKTREE = { path: "/wt", branch: "opencode/x" };
+
+/** A job record that must exist. */
+function stored(job: StoredJob | null): StoredJob {
+  assert.ok(job, "the job exists");
+  return job;
+}
 
 describe("parallel helpers", () => {
   it("reads tasks from JSON lists, objects and --- blocks", () => {
@@ -49,14 +69,14 @@ describe("parallel helpers", () => {
       { prompt: "[ui] fix the button" }, { prompt: "[api] add a route" },
     ]);
     assert.throws(() => readTasks({}), /No tasks/);
-    assert.throws(() => readTasks({ task: Array(17).fill("x") }), /At most 16/);
+    assert.throws(() => readTasks({ task: Array<string>(17).fill("x") }), /At most 16/);
   });
 
   it("checks best-of candidates", () => {
     assert.deepEqual(candidateRefs(["a/b,c/d", "fast", "a/b"]), ["a/b", "c/d", "fast"]);
     assert.throws(() => candidateRefs(["a/b"]), /2 to 5/);
     assert.throws(() => candidateRefs(["a,b,c,d,e,f"]), /2 to 5/);
-    const spec = (label, model) => ({ label, request: { model } });
+    const spec = (label: string, model: string) => ({ label, request: { model } });
     assert.throws(() => distinctCandidates([spec("cheap", "x/y"), spec("x/y", "x/y")]), /"cheap" and "x\/y" are the same model/);
     assert.equal(distinctCandidates([spec("a", "x/y"), spec("b", "x/z")]).length, 2);
     assert.equal(isFollowUp(["pick", "best-of-1", "2"], {}), true);
@@ -88,16 +108,26 @@ describe("parallel helpers", () => {
     assert.deepEqual(statTotals(" 1 file changed, 1 deletion(-)"), { insertions: 0, deletions: 1 });
     assert.deepEqual(statTotals(null), { insertions: 0, deletions: 0 });
     const entries = markOverlaps([
-      { n: 1, status: "completed", files: ["a", "b"] },
-      { n: 2, status: "completed", files: ["b"] },
-      { n: 3, status: "failed", files: ["a"] },
+      entry({ n: 1, status: "completed", files: ["a", "b"] }),
+      entry({ n: 2, status: "completed", files: ["b"] }),
+      entry({ n: 3, status: "failed", files: ["a"] }),
     ]);
     assert.deepEqual(entries.map((e) => e.overlaps), [["b"], ["b"], []]);
     assert.equal(deriveTitle("\n  Fix the parser\nmore", "x"), "Fix the parser");
     assert.equal(deriveTitle("", "fallback"), "fallback");
     assert.equal(deriveTitle("y".repeat(80), "x").length, 60);
-    assert.equal(isApplicable({ status: "completed", worktree: {}, files: ["a"] }), true);
-    assert.equal(isApplicable({ status: "completed", worktree: {}, files: ["a"], applied: true }), false);
+    assert.equal(isApplicable(entry({ status: "completed", worktree: WORKTREE, files: ["a"] })), true);
+    assert.equal(isApplicable(entry({ status: "completed", worktree: WORKTREE, files: ["a"], applied: true })), false);
+  });
+
+  it("keeps the fields it does not know when it reads entries and queue items", () => {
+    const stored = { n: 1, jobId: "task-1", status: "completed", extra: { by: "pack" }, verify: { passed: true, command: "npm test" } };
+    assert.deepEqual(field(readEntry(stored), "extra"), { by: "pack" });
+    assert.equal(field(readEntry(stored), "verify", "command"), "npm test");
+    assert.equal(readEntry({ ...stored, picked: "yes" })?.picked, undefined);
+    const queue = decodeQueue({ version: 2, runner: null, items: [{ id: "item-1", title: "One", request: {}, status: "queued", note: "kept" }] });
+    assert.equal(field(queue, "version"), 2);
+    assert.equal(field(queue.items[0], "note"), "kept");
   });
 
   it("accepts the task's own and added options, and forwards only task flags", () => {
@@ -129,8 +159,8 @@ test("fanout runs isolated tasks in parallel, reports them and applies them on r
   assert.match(started.stdout, /- \*\*Files Changed\*\*: none/);
 
   const parent = await statusOf(run, id);
-  assert.equal(parent.type, "fanout");
-  assert.equal(parent.status, "completed");
+  assert.equal(field(parent, "type"), "fanout");
+  assert.equal(field(parent, "status"), "completed");
 
   const diff = await run("fanout", "diff", id, "2", "--cwd", repo);
   assert.equal(diff.exitCode, 0, diff.stderr);
@@ -180,8 +210,8 @@ test("fanout --apply applies in order, keeps a conflicting task and does not app
   assert.equal(fs.existsSync(path.join(repo, "v.txt")), false);
 });
 
-function fanoutId(stdout) {
-  return /## Job: (fanout-\S+)/.exec(stdout)[1];
+function fanoutId(stdout: string): string {
+  return /## Job: (fanout-\S+)/.exec(stdout)?.[1] ?? "";
 }
 
 test("fanout --background runs in a detached coordinator", async (t) => {
@@ -213,7 +243,7 @@ test("fanout and best-of reject bad input before any job starts", async (t) => {
   assert.equal((await run("best-of", "--cwd", repo, "--models", "vendor/requested", "task")).exitCode, 3);
   const badModel = await run("best-of", "--cwd", repo, "--models", "vendor/requested,vendor/missing", "task");
   assert.equal(badModel.exitCode, 3);
-  assert.equal(JSON.parse((await run("status", "--json", "--all", "--cwd", repo)).stdout).recent.length, 0);
+  assert.equal(records(jsonField((await run("status", "--json", "--all", "--cwd", repo)).stdout, "recent")).length, 0);
 });
 
 test("best-of runs one task on several models and applies the picked candidate", async (t) => {
@@ -231,14 +261,14 @@ test("best-of runs one task on several models and applies the picked candidate",
   assert.match(result.stdout, /\| # \| Model \| Job \| Status \| Changes \| Verify \| Cost \| Tokens \| Duration \| Result \|/);
   assert.match(result.stdout, /\| 1 \| \S+ \| task-\S+ \| completed \| 1 file\(s\), \+1 -0 \| passed \|/);
   assert.match(result.stdout, /best-of pick best-of-/);
-  const switched = calls.filter((c) => c.path.endsWith("/model") && c.method === "POST").map((c) => c.body.model.providerID).sort();
+  const switched = calls.filter((c) => c.path.endsWith("/model") && c.method === "POST").map((c) => String(field(c.body, "model", "providerID"))).sort();
   assert.deepEqual(switched, ["cfg", "vendor"]);
 
   const picked = await run("best-of", "pick", id, "2", "--cwd", repo);
   assert.equal(picked.exitCode, 0, picked.stderr);
   assert.match(picked.stdout, /Applied candidate 2/);
   assert.equal(fs.readFileSync(path.join(repo, "answer.txt"), "utf8"), "42\n");
-  assert.equal((await runCommand("git", ["worktree", "list"], { cwd: repo })).stdout.trim().split("\n").length, 1);
+  assert.equal(await worktreeCount(repo), 1);
   const report = await run("result", id);
   assert.match(report.stdout, /\| picked \|/);
   assert.match(report.stdout, /\| discarded \|/);
@@ -246,25 +276,28 @@ test("best-of runs one task on several models and applies the picked candidate",
 });
 
 test("queue runs queued tasks one after another", async (t) => {
-  const order = [];
+  const order: string[] = [];
   const { baseUrl } = await serveV2(t, { onPrompt: (text) => order.push(text) });
   const run = cli(t, baseUrl);
   const repo = await gitRepo(t);
 
+  assert.equal((await run("queue", "remove", "item-none", "--cwd", repo)).exitCode, 4);
+  assert.ok(!fs.readdirSync(run.dataDir, { recursive: true }).some((name) => String(name).endsWith("queue.json")), "a failed remove writes no queue file");
   assert.match((await run("queue", "list", "--cwd", repo)).stdout, /empty/);
   const first = await run("queue", "add", "--cwd", repo, "--title", "First", "Reply one");
   assert.equal(first.exitCode, 0, first.stderr);
   assert.match(first.stdout, /Queued item-\S+ \(position 1\): First/);
   await run("queue", "add", "--cwd", repo, "Reply two");
   const extra = await run("queue", "add", "--cwd", repo, "Reply three");
-  const extraId = /Queued (item-\S+)/.exec(extra.stdout)[1];
+  const extraId = /Queued (item-\S+)/.exec(extra.stdout)?.[1] ?? "";
   assert.equal((await run("queue", "remove", extraId, "--cwd", repo)).exitCode, 0);
   assert.equal((await run("queue", "remove", "item-none", "--cwd", repo)).exitCode, 4);
 
-  const listed = JSON.parse((await run("queue", "list", "--json", "--cwd", repo)).stdout);
-  assert.deepEqual(listed.items.map((i) => [i.title, i.status]), [["First", "queued"], ["Reply two", "queued"]]);
-  assert.equal(listed.runner, null);
-  assert.equal("request" in listed.items[0], false, "the prompt is not listed");
+  const listed: unknown = JSON.parse((await run("queue", "list", "--json", "--cwd", repo)).stdout);
+  const listedItems = records(field(listed, "items"));
+  assert.deepEqual(listedItems.map((i) => [i["title"], i["status"]]), [["First", "queued"], ["Reply two", "queued"]]);
+  assert.equal(field(listed, "runner"), null);
+  assert.equal("request" in (listedItems[0] ?? {}), false, "the prompt is not listed");
 
   const ran = await run("queue", "run", "--wait", "--cwd", repo);
   assert.equal(ran.exitCode, 0, ran.stderr);
@@ -272,10 +305,10 @@ test("queue runs queued tasks one after another", async (t) => {
   assert.match(ran.stdout, /### Queued tasks \(2\)/);
   assert.deepEqual(order, ["Reply one", "Reply two"]);
 
-  const after = JSON.parse((await run("queue", "list", "--json", "--cwd", repo)).stdout);
-  assert.deepEqual(after.items.map((i) => i.status), ["completed", "completed"]);
-  const child = await statusOf(run, after.items[0].jobId);
-  assert.equal(child.status, "completed");
+  const after = records(jsonField((await run("queue", "list", "--json", "--cwd", repo)).stdout, "items"));
+  assert.deepEqual(after.map((i) => i["status"]), ["completed", "completed"]);
+  const child = await statusOf(run, String(after[0]?.["jobId"]));
+  assert.equal(field(child, "status"), "completed");
   assert.match((await run("queue", "run", "--cwd", repo)).stdout, /Nothing is queued/);
   assert.match((await run("queue", "clear", "--cwd", repo)).stdout, /Removed 2 item/);
   assert.equal((await run("queue", "frobnicate", "--cwd", repo)).exitCode, 3);
@@ -288,27 +321,20 @@ test("queue run starts a detached runner", async (t) => {
   await run("queue", "add", "--cwd", repo, "Reply one");
   const started = await run("queue", "run", "--cwd", repo);
   assert.equal(started.exitCode, 0, started.stderr);
-  const id = /queue runner started in background: (\S+)/.exec(started.stdout)[1];
+  const id = /queue runner started in background: (\S+)/.exec(started.stdout)?.[1] ?? "";
   const waited = await run("wait-and-result", id, "--max-wait", "60");
   assert.equal(waited.exitCode, 0, waited.stderr);
   assert.match(waited.stdout, /Ran 1 queued task/);
 });
 
 test("cancel also cancels the active jobs a parent started; the poller fails a job whose worker died", async (t) => {
-  const data = createTmpDir("opencode-cancel");
+  useDataDir(t, createTmpDir("opencode-cancel"));
   const workspace = createTmpDir("cancel-ws");
-  const saved = process.env.OPENCODE_COMPANION_DATA;
-  process.env.OPENCODE_COMPANION_DATA = data;
-  t.after(() => {
-    if (saved === undefined) delete process.env.OPENCODE_COMPANION_DATA;
-    else process.env.OPENCODE_COMPANION_DATA = saved;
-    cleanupTmpDir(data);
-    cleanupTmpDir(workspace);
-  });
-  const { createJobRecord } = await import("../plugins/opencode/scripts/lib/tracked-jobs.mjs");
-  const { findJob } = await import("../plugins/opencode/scripts/lib/job-control.mjs");
-  const { upsertJob } = await import("../plugins/opencode/scripts/lib/state.mjs");
-  const { cancelJob } = await import("../plugins/opencode/scripts/lib/job-cancel.mjs");
+  t.after(() => cleanupTmpDir(workspace));
+  const { createJobRecord } = await import("../plugins/opencode/src/lib/tracked-jobs.ts");
+  const { findJob } = await import("../plugins/opencode/src/lib/job-control.ts");
+  const { upsertJob } = await import("../plugins/opencode/src/lib/state.ts");
+  const { cancelJob } = await import("../plugins/opencode/src/core/job-cancel.ts");
   const { jobPoller } = await import("../plugins/opencode/scripts/lib/job-wait.mjs");
 
   const parent = createJobRecord(workspace, "fanout", { status: "running" });
@@ -316,17 +342,17 @@ test("cancel also cancels the active jobs a parent started; the poller fails a j
   const grandchild = createJobRecord(workspace, "task", { status: "queued", parentJobId: child.id });
   const done = createJobRecord(workspace, "task", { status: "completed", parentJobId: parent.id });
   const other = createJobRecord(workspace, "task", { status: "running" });
-  assert.deepEqual(await cancelJob(workspace, findJob(workspace, parent.id)), [parent.id, child.id, grandchild.id]);
-  assert.equal(findJob(workspace, child.id).status, "cancelled");
-  assert.match(findJob(workspace, child.id).errorMessage, /Parent job fanout-/);
-  assert.equal(findJob(workspace, done.id).status, "completed");
-  assert.equal(findJob(workspace, other.id).status, "running");
+  assert.deepEqual(await cancelJob(workspace, stored(findJob(workspace, parent.id))), [parent.id, child.id, grandchild.id]);
+  assert.equal(findJob(workspace, child.id)?.status, "cancelled");
+  assert.match(findJob(workspace, child.id)?.errorMessage ?? "", /Parent job fanout-/);
+  assert.equal(findJob(workspace, done.id)?.status, "completed");
+  assert.equal(findJob(workspace, other.id)?.status, "running");
 
   const exited = await runCommand(process.execPath, ["-e", "console.log(process.pid)"]);
   upsertJob(workspace, { id: other.id, pid: Number(exited.stdout.trim()) });
-  const polled = await jobPoller(workspace)(other.id);
-  assert.equal(polled.status, "failed");
-  assert.match(polled.errorMessage, /worker exited/);
+  const polled: unknown = await jobPoller(workspace)(other.id);
+  assert.equal(field(polled, "status"), "failed");
+  assert.match(String(field(polled, "errorMessage")), /worker exited/);
 });
 
 test("a foreground fanout stops waiting at --max-wait; cancel keeps the report and the worktrees true", async (t) => {
@@ -337,12 +363,12 @@ test("a foreground fanout stops waiting at --max-wait; cancel keeps the report a
   const started = await run("fanout", "--cwd", repo, "--task", "first", "--task", "second", "--max-wait", "2");
   assert.equal(started.exitCode, 2, started.stderr);
   const id = jobId(started.stdout, "fanout");
-  const waiting = JSON.parse(started.stdout.trim().split("\n").pop());
-  assert.equal(waiting.status, "running");
-  assert.match(waiting.next, new RegExp(`wait-and-result ${id} --cwd`));
-  assert.equal((await statusOf(run, id)).status, "running", "the coordinator runs on after the foreground wait");
+  const waiting: unknown = JSON.parse(started.stdout.trim().split("\n").pop() ?? "");
+  assert.equal(field(waiting, "status"), "running");
+  assert.match(String(field(waiting, "next")), new RegExp(`wait-and-result ${id} --cwd`));
+  assert.equal(field(await statusOf(run, id), "status"), "running", "the coordinator runs on after the foreground wait");
 
-  assert.deepEqual((await statusOf(run, id)).filesChanged, { files: [], stat: null }, "nothing is applied yet");
+  assert.deepEqual(field(await statusOf(run, id), "filesChanged"), { files: [], stat: null }, "nothing is applied yet");
 
   const cancelled = await run("cancel", id);
   assert.equal(cancelled.exitCode, 0, cancelled.stderr);
@@ -357,7 +383,7 @@ test("a foreground fanout stops waiting at --max-wait; cancel keeps the report a
   const discarded = await run("fanout", "discard", id, "--cwd", repo);
   assert.equal(discarded.exitCode, 0, discarded.stderr);
   assert.match(discarded.stdout, /Discarded task 1, task 2/);
-  assert.equal((await runCommand("git", ["worktree", "list"], { cwd: repo })).stdout.trim().split("\n").length, 1);
+  assert.equal(await worktreeCount(repo), 1);
   assert.equal((await runCommand("git", ["branch", "--list", "opencode/*"], { cwd: repo })).stdout.trim(), "");
 });
 
@@ -383,30 +409,22 @@ test("--setup prepares each worktree before its task; a failed setup fails the t
 });
 
 test("follow-ups wait for running children; cancel stops them; child tasks are not resume candidates", async (t) => {
-  const data = createTmpDir("opencode-children");
+  useDataDir(t, createTmpDir("opencode-children"));
   const workspace = createTmpDir("children-ws");
-  const saved = process.env.OPENCODE_COMPANION_DATA;
-  process.env.OPENCODE_COMPANION_DATA = data;
-  t.after(() => {
-    if (saved === undefined) delete process.env.OPENCODE_COMPANION_DATA;
-    else process.env.OPENCODE_COMPANION_DATA = saved;
-    cleanupTmpDir(data);
-    cleanupTmpDir(workspace);
-  });
-  const { createJobRecord } = await import("../plugins/opencode/scripts/lib/tracked-jobs.mjs");
-  const { findJob, latestTaskSession } = await import("../plugins/opencode/scripts/lib/job-control.mjs");
-  const { loadState } = await import("../plugins/opencode/scripts/lib/state.mjs");
-  const { cancelChildJobs } = await import("../plugins/opencode/scripts/lib/job-cancel.mjs");
-  const { requireParent } = await import("../plugins/opencode/scripts/lib/parallel.mjs");
+  t.after(() => cleanupTmpDir(workspace));
+  const { createJobRecord } = await import("../plugins/opencode/src/lib/tracked-jobs.ts");
+  const { findJob, latestTaskSession, workspaceJobs } = await import("../plugins/opencode/src/lib/job-control.ts");
+  const { cancelChildJobs } = await import("../plugins/opencode/src/core/job-cancel.ts");
+  const { requireParent } = await import("../plugins/opencode/src/lib/parallel.ts");
 
   const own = createJobRecord(workspace, "task", { status: "completed", opencodeSessionId: "ses_own" });
   const parent = createJobRecord(workspace, "fanout", { status: "failed" });
   const child = createJobRecord(workspace, "task", { status: "running", parentJobId: parent.id, opencodeSessionId: "ses_child" });
-  assert.throws(() => requireParent(parent.id, workspace, "fanout"), (err) => err.exitCode === 2 && err.message.includes(child.id));
-  assert.equal(latestTaskSession(loadState(workspace).jobs, undefined)?.id, own.id);
+  assert.throws(() => requireParent(parent.id, workspace, "fanout"), (err) => err instanceof CompanionError && err.exitCode === 2 && err.message.includes(child.id));
+  assert.equal(latestTaskSession(workspaceJobs(workspace), undefined)?.id, own.id);
 
   assert.deepEqual(await cancelChildJobs(workspace, parent.id), [child.id]);
-  assert.equal(findJob(workspace, child.id).status, "cancelled");
+  assert.equal(findJob(workspace, child.id)?.status, "cancelled");
   assert.equal(requireParent(parent.id, workspace, "fanout").job.id, parent.id);
 });
 

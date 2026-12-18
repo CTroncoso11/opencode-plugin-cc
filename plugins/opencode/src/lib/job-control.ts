@@ -75,6 +75,11 @@ export function readJob(job: JobData): StoredJob {
   return hasTypedFields(copy) ? copy : { id: job.id };
 }
 
+/** A job record read from unknown data; null when it has no id. */
+export function toStoredJob(value: unknown): StoredJob | null {
+  return isRecord(value) && typeof value["id"] === "string" ? readJob({ ...value, id: value["id"] }) : null;
+}
+
 /** The stored jobs of a workspace. */
 export function workspaceJobs(workspace: string): StoredJob[] {
   return (loadState(workspace).jobs ?? []).map(readJob);

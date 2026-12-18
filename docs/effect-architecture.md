@@ -282,10 +282,16 @@ stream error (connection lost) does not fail the job; the polling side wins.
   already reads breadcrumbs of running jobs four at a time, each with a 5 s
   timeout. `setup` reads the OpenCode version and probes the service at the
   same time.
-- Fanout (v3): `Effect.forEach(variants, runJob, { concurrency: config.fanout.concurrency })`.
-  Best-of: run all, then pick with a pure ranking function; or
-  `Effect.raceAll` when the first success is enough (the others are
-  interrupted, so their scopes abort their sessions and discard their worktrees).
+- Fanout, best-of and the queue (`src/core/parallel.ts`): each child is a
+  task job run by its own detached worker; the coordinator starts them with
+  `runJobs`, an `Effect.forEach` over the children with `--concurrency` (the
+  queue: 1), each child polled on `Schedule.spaced` until it settles. The
+  work done when a child settles runs in a `FiberSet`, so the next child
+  starts at once; `runJobs` returns when that work is done. A
+  watcher of the parent's status races the children, so a cancelled parent
+  stops waiting at once. A child's worktree is acquired in a scope (kept on
+  success, discarded when recording it fails); the queue file is changed
+  under `FileLock`.
 - A global limit shared by several fanouts in one process: a `Semaphore`
   provided as a service.
 - Across processes (parallel workers): the state lock and the server; no
