@@ -4,7 +4,7 @@
 // jobs of a parent (fanout tasks, best-of candidates, queue items).
 
 import { Effect, Layer, Schedule } from "effect";
-import { recordStoppedJob } from "../../scripts/lib/isolation.mjs";
+import { recordStoppedJob } from "../lib/isolation.ts";
 import { escalationPending, latestAttempt } from "../../scripts/lib/model-routing.mjs";
 import { activeChildJobs, findJob, isActiveJob, readJob, type StoredJob } from "../lib/job-control.ts";
 import { isRecord } from "../lib/json.ts";

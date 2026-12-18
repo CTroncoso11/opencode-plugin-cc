@@ -1,7 +1,6 @@
 import { Effect, Layer } from "effect";
 import { EXIT } from "../../lib/errors.ts";
 import { commandInput } from "../cli.ts";
-import type { IsolationState } from "../domain/worktree.ts";
 import { DiscardOptions } from "../domain/flags.ts";
 import { discardIsolatedJob, finishedJob, isolatedWorktree, printChange } from "../isolation.ts";
 import { loadPacks } from "../legacy.ts";
@@ -9,11 +8,11 @@ import { StateStoreWithLock } from "../services/StateStore.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 import { WorktreeLive } from "../services/Worktree.ts";
 
-const KEPT: Readonly<Record<Exclude<IsolationState, "pending">, string>> = {
-  applied: "its changes stay applied in the workspace",
-  undone: "its applied changes were already undone",
-  discarded: "its changes were already discarded",
-};
+const KEPT: ReadonlyMap<string, string> = new Map([
+  ["applied", "its changes stay applied in the workspace"],
+  ["undone", "its applied changes were already undone"],
+  ["discarded", "its changes were already discarded"],
+]);
 
 export const discard = (argv: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -26,7 +25,7 @@ export const discard = (argv: ReadonlyArray<string>) =>
       done: (count) => `Discarded job ${job.id}'s worktree and branch ${worktree.branch} (${count} dropped).`,
       empty: state === "pending"
         ? `Discarded job ${job.id}'s worktree and branch ${worktree.branch}; it had no changes.`
-        : `Removed job ${job.id}'s leftover worktree and branch ${worktree.branch}; ${KEPT[state]}.`,
+        : `Removed job ${job.id}'s leftover worktree and branch ${worktree.branch}; ${KEPT.get(state) ?? `its state stays ${state}`}.`,
     });
     return EXIT.OK;
   });

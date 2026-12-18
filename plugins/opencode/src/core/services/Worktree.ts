@@ -24,21 +24,21 @@ export class Worktree extends Context.Service<Worktree, {
   /** Apply every change or none; conflicts fail with the files. */
   readonly apply: (repo: string, worktree: WorktreeInfo) => Effect.Effect<ApplyResult, WorktreeConflictError | GitError>;
   /** Remove the worktree and its branch; a folder still in use is the leftover. */
-  readonly discard: (repo: string, worktree: WorktreeInfo) => Effect.Effect<DiscardResult>;
+  readonly discard: (repo: string, worktree: WorktreeInfo) => Effect.Effect<DiscardResult, GitError>;
   /** Whether the worktree folder exists. */
   readonly present: (worktree: WorktreeInfo) => Effect.Effect<boolean>;
   /** Whether the worktree folder or its branch still exists. */
-  readonly exists: (repo: string, worktree: WorktreeInfo) => Effect.Effect<boolean>;
+  readonly exists: (repo: string, worktree: WorktreeInfo) => Effect.Effect<boolean, GitError>;
   /** The binary-safe patch between two commits or trees, optionally only some paths. */
   readonly patch: (repo: string, from: string, to: string, paths?: ReadonlyArray<string>) => Effect.Effect<SnapshotPatch, GitError>;
   /** Apply (or reverse) a patch to the working tree: every file or none; conflicts are reported, not failed. */
   readonly applyPatch: (repo: string, change: PatchChange, options?: ApplyPatchOptions) => Effect.Effect<ApplyResult, GitError>;
   /** Keep snapshot objects of a job reachable, so `git gc` keeps them. */
-  readonly pin: (repo: string, jobId: string, objects: SnapshotObjects) => Effect.Effect<void>;
+  readonly pin: (repo: string, jobId: string, objects: SnapshotObjects) => Effect.Effect<void, GitError>;
   /** Drop the snapshot refs of jobs. */
-  readonly unpin: (repo: string, jobIds: ReadonlyArray<string>) => Effect.Effect<void>;
+  readonly unpin: (repo: string, jobIds: ReadonlyArray<string>) => Effect.Effect<void, GitError>;
   /** The files git ignores. */
-  readonly ignored: (repo: string, files: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>>;
+  readonly ignored: (repo: string, files: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>, GitError>;
 }>()("opencode/Worktree") {}
 
 const gitError = (cause: unknown) => new GitError({ message: messageOf(cause), cause });
@@ -52,15 +52,14 @@ const apply = (repo: string, worktree: WorktreeInfo) =>
       : Effect.succeed(result)),
   );
 
-const discard = (repo: string, worktree: WorktreeInfo) =>
-  Effect.promise(() => discardJobWorktree(repo, worktree)).pipe(Effect.orElseSucceed((): DiscardResult => ({ leftover: worktree.path })));
+const discard = (repo: string, worktree: WorktreeInfo) => git(() => discardJobWorktree(repo, worktree));
 
 export const WorktreeLive = Layer.succeed(Worktree, {
   acquire: (repo, jobId, base, policy) =>
     Effect.acquireRelease(
       git(() => createJobWorktree(repo, jobId, base)),
       (worktree, exit) => {
-        if (Exit.isFailure(exit)) return Effect.asVoid(discard(repo, worktree));
+        if (Exit.isFailure(exit)) return Effect.ignore(discard(repo, worktree));
         return policy === "apply" ? Effect.ignore(apply(repo, worktree)) : Effect.void;
       },
     ),
@@ -68,10 +67,10 @@ export const WorktreeLive = Layer.succeed(Worktree, {
   apply,
   discard,
   present: (worktree) => Effect.sync(() => fs.existsSync(worktree.path)),
-  exists: (repo, worktree) => Effect.promise(() => worktreeExists(repo, worktree)),
+  exists: (repo, worktree) => git(() => worktreeExists(repo, worktree)),
   patch: (repo, from, to, paths) => git(() => snapshotPatch(repo, from, to, paths)),
   applyPatch: (repo, change, options) => git(() => applyPatch(repo, change, options)),
-  pin: (repo, jobId, objects) => Effect.promise(() => pinSnapshots(repo, jobId, objects)),
-  unpin: (repo, jobIds) => Effect.promise(() => unpinSnapshots(repo, jobIds)),
-  ignored: (repo, files) => Effect.promise(() => ignoredFiles(repo, files)),
+  pin: (repo, jobId, objects) => git(() => pinSnapshots(repo, jobId, objects)),
+  unpin: (repo, jobIds) => git(() => unpinSnapshots(repo, jobIds)),
+  ignored: (repo, files) => git(() => ignoredFiles(repo, files)),
 });

@@ -44,8 +44,3 @@ export function changeResultLines<R extends ChangeResult>(options: { readonly js
   if (result.leftover) lines.push(`The folder ${result.leftover} is still in use and was not deleted; remove it later.`);
   return lines;
 }
-
-/** Print changeResultLines on stdout. */
-export function printChangeResult<R extends ChangeResult>(options: { readonly json?: boolean | undefined }, result: R, messages: ChangeMessages): void {
-  for (const line of changeResultLines(options, result, messages)) console.log(line);
-}

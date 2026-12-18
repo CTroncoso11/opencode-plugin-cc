@@ -1,2 +1,2 @@
 // @ts-check
-export { recordStoppedJob, requireFinishedJob, sweepSnapshots, taskIsolation } from "../../src/lib/isolation.ts";
+export { requireFinishedJob, sweepSnapshots } from "../../src/lib/isolation.ts";

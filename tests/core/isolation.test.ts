@@ -126,6 +126,22 @@ test("discard drops a pending worktree's changes and its pins; after apply it re
   );
 });
 
+test("a state this plugin does not know is kept: apply and undo refuse it, discard removes only the leftover worktree", async () => {
+  const unknown = isolated({ isolation: { state: "frozen", files: ["feature.txt"] } });
+  const { layer, recorder } = worldWith([unknown]);
+  assert.deepEqual(
+    await failureOf(applyIsolatedJob(WORKSPACE, unknown, WORKTREE, false), layer),
+    { tag: "UsageError", message: "Job task-a's worktree was already frozen." },
+  );
+  assert.deepEqual(
+    await failureOf(undoJob(WORKSPACE, unknown, false), layer),
+    { tag: "UsageError", message: "Job task-a's worktree was already frozen; nothing to undo." },
+  );
+  assert.deepEqual((await run(discardIsolatedJob(WORKSPACE, unknown, WORKTREE), layer)).value, { files: [], leftover: null, state: "frozen" });
+  assert.deepEqual(recorder.states, []);
+  assert.deepEqual(recorder.unpinned, []);
+});
+
 test("discard of a worktree that is gone lists the files recorded for it", async () => {
   const job = isolated({ isolation: { state: "pending", files: ["recorded.txt"] } });
   const { layer } = makeWorld({ worktree: {} });

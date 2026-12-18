@@ -286,13 +286,13 @@ in the repository. `worktree` below is `{ path, branch, base }`.
   - the conflict-safe apply that `applyJobWorktree` uses.
 - `jobWorktreePath(repo, jobId)`, `parseApplyConflicts(stderr)`.
 
-`lib/isolation.mjs` (safety pack) is the job-level API for other packs:
+`src/lib/isolation.ts` (safety pack) is the job-level API for other packs:
 `taskIsolation(workspace, { isolate, resumeSessionId })` returns the
-`{ id, worktree }` to spread into `createJobRecord` meta;
-`applyIsolatedJob(workspace, job, { keep })`, `discardIsolatedJob(workspace, job)`
-(returns `{ files, leftover, state }`; after `apply --keep` or undo it removes
-only the leftover folder and branch) and `undoJob(workspace, job, { dryRun })`
-move or revert a job's changes. `recordStoppedJob(workspace, jobId)` saves the
+`{ id, worktree }` to spread into `createJobRecord` meta. The Effects in
+`src/core/isolation.ts`, `applyIsolatedJob(workspace, job, worktree, keep)`,
+`discardIsolatedJob(workspace, job, worktree)` (returns `{ files, leftover, state }`;
+after `apply --keep` or undo it removes only the leftover folder and branch) and
+`undoJob(workspace, job, dryRun)`, move or revert a job's changes. `recordStoppedJob(workspace, jobId)` saves the
 end state of a job stopped from outside (`cancel` calls it). They
 release the OpenCode server's hold on the worktree folder
 (`client.releaseDirectory`) before removing it, and keep

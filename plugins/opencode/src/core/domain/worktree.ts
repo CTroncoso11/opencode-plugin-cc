@@ -81,10 +81,10 @@ export interface ApplyOutcome extends ApplyResult, DiscardResult {
   readonly kept: boolean;
 }
 
-/** The outcome of `discard`; `state` is the isolation state before the call. */
+/** The outcome of `discard`; `state` is the isolation state before the call, as recorded. */
 export interface DiscardOutcome extends DiscardResult {
   readonly files: ReadonlyArray<string>;
-  readonly state: IsolationState;
+  readonly state: string;
 }
 
 /** The outcome of `undo`. */

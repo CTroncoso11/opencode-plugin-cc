@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { sessionMessages } from "../../scripts/lib/usage.mjs";
-import type { IsolationInfo, IsolationState, WorktreeInfo } from "../core/domain/worktree.ts";
+import type { IsolationInfo, WorktreeInfo } from "../core/domain/worktree.ts";
 import { healJobs } from "./auto-heal.ts";
 import { requireJob, type LocatedJob } from "./cli.ts";
 import { CompanionError, EXIT, messageOf, usageError } from "./errors.ts";
@@ -19,18 +19,18 @@ import { createJobWorktree, deleteRefs, diffJobWorktree, pinnedRefs, pinSnapshot
 /** The client calls that list a session's messages. */
 export type MessageClient = Parameters<typeof sessionMessages>[0];
 
-const ISOLATION_STATES: ReadonlyArray<string> = ["pending", "applied", "discarded", "undone"] satisfies ReadonlyArray<IsolationState>;
-const isIsolationState = (value: unknown): value is IsolationState => typeof value === "string" && ISOLATION_STATES.includes(value);
-
 const isolationRecord = (job: JobData) => (isRecord(job["isolation"]) ? job["isolation"] : null);
 
 /** The worktree of an isolated job; null when it ran in the workspace. */
 export const jobWorktree = (job: JobData): WorktreeInfo | null => readJob(job).worktree ?? null;
 
-/** Where an isolated job's changes are; a job without a recorded state is pending. */
-export function isolationState(job: JobData): IsolationState {
+/**
+ * Where an isolated job's changes are; a job without a recorded state is
+ * pending. A state this plugin does not know is kept, so nothing acts on it.
+ */
+export function isolationState(job: JobData): string {
   const state = isolationRecord(job)?.["state"];
-  return isIsolationState(state) ? state : "pending";
+  return state === undefined || state === null ? "pending" : String(state);
 }
 
 /** The files an isolated job changed, as recorded; null when nothing was recorded. */

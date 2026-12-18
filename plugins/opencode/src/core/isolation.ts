@@ -8,7 +8,7 @@ import {
   isolationFiles, isolationState, isolationTree, jobWorktree, requireFinishedJob, runStartMs, sessionChangedFiles,
 } from "../lib/isolation.ts";
 import { readJob, type StoredJob } from "../lib/job-control.ts";
-import { isRecord, isStringArray, stringField } from "../lib/json.ts";
+import { isRecord, stringField } from "../lib/json.ts";
 import type { JobData, StateData } from "../lib/state.ts";
 import type {
   ApplyOutcome, DiscardOutcome, IsolationInfo, PatchChange, SnapshotPatch, UndoResult, WorktreeInfo,
@@ -129,7 +129,7 @@ const savedPatch = (workspace: string, from: string, to: string, paths?: Readonl
 const jobChangedFiles = (workspace: string, job: StoredJob) =>
   Effect.gen(function* () {
     const edited = job["editedFiles"];
-    if (Array.isArray(edited)) return isStringArray(edited) ? edited : edited.filter((file) => typeof file === "string");
+    if (Array.isArray(edited)) return edited.filter((file): file is string => typeof file === "string");
     const sessionId = job.opencodeSessionId;
     if (!sessionId) return null;
     return yield* (yield* OpenCode).client(jobWorktree(job)?.path ?? workspace, { start: false }).pipe(
