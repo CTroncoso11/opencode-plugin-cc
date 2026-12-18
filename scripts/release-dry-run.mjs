@@ -20,7 +20,7 @@ import { builtinModules } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { LICENSES_FILE, unlicensedPackages } from "./third-party.mjs";
+import { LICENSES_FILE, listFiles, unlicensedPackages } from "./third-party.mjs";
 import { isRecord, syncVersions } from "./version.mjs";
 import { createZip, readZip } from "./zip.mjs";
 
@@ -107,7 +107,7 @@ function releaseEntries() {
 
   const dist = path.join(ROOT, PLUGIN_PREFIX, "dist");
   if (!fs.existsSync(dist)) throw new Error(`${dist} is missing. Run "npm run build" first.`);
-  for (const name of fs.readdirSync(dist).sort()) {
+  for (const name of listFiles(dist)) {
     entries.push({ name: `${PLUGIN_PREFIX}dist/${name}`, mode: 0o644, data: fs.readFileSync(path.join(dist, name)) });
   }
   entries.push({ name: ".gitattributes", mode: 0o644, data: Buffer.from("* -text\n") });
@@ -125,18 +125,6 @@ function writeTree(dir, entries) {
     fs.writeFileSync(file, entry.data);
     fs.chmodSync(file, entry.mode);
   }
-}
-
-/**
- * @param {string} dir
- * @returns {string[]} files relative to dir, POSIX separators
- */
-function listFiles(dir) {
-  return fs
-    .readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => posix(path.relative(dir, path.join(entry.parentPath, entry.name))))
-    .sort();
 }
 
 /**
@@ -200,12 +188,13 @@ function hookCommands(pluginDir, errors) {
  */
 function validateBundles(pluginDir, errors) {
   const dist = path.join(pluginDir, "dist");
-  for (const name of fs.readdirSync(dist).filter((file) => file.endsWith(".mjs"))) {
-    const code = fs.readFileSync(path.join(dist, name), "utf8");
+  for (const name of listFiles(dist).filter((file) => file.endsWith(".mjs"))) {
+    const file = path.join(dist, name);
+    const code = fs.readFileSync(file, "utf8");
     for (const match of code.matchAll(/(?<![\w$."'])(?:from|import)\s*\(?\s*["']([\w@./:-]+)["']/g)) {
       const specifier = match[1] ?? "";
       if (specifier.startsWith("node:") || BUILTINS.has(specifier)) continue;
-      if (specifier.startsWith(".") && fs.existsSync(path.resolve(dist, specifier))) continue;
+      if (specifier.startsWith(".") && fs.existsSync(path.resolve(path.dirname(file), specifier))) continue;
       errors.push(`dist/${name} imports "${specifier}", which a release without node_modules cannot load.`);
     }
   }

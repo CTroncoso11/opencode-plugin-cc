@@ -120,7 +120,7 @@ export async function serveV2(t, {
 /**
  * Run the companion CLI against a fixture server. The returned function runs
  * a command in a fresh data directory; `run.exec({ cwd, input }, ...args)`
- * runs it from another folder or with stdin.
+ * runs it from another folder or with stdin; `run.env` is its environment.
  */
 export function cli(t, baseUrl, overrides = {}) {
   const workspace = createTmpDir();
@@ -138,5 +138,5 @@ export function cli(t, baseUrl, overrides = {}) {
     ...overrides,
   };
   const exec = (opts, ...args) => runCommand(process.execPath, [script, ...args], { cwd: opts.cwd ?? workspace, env, input: opts.input });
-  return Object.assign((...args) => exec({}, ...args), { exec, dataDir: workspace });
+  return Object.assign((...args) => exec({}, ...args), { exec, dataDir: workspace, env });
 }

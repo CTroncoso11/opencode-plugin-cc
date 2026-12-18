@@ -101,6 +101,6 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     if (resolveExecutable("node", { env: { PATH: shDir } })) return t.skip("node sits next to sh");
     const out = await launch({ PATH: `${fakeBin}${path.delimiter}${shDir}`, OPENCODE_COMPANION_RUNTIME: "node" }, "status");
     assert.equal(out.exitCode, 1);
-    assert.match(out.stderr, /Node\.js 22 or later, or Bun 1\.4 or later, is required/);
+    assert.match(out.stderr, /Node\.js 22\.6 or later, or Bun 1\.4 or later, is required/);
   });
 });

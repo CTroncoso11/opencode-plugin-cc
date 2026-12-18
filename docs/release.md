@@ -142,8 +142,8 @@ It also checks that the version fields agree, that `plugin.json` and
 path and every `run.sh <entry>` in commands, skills, agents and hooks exists in
 the tree, that hooks start through `run.sh` and that `scripts/` holds nothing
 else (so `run.sh` can only run `dist/`), that `dist/THIRD_PARTY_LICENSES.txt`
-covers every package in the source maps, that the bundles import only Node.js
-built-ins, and that no `node_modules` folder is in the tree or above it. When
+covers every package in the source maps (chunks included), that the bundles
+and chunks import only Node.js built-ins and other files in `dist/`, and that no `node_modules` folder is in the tree or above it. When
 `claude` is on `PATH`, it runs `claude plugin validate` on the marketplace and
 the plugin.
 

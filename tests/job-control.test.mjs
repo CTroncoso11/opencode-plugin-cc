@@ -1,11 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  sortJobsNewestFirst,
+  sortNewestFirst,
   matchJobReference,
   resolveResultJob,
   resolveCancelableJob,
-  buildStatusSnapshot,
+  enrichJob,
 } from "../plugins/opencode/scripts/lib/job-control.mjs";
 
 describe("job-control", () => {
@@ -15,8 +15,8 @@ describe("job-control", () => {
     { id: "task-ghi", status: "failed", type: "task", updatedAt: "2026-01-01T00:30:00Z", createdAt: "2026-01-01T00:00:00Z" },
   ];
 
-  it("sortJobsNewestFirst sorts by updatedAt descending", () => {
-    const sorted = sortJobsNewestFirst(jobs);
+  it("sortNewestFirst sorts by updatedAt descending", () => {
+    const sorted = sortNewestFirst(jobs);
     assert.equal(sorted[0].id, "task-def");
     assert.equal(sorted[1].id, "review-abc");
     assert.equal(sorted[2].id, "task-ghi");
@@ -67,11 +67,10 @@ describe("job-control", () => {
     assert.equal(job, null);
   });
 
-  it("buildStatusSnapshot separates running and finished", () => {
-    const snapshot = buildStatusSnapshot(jobs, "/tmp/test");
-    assert.equal(snapshot.running.length, 1);
-    assert.equal(snapshot.running[0].id, "task-def");
-    assert.ok(snapshot.latestFinished);
-    assert.equal(snapshot.recent.length, 2);
+  it("enrichJob adds the elapsed time of a finished job", () => {
+    const enriched = enrichJob({ ...jobs[0], completedAt: "2026-01-01T00:01:05Z" }, "/tmp/test");
+    assert.equal(enriched.elapsedMs, 65_000);
+    assert.equal(enriched.elapsed, "1m 5s");
+    assert.equal(enriched.progressPreview, undefined);
   });
 });

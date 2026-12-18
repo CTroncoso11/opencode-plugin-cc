@@ -12,6 +12,7 @@
 import path from "node:path";
 import process from "node:process";
 import fs from "node:fs";
+import module from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { parseArgs, readPrompt, workspaceOption } from "./lib/args.mjs";
@@ -24,21 +25,20 @@ import {
 import { resolveWorkspace } from "./lib/workspace.mjs";
 import { snapshotWorktree, worktreeChanges } from "./lib/git.mjs";
 import {
-  loadState, updateState, upsertJob, jobDataPath, jobLogPath, stateRoot,
+  loadState, upsertJob, jobDataPath, jobLogPath, stateRoot,
   loadPluginConfig, updatePluginConfig,
 } from "./lib/state.mjs";
 import {
-  buildStatusSnapshot, resolveResultJob, resolveCancelableJob, enrichJob, locateJob,
-  isActiveJob, latestTaskSession, toJobView,
+  resolveResultJob, resolveCancelableJob, enrichJob, locateJob,
+  isActiveJob, latestTaskSession,
 } from "./lib/job-control.mjs";
 import { createJobRecord, runTrackedJob, getClaudeSessionId } from "./lib/tracked-jobs.mjs";
-import { renderStatus, renderResult, renderNativeReview, renderSetup } from "./lib/render.mjs";
+import { renderResult, renderNativeReview } from "./lib/render.mjs";
 import { readJson } from "./lib/fs.mjs";
-import { autoHealJobs, healableJobs, getSessionLastActivity } from "./lib/auto-heal.mjs";
+import { autoHealJobs, healableJobs } from "./lib/auto-heal.mjs";
 
 // The running file: the bundle in dist/, or this source file in development.
 const COMPANION_SCRIPT = import.meta.filename;
-const STATUS_SCHEMA_VERSION = 1;
 const MODEL_ENV = "OPENCODE_PLUGIN_MODEL";
 
 // ------------------------------------------------------------------
@@ -46,12 +46,12 @@ const MODEL_ENV = "OPENCODE_PLUGIN_MODEL";
 // ------------------------------------------------------------------
 
 const handlers = {
-  setup: handleSetup,
+  setup: runCoreCommand,
   review: handleReview,
   task: handleTask,
   "task-worker": handleTaskWorker,
   "task-resume-candidate": handleTaskResumeCandidate,
-  status: handleStatus,
+  status: runCoreCommand,
   result: handleResult,
   "wait-and-result": handleWaitAndResult,
   cancel: handleCancel,
@@ -67,7 +67,17 @@ async function main() {
   if (!handler) {
     throw usageError(`Unknown subcommand "${subcommand ?? ""}". Available: ${Object.keys(handlers).join(", ")}.`);
   }
-  return (await handler(subcommandArgv)) ?? EXIT.OK;
+  return (await handler(subcommandArgv, subcommand)) ?? EXIT.OK;
+}
+
+// Subcommands ported to TypeScript and Effect. The import is lazy, so the
+// other subcommands never load Effect. Node keeps the compiled code of what it
+// imports from here on in its compile cache (Bun has no such cache), which
+// saves most of the cost of compiling Effect in every process.
+async function runCoreCommand(argv, name) {
+  module.enableCompileCache?.();
+  const { runCoreCommand: run } = await import("../src/core/main.ts");
+  return run(name, argv);
 }
 
 function finish(code) {
@@ -182,63 +192,6 @@ function requireJob(ref, workspace) {
   }
   if (!located.job) throw new CompanionError(`No job found for "${ref}".`, EXIT.NOT_FOUND);
   return located;
-}
-
-async function addBreadcrumbs(jobs, workspace) {
-  await Promise.all(jobs.map(async (job) => {
-    if (!job.opencodeSessionId) return;
-    const act = await getSessionLastActivity(job.opencodeSessionId, { cwd: workspace });
-    if (!act) return;
-    const age = act.ageSec != null ? ` (${act.ageSec}s ago)` : "";
-    if (act.kind === "tool") {
-      job.breadcrumb = `running — ${act.tool}${act.command ? `: ${act.command}` : ""}${age}`;
-    } else if (act.kind === "text") {
-      job.breadcrumb = `running — "${act.text}"${age}`;
-    }
-  }));
-}
-
-// ------------------------------------------------------------------
-// Setup
-// ------------------------------------------------------------------
-
-async function handleSetup(argv) {
-  const { options, workspace } = await commandContext(argv, {
-    booleanOptions: ["json", "enable-review-gate", "disable-review-gate"],
-  });
-
-  const installed = resolveOpencodeBinary() !== null;
-  const version = installed ? await getOpencodeVersion() : null;
-
-  let serverRunning = false;
-  let providers = [];
-
-  if (installed) {
-    serverRunning = await isServerRunning();
-
-    if (serverRunning) {
-      try {
-        const client = await connect({ start: false, cwd: workspace });
-        const providerList = await client.listProviders();
-        providers = providerList.data.map((p) => p.id);
-      } catch {
-        // Server may not be fully ready
-      }
-    }
-  }
-
-  let reviewGate;
-  if (options["enable-review-gate"] || options["disable-review-gate"]) {
-    reviewGate = !!options["enable-review-gate"];
-    updateState(workspace, (state) => {
-      state.config = { ...state.config, reviewGate };
-    });
-  } else {
-    reviewGate = loadState(workspace).config?.reviewGate ?? false;
-  }
-
-  const status = { installed, version, serverRunning, providers, reviewGate };
-  console.log(options.json ? JSON.stringify(status, null, 2) : renderSetup(status));
 }
 
 // ------------------------------------------------------------------
@@ -378,8 +331,10 @@ async function handleTask(argv) {
     const logFile = jobLogPath(workspace, job.id);
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     // The worker reads the prompt from the job record, so the prompt never
-    // passes through a command line.
-    const child = spawnDetached(process.execPath, [COMPANION_SCRIPT, "task-worker", "--job-id", job.id, "--cwd", workspace], {
+    // passes through a command line. It inherits the runtime flags, such as
+    // --experimental-strip-types, which the sources need on Node before 22.18.
+    const workerArgs = [...process.execArgv, COMPANION_SCRIPT, "task-worker", "--job-id", job.id, "--cwd", workspace];
+    const child = spawnDetached(process.execPath, workerArgs, {
       cwd: workspace,
       logFile,
     });
@@ -459,60 +414,6 @@ async function handleTaskResumeCandidate(argv) {
 // ------------------------------------------------------------------
 // Status / Result / Cancel
 // ------------------------------------------------------------------
-
-async function handleStatus(argv) {
-  const { options, positional, workspace: cwdWorkspace } = await commandContext(argv, {
-    booleanOptions: ["json", "all"],
-  });
-  const wantJson = !!options.json;
-  const ref = positional[0];
-
-  if (ref) {
-    const located = locateJob(ref, cwdWorkspace);
-    if (!located.job) {
-      const error = located.ambiguous ? "ambiguous" : "not_found";
-      if (wantJson) {
-        console.log(JSON.stringify({ schemaVersion: STATUS_SCHEMA_VERSION, workspaceRoot: cwdWorkspace, job: null, error }));
-      } else {
-        console.error(`opencode-companion status: ${located.ambiguous ? `"${ref}" matches more than one job` : `no job found for "${ref}"`}.`);
-      }
-      return EXIT.NOT_FOUND;
-    }
-    const { workspace } = located;
-    await healJobs(workspace, [located.job]);
-    const job = toJobView(enrichJob(findJob(workspace, located.job.id) ?? located.job, workspace), workspace);
-    if (isActiveJob(job)) await addBreadcrumbs([job], workspace);
-    if (wantJson) {
-      console.log(JSON.stringify({ schemaVersion: STATUS_SCHEMA_VERSION, workspaceRoot: workspace, job }));
-    } else {
-      const active = isActiveJob(job);
-      console.log(renderStatus({ running: active ? [job] : [], latestFinished: active ? null : job, recent: [] }));
-    }
-    return EXIT.OK;
-  }
-
-  const workspace = cwdWorkspace;
-  await healJobs(workspace, loadState(workspace).jobs);
-  // --all shows every Claude session's jobs; otherwise only this session's.
-  const sessionFilter = options.all ? undefined : getClaudeSessionId();
-  const snapshot = buildStatusSnapshot(loadState(workspace).jobs ?? [], workspace, { sessionId: sessionFilter });
-  await addBreadcrumbs(snapshot.running, workspace);
-
-  if (wantJson) {
-    const view = (job) => toJobView(job, workspace);
-    console.log(JSON.stringify({
-      schemaVersion: STATUS_SCHEMA_VERSION,
-      workspaceRoot: workspace,
-      running: snapshot.running.map(view),
-      latestFinished: snapshot.latestFinished ? view(snapshot.latestFinished) : null,
-      recent: snapshot.recent.map(view),
-    }));
-    return EXIT.OK;
-  }
-
-  console.log(renderStatus(snapshot));
-  return EXIT.OK;
-}
 
 async function handleResult(argv) {
   const { positional, workspace: cwdWorkspace } = await commandContext(argv, {});

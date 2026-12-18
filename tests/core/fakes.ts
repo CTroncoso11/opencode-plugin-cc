@@ -1,0 +1,108 @@
+// In-memory test Layers for the Effect core: no server, files or processes.
+
+import { Effect, Fiber, Layer, Option } from "effect";
+import { TestClock, TestConsole } from "effect/testing";
+import type { Activity, StoredJob, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
+import { UsageError, type OpenCodeError } from "../../plugins/opencode/src/core/errors.ts";
+import { CompanionConfig } from "../../plugins/opencode/src/core/services/CompanionConfig.ts";
+import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts";
+import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
+import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
+import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
+import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
+
+export const WORKSPACE = "/work/repo";
+export const MISSING_DIR = "/work/missing";
+
+export interface World {
+  readonly states?: Readonly<Record<string, Partial<WorkspaceState>>>;
+  readonly logs?: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly opencodeBinary?: string;
+  readonly version?: Effect.Effect<CommandResult>;
+  readonly serverRunning?: Effect.Effect<boolean>;
+  readonly providers?: Effect.Effect<ReadonlyArray<string>, OpenCodeError>;
+  readonly lastActivity?: (sessionId: string) => Effect.Effect<Option.Option<Activity>>;
+  readonly claudeSessionId?: string;
+}
+
+export interface Recorder {
+  readonly healed: Array<{ readonly workspace: string; readonly jobIds: ReadonlyArray<string> | undefined }>;
+  readonly configs: Map<string, WorkspaceConfig>;
+}
+
+export type TestServices = CompanionConfig | JobHealer | OpenCode | Process | StateStore | Workspace;
+
+export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
+  const recorder: Recorder = { healed: [], configs: new Map() };
+  const stateOf = (workspace: string): WorkspaceState => ({
+    config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
+    jobs: world.states?.[workspace]?.jobs ?? [],
+  });
+  const logPath = (workspace: string, jobId: string) => `${workspace}/.state/jobs/${jobId}.log`;
+
+  const layer = Layer.mergeAll(
+    Layer.succeed(CompanionConfig, { claudeSessionId: world.claudeSessionId }),
+    Layer.succeed(JobHealer, {
+      heal: (workspace, jobIds) => Effect.sync(() => void recorder.healed.push({ workspace, jobIds })),
+    }),
+    Layer.succeed(OpenCode, {
+      serverRunning: world.serverRunning ?? Effect.succeed(false),
+      providers: () => world.providers ?? Effect.succeed([]),
+      lastActivity: (sessionId) => world.lastActivity?.(sessionId) ?? Effect.succeed(Option.none()),
+    }),
+    Layer.succeed(Process, {
+      which: (name) => Effect.succeed(name === "opencode" ? Option.fromUndefinedOr(world.opencodeBinary) : Option.none()),
+      run: () => world.version ?? Effect.succeed({ stdout: "opencode v2.6.3\n", stderr: "", exitCode: 0 }),
+    }),
+    Layer.succeed(StateStore, {
+      load: (workspace) => Effect.sync(() => stateOf(workspace)),
+      listWorkspaces: Effect.sync(() =>
+        Object.keys(world.states ?? {}).map((workspace) => ({ workspace, jobs: stateOf(workspace).jobs }))),
+      setReviewGate: (workspace, enabled) =>
+        Effect.sync(() => void recorder.configs.set(workspace, { ...stateOf(workspace).config, reviewGate: enabled })),
+      jobLogPath: (workspace, jobId) => Effect.succeed(logPath(workspace, jobId)),
+      readLogTail: (_workspace, jobId, lines) => Effect.succeed((world.logs?.[jobId] ?? []).slice(-lines)),
+    }),
+    Layer.succeed(Workspace, {
+      resolve: (cwd) =>
+        cwd === MISSING_DIR
+          ? Effect.fail(new UsageError({ message: `Workspace directory does not exist: ${cwd}` }))
+          : Effect.succeed(cwd ?? WORKSPACE),
+    }),
+  );
+  return { layer, recorder };
+}
+
+export interface Captured<A> {
+  readonly value: A;
+  readonly stdout: ReadonlyArray<string>;
+  readonly stderr: ReadonlyArray<string>;
+}
+
+const asLines = (entries: ReadonlyArray<unknown>) => entries.map(String);
+
+/**
+ * Run a program against test Layers, a TestConsole and a TestClock.
+ * `drive` runs beside the program, e.g. to move the TestClock forward.
+ */
+export function run<A, E>(
+  program: Effect.Effect<A, E, TestServices>,
+  layer: Layer.Layer<TestServices>,
+  drive: Effect.Effect<void> = Effect.void,
+): Promise<Captured<A>> {
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(program);
+      yield* Effect.yieldNow;
+      yield* drive;
+      const value = yield* Fiber.join(fiber);
+      return {
+        value,
+        stdout: asLines(yield* TestConsole.logLines),
+        stderr: asLines(yield* TestConsole.errorLines),
+      };
+    }).pipe(Effect.provide(Layer.mergeAll(layer, TestConsole.layer, TestClock.layer()))),
+  );
+}
+
+export const job = (fields: Partial<StoredJob> & Pick<StoredJob, "id">): StoredJob => fields;

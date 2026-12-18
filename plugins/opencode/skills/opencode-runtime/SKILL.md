@@ -11,7 +11,7 @@ Call the companion directly from the main Claude thread. OpenCode performs the i
 
 Inside a subagent or a Workflow script, do not follow this skill: use the `opencode:opencode-worker` agent (writable) or the `opencode:opencode-investigator` agent (read-only) with `--cwd <absolute folder>` in its prompt. They wrap the same companion calls.
 
-Always start the companion through the launcher, which picks Bun 1.4+ when it is installed and Node 22+ otherwise:
+Always start the companion through the launcher, which picks Bun 1.4+ when it is installed and Node 22.6+ otherwise:
 
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" <subcommand> [options]
