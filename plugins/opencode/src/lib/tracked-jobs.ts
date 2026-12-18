@@ -212,12 +212,14 @@ export async function recordOutcome(workspace: string, jobId: string, outcome: R
   const filesChanged: unknown = await jobChanges({ directory, before: before ?? null, client, sessionId, sinceMs, ...window }).catch(() => null);
   const agent = responseField(response, "agent");
   const usage: unknown = await sessionUsage(client, sessionId, sinceMs, model, Array.isArray(messages) ? messages : null);
+  const resolvedAgent = typeof agent === "string" ? agent : request.agentName ?? null;
+  const known = (value: unknown): boolean => value !== null && value !== undefined;
   upsertJob(workspace, {
     id: jobId,
-    model,
-    agent: typeof agent === "string" ? agent : request.agentName ?? null,
-    filesChanged,
-    usage,
+    ...(known(model) ? { model } : {}),
+    ...(known(resolvedAgent) ? { agent: resolvedAgent } : {}),
+    ...(known(filesChanged) ? { filesChanged } : {}),
+    ...(known(usage) ? { usage } : {}),
   });
 }
 

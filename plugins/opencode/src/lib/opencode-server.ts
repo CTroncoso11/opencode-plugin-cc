@@ -49,7 +49,7 @@ function explicitEndpoint(): Endpoint | undefined {
   };
 }
 
-const isV2 = (version: string): boolean => version.startsWith("2.");
+const isV2 = (version: string | null | undefined): boolean => typeof version === "string" && version.startsWith("2.");
 
 const endpointHeaders = (endpoint: Endpoint): Record<string, string> =>
   Service.headers(endpoint.auth ? { url: endpoint.url, auth: endpoint.auth } : { url: endpoint.url }) ?? {};
@@ -83,7 +83,7 @@ export async function ensureServer(): Promise<Endpoint> {
   const endpoint = explicitEndpoint() ?? await Service.ensure({ version: isV2, ...(command ? { command } : {}) });
   const info = await createClient(endpoint.url, { headers: endpointHeaders(endpoint) }).health();
   if (!isV2(info.version)) {
-    throw new Error(`OpenCode V2 is required (server reports ${info.version}).`);
+    throw new Error(`OpenCode V2 is required (server reports ${info.version ?? "no version"}).`);
   }
   return endpoint;
 }
@@ -436,9 +436,9 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
   const client = {
     baseUrl,
     health: () => native.server.info({ signal: AbortSignal.timeout(3_000) }),
-    createSession: ({ readOnly = false, allowShell = false, allowSubagent = false, model, ...input }: CreateSessionOptions = {}) => native.session.create({
+    createSession: ({ readOnly = false, allowShell = false, allowSubagent = false, allowQuestion = false, model, ...input }: CreateSessionOptions = {}) => native.session.create({
       ...input, location, ...(model ? { model: parseModel(model) } : {}),
-      permissions: headlessPermissions(readOnly, allowedActions({ allowShell, allowSubagent })),
+      permissions: headlessPermissions(readOnly, allowedActions({ allowShell, allowSubagent, allowQuestion })),
     }, requestOptions()),
     getSession,
     setSessionPermissions: (sessionID: string, permissions: PermissionRule[]) => native.session.update({ sessionID, permissions }, requestOptions()),
