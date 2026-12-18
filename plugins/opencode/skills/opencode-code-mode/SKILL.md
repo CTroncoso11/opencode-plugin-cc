@@ -6,6 +6,8 @@ user-invocable: false
 
 # OpenCode Code Mode
 
+For a single call (start one task, wait for it, read a result, apply or discard one worktree), use the plugin's MCP tools when they are available (`mcp__plugin_opencode_opencode__*`, see `opencode-runtime`); code mode is for flows of several jobs.
+
 Write one ES module script (`.mjs`; `.ts` works too) to a temporary file, then run it with one Bash call:
 
 ```bash

@@ -2,7 +2,7 @@
 name: opencode-runtime
 description: Delegate directly to OpenCode when the user requests it, Claude is stuck, or a substantial debugging or implementation task needs a second pass. Use the companion runtime without a Claude subagent.
 user-invocable: false
-allowed-tools: Skill Read Write AskUserQuestion Bash
+allowed-tools: Skill Read Write AskUserQuestion Bash mcp__plugin_opencode_opencode__task mcp__plugin_opencode_opencode__wait mcp__plugin_opencode_opencode__status mcp__plugin_opencode_opencode__result mcp__plugin_opencode_opencode__cancel mcp__plugin_opencode_opencode__changes mcp__plugin_opencode_opencode__review mcp__plugin_opencode_opencode__cost
 ---
 
 # OpenCode Runtime
@@ -18,6 +18,18 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" <subcommand> [options]
 ```
 
 For a flow of several jobs (parallel tasks, polling, comparing candidates, applying the best), write one script instead of many calls: see the `opencode-code-mode` skill.
+
+## MCP tools: prefer them for single calls
+
+When the plugin's MCP tools are available (`mcp__plugin_opencode_opencode__task`, `__wait`, `__status`, `__result`, `__cancel`, `__changes`, `__review`, `__cost`), use them for one step instead of a Bash call. They take the prompt as a string (no prompt file, no shell quoting) and return compact JSON instead of a long report. Use the CLI below when the tools are not available, and for everything they do not cover: `followup`, `approve`, `answer`, `undo`, fanout, best-of and queue, `setup`, `models`, `config`, `sync-rules`, `prune`, and task flags the `task` tool does not take (`--escalate`, `--recipe`, `--file`, `--plan-first`, `--allow-path`, the other limits).
+
+- Pass `cwd` (the absolute repository path) to every tool, like `--cwd`. The routing rules below apply: `model`, `agent` (`plan` for read-only work), `isolate`, `verify`, `maxCost`, `title`, and `resume` (a task id, or `last` for `--resume-last`).
+- `task` starts the job and returns its `id`; with `wait` (seconds) it also returns the result when the job ends in time. A call blocks at most a few minutes: while `done` is `false`, call `wait` with the id again. Never start the task again.
+- A result has `status`, `exitCode` (the CLI's: 0 completed, 1 failed or cancelled, 2 running, 5 waiting for input, 6 stopped by the budget), `summary` (the start of the output), `files`, `costUSD`, `worktree`, `verify`, `questions` and `next` (the tool calls that fit). Give the user the summary; when they want the full report, call `result` with `full: true` and return its `report` verbatim.
+- A `waiting-input` job lists its `questions`; ask the user, then reply with the CLI `answer` (see "Answering OpenCode").
+- A pending isolated worktree: ask the user, then call `changes` with `action: "apply"` or `"discard"`.
+- `review` runs a review and returns it (a long one comes back with `done: false`; `wait` for it). `status` without `id` lists the newest jobs; `cost` gives the spend.
+- A tool error has `error` (the kind), `exitCode`, `message` and `hint`: follow the hint; report `usage` and `not_found` errors to the user instead of guessing.
 
 Two rules for every call:
 

@@ -69,6 +69,9 @@ describe("MCP server: protocol", () => {
       assert.doesNotMatch(JSON.stringify(tool), /9007199254740991|additionalProperties/);
     }
     assert.deepEqual(field(tools[0], "inputSchema", "required"), ["prompt"]);
+    const skill = fs.readFileSync(path.join(PLUGIN, "skills", "opencode-runtime", "SKILL.md"), "utf8");
+    const allowed = /^allowed-tools: (.*)$/m.exec(skill)?.[1]?.split(" ").filter((name) => name.startsWith("mcp__")) ?? [];
+    assert.deepEqual(allowed, tools.map((tool) => `mcp__plugin_opencode_opencode__${text(tool["name"])}`), "the runtime skill allows every tool by its Claude Code name");
     const size = JSON.stringify(tools).length + text(mcp.initialized["instructions"]).length;
     assert.ok(size <= DEFINITION_BUDGET, `the tool definitions and instructions take ${size} characters, over the budget of ${DEFINITION_BUDGET}`);
   });
