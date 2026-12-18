@@ -120,6 +120,23 @@ test("a worker that outlives the kill is waited for only for a bounded time", as
   assert.deepEqual(killed, [4321]);
 });
 
+test("a session the worker records while the cancel stops it is interrupted too", async (t) => {
+  let jobId = "";
+  let workspaceOfRun = "";
+  let sessionId = "";
+  const world: ProcessWorld = {
+    onKill: () => upsertJob(workspaceOfRun, { id: jobId, opencodeSessionId: sessionId }),
+  };
+  const { workspace, server, run } = await setup(t, world);
+  workspaceOfRun = workspace;
+  sessionId = server.sessionID;
+  const job = createJobRecord(workspace, "task", { status: "running", pid: 4321 });
+  jobId = job.id;
+  await run(cancel(workspace, stored(workspace, job.id)), "500 millis");
+  assert.ok(server.calls.some((call) => call.path.endsWith("/interrupt")), "the late session was interrupted");
+  assert.equal(stored(workspace, job.id).status, "cancelled");
+});
+
 test("a retry the worker started while stopping is cancelled with its chain", async (t) => {
   let retryId = "";
   let workspaceOfRun = "";

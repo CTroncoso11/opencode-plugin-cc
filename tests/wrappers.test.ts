@@ -13,9 +13,10 @@ import { cli, serveV2 } from "./v2-fixture.mjs";
 import { awaitJobReport, layer as waitLayer, progressLine, type JobWaitServices } from "../plugins/opencode/src/core/job-wait.ts";
 import { EXIT } from "../plugins/opencode/src/lib/errors.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
-import { isolationMode, taskIsolation } from "../plugins/opencode/src/lib/isolation.ts";
+import { isolateLateWriter, isolationMode, taskIsolation } from "../plugins/opencode/src/lib/isolation.ts";
 import { formatProgressLine, progressDue, progressEnabled, PROGRESS_INTERVAL_MS } from "../plugins/opencode/src/lib/progress-text.ts";
 import { upsertJob } from "../plugins/opencode/src/lib/state.ts";
+import { findJob } from "../plugins/opencode/src/lib/job-control.ts";
 import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
 import { resolveJobWorkspace } from "../plugins/opencode/src/lib/workspace.ts";
 
@@ -166,6 +167,24 @@ describe("--isolation", () => {
     upsertJob(repo, { id: "task-first", type: "task", status: "running", agent: "build" });
     assert.deepEqual(await taskIsolation(repo, { mode: "auto", isWrite: false }), {});
     assert.deepEqual(await taskIsolation(repo, { mode: "none", isWrite: true }), {});
+  });
+
+  it("auto moves every writer but the first to a worktree when they started together", async (t) => {
+    const { repo } = await makeRepo(t);
+    const auto = { mode: "auto", isWrite: true } as const;
+    assert.deepEqual(await taskIsolation(repo, auto), {});
+    assert.deepEqual(await taskIsolation(repo, auto), {}, "both saw no writer before their records existed");
+    const second = createJobRecord(repo, "task", { agent: "build" });
+    const first = createJobRecord(repo, "task", { agent: "build" });
+    upsertJob(repo, { id: first.id, createdAt: "2026-01-01T00:00:00.000Z" });
+    upsertJob(repo, { id: second.id, createdAt: "2026-01-01T00:00:00.001Z" });
+    assert.equal(await isolateLateWriter(repo, first, auto), first, "the first one created stays in place");
+    const moved = await isolateLateWriter(repo, second, auto);
+    const stored = findJob(repo, second.id)?.worktree;
+    assert.ok(stored && fs.existsSync(stored.path), "the record names a worktree that exists");
+    assert.deepEqual(moved["worktree"], stored);
+    assert.equal(findJob(repo, first.id)?.worktree ?? null, null);
+    assert.equal(await isolateLateWriter(repo, second, { ...auto, mode: "none" }), second);
   });
 
   it("auto keeps a resumed session that ran in place where it ran", async (t) => {

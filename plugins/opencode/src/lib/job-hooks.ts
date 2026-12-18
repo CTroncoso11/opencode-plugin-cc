@@ -57,10 +57,18 @@ export interface JobContextInit {
   readonly log?: (message: string) => void;
   /** Called once, with the error, when a hook aborts the run. */
   readonly onAbort?: (error: JobAbortError) => void;
+  /** Aborts the context's signal too: the run was interrupted. */
+  readonly interrupt?: AbortSignal;
+  readonly watchTurn?: JobContext["watchTurn"];
 }
 
-export function createJobContext({ job, workspace, directory = workspace, client, sessionId, options, log = () => {}, onAbort }: JobContextInit): JobContext {
+const unwatchedTurn: JobContext["watchTurn"] = (turn, signal) => turn(signal);
+
+export function createJobContext({
+  job, workspace, directory = workspace, client, sessionId, options, log = () => {}, onAbort, interrupt, watchTurn = unwatchedTurn,
+}: JobContextInit): JobContext {
   const controller = new AbortController();
+  interrupt?.addEventListener("abort", () => controller.abort(interrupt.reason), { once: true });
   const ctx: JobContext = {
     job, workspace, directory, client, sessionId, options, log,
     prompt: options.taskText ?? "",
@@ -68,6 +76,7 @@ export function createJobContext({ job, workspace, directory = workspace, client
     promptOptions: {},
     signal: controller.signal,
     stopReason: null,
+    watchTurn,
     update(fields) {
       Object.assign(job, fields);
       upsertJob(workspace, { ...fields, id: job.id });

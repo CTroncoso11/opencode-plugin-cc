@@ -13,7 +13,6 @@ export type Limits = typeof Limits.Type;
 
 /** A watchdog stop reason starts with its kind: "budget: ...", "size: ...", "timeout: ...". */
 export const WatchdogKind = Schema.Literals(WATCHDOG_KINDS);
-export type WatchdogKind = typeof WatchdogKind.Type;
 
 export { watchdogStopKind } from "../../lib/jobs.ts";
 

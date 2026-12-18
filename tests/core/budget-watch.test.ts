@@ -11,7 +11,7 @@ import { exitCodeOf, OpenCodeError, type CompanionFailure } from "../../plugins/
 import { afterSpending, withBudgetWatch, type BudgetPlan, type BudgetWatchInput } from "../../plugins/opencode/src/core/budget-watch.ts";
 import type { Usage } from "../../plugins/opencode/src/core/domain/usage.ts";
 import type { ConnectedClient } from "../../plugins/opencode/src/lib/opencode-server.ts";
-import { jobDataPath } from "../../plugins/opencode/src/lib/state.ts";
+import { jobDataPath, upsertJob } from "../../plugins/opencode/src/lib/state.ts";
 import { EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { emptyUsage } from "../../plugins/opencode/src/lib/usage.ts";
 
@@ -99,6 +99,18 @@ test("a run that crosses the limit mid-run is aborted, keeps its partial output 
 test("the daily budget counts what the day spent before the run", async (t) => {
   const plan: BudgetPlan = { limits: {}, dailyUSD: 1, spentBeforeUSD: 0.8, reason: null };
   const { input, world } = await fixture(t, { usages: [costing(0.1), costing(0.3)] }, plan);
+  const exit = await Effect.runPromise(drive(withBudgetWatch(input, lasting(3_600_000).run), 10).pipe(Effect.provide([world.layer, TestClock.layer()])));
+  assert.match(failureOf(exit)?.message ?? "", /^budget: today's spend \$1\.10 passed the daily budget of \$1\.00/);
+});
+
+test("the daily budget counts what concurrent jobs spend while the run goes on", async (t) => {
+  const plan: BudgetPlan = { limits: {}, dailyUSD: 1, spentBeforeUSD: 0, reason: null, plannedAtMs: Date.now() };
+  const { input, world } = await fixture(t, { usages: [costing(0.1), costing(0.3)] }, plan);
+  const now = new Date().toISOString();
+  upsertJob("/sibling/workspace", { id: "task-sibling", status: "running", updatedAt: now, usage: costing(0.8) });
+  upsertJob("/sibling/workspace", { id: "fanout-parent", status: "running", parallel: {}, usage: costing(5) });
+  upsertJob("/sibling/workspace", { id: "task-audited", status: "completed", auditedAt: now, usage: costing(5) });
+  upsertJob(input.workspace, { id: input.jobId, status: "running", usage: costing(5) });
   const exit = await Effect.runPromise(drive(withBudgetWatch(input, lasting(3_600_000).run), 10).pipe(Effect.provide([world.layer, TestClock.layer()])));
   assert.match(failureOf(exit)?.message ?? "", /^budget: today's spend \$1\.10 passed the daily budget of \$1\.00/);
 });

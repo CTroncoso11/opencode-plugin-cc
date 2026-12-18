@@ -5,7 +5,7 @@
 // interrupt the prompt by winning a race against it.
 
 import { Cause, Clock, Deferred, Effect, Layer, Option, Schema } from "effect";
-import { messageOf } from "../lib/errors.ts";
+import { CompanionError, EXIT } from "../lib/errors.ts";
 import { findJob } from "../lib/job-control.ts";
 import { createJobContext, JobAbortError, listJobHooks, runAfterRunHooks, runJobHooks, type JobContext, type RunResult } from "../lib/job-hooks.ts";
 import { watchdogStopKind } from "../lib/jobs.ts";
@@ -15,12 +15,13 @@ import {
   announceFinished, cancelledBeforeFinish, completeJobIn, failTrackedJob, recordOutcome, startTrackedJob, summaryOf,
   type JobLog, type RunOutcome, type TrackedResult,
 } from "../lib/tracked-jobs.ts";
-import { planBudget, withBudgetWatch } from "./budget-watch.ts";
+import { planBudget, withBudgetWatch, type BudgetWatchInput } from "./budget-watch.ts";
 import { JobRequest } from "./domain/job.ts";
 import {
   attempt, attemptPromise, BudgetExceededError, CommandFailedError, commandFailed, defectsAsFailures, legacyErrorOf, legacyErrorOfFailure, SizeExceededError, TimeoutExceededError, type CompanionFailure,
 } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
+import { settledPromise } from "./promise.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
 import { Git, GitLive } from "./services/Git.ts";
 import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
@@ -45,9 +46,12 @@ export function abortFailure(error: JobAbortError): CompanionFailure {
   }
 }
 
+/** A hook's abort, or a budget stop of a later prompt (a verify fix-up), keeps its watchdog's tag. */
 const classify = (failure: CompanionFailure): CompanionFailure => {
   const cause: unknown = "cause" in failure ? failure.cause : undefined;
-  return cause instanceof JobAbortError ? abortFailure(cause) : failure;
+  if (cause instanceof JobAbortError) return abortFailure(cause);
+  if (cause instanceof CompanionError && cause.exitCode === EXIT.BUDGET) return new BudgetExceededError({ message: cause.message, cause });
+  return failure;
 };
 
 /**
@@ -122,6 +126,34 @@ const sessionOf = (client: CompanionClient, jobId: string, request: TaskRequest,
     return sessionId;
   });
 
+/** The budget watch of a run's session, with the limits the run has now. */
+const watchInput = (ctx: JobContext, client: CompanionClient, sinceMs: number) =>
+  planBudget(ctx.workspace, ctx.options.flags ?? {}).pipe(Effect.map((plan): BudgetWatchInput => ({
+    workspace: ctx.workspace, jobId: ctx.job.id, client, sessionId: ctx.sessionId, plan, sinceMs, log: ctx.log,
+  })));
+
+/**
+ * The context's watchTurn: a later prompt (a verify fix-up) runs under the
+ * same limits as the first one, and a stopped turn interrupts the session.
+ */
+const budgetedTurn = (getCtx: () => JobContext, client: CompanionClient, sinceMs: number) =>
+  Effect.gen(function* () {
+    const services = yield* Effect.context<OpenCode | StateStore>();
+    const opencode = yield* OpenCode;
+    const run = Effect.runPromiseExitWith(services);
+    return <A>(turn: (signal: AbortSignal) => Promise<A>, signal: AbortSignal): Promise<A> => {
+      const ctx = getCtx();
+      const sent = settledPromise(turn, commandFailed).pipe(
+        Effect.onInterrupt(() => opencode.abortSession(client, ctx.sessionId).pipe(Effect.ignore)),
+      );
+      const watched = watchInput(ctx, client, sinceMs).pipe(Effect.flatMap((input) => withBudgetWatch(input, sent)));
+      return run(watched, { signal }).then((exit) => {
+        if (exit._tag === "Success") return exit.value;
+        throw legacyErrorOf(exit.cause, INTERRUPTED);
+      });
+    };
+  });
+
 /** Send the prompt; a hook's abort interrupts it, and the admitted prompt's release interrupts the session. */
 const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.Deferred<never, CompanionFailure>, log: JobLog, sinceMs: number) =>
   Effect.gen(function* () {
@@ -139,8 +171,7 @@ const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.D
       timeoutMs: ctx.timeoutMs,
       onProgress: watched ? (snapshot) => runJobHooks("onProgress", ctx, snapshot) : undefined,
     });
-    const plan = yield* planBudget(ctx.workspace, ctx.options.flags ?? {});
-    const budgeted = withBudgetWatch({ workspace: ctx.workspace, jobId: ctx.job.id, client, sessionId: ctx.sessionId, plan, sinceMs, log: ctx.log }, prompt);
+    const budgeted = withBudgetWatch(yield* watchInput(ctx, client, sinceMs), prompt);
     return yield* budgeted.pipe(Effect.raceFirst(Deferred.await(aborted)));
   }).pipe(Effect.mapError(classify));
 
@@ -158,12 +189,16 @@ const taskBody = (workspace: string, jobId: string, request: TaskRequest, log: J
     yield* store.upsertJob(workspace, { id: jobId, opencodeSessionId: sessionId });
 
     const aborted = yield* Deferred.make<never, CompanionFailure>();
-    const ctx = createJobContext({
+    const interruption = new AbortController();
+    const sinceMs = request.resumeSessionId ? yield* Clock.currentTimeMillis : 0;
+    const watchTurn = yield* budgetedTurn(() => ctx, client, sinceMs);
+    const ctx: JobContext = createJobContext({
       job: findJob(workspace, jobId) ?? { id: jobId },
       workspace, directory, client, sessionId, options: request, log: log.log,
       onAbort: (error) => void Deferred.doneUnsafe(aborted, Effect.fail(abortFailure(error))),
+      interrupt: interruption.signal,
+      watchTurn,
     });
-    const sinceMs = request.resumeSessionId ? yield* Clock.currentTimeMillis : 0;
     const started: Started = {
       ctx,
       outcome: (response) => ({
@@ -180,7 +215,10 @@ const taskBody = (workspace: string, jobId: string, request: TaskRequest, log: J
       Effect.tapError((failure) => recordFailure(workspace, jobId, started, failure)),
     );
     const result: RunResult = { ok: true, text: extractResponseText("content" in response ? response : null), response };
-    yield* attemptPromise(() => runAfterRunHooks(ctx, result)).pipe(Effect.mapError(classify));
+    yield* settledPromise((signal) => {
+      signal.addEventListener("abort", () => interruption.abort(signal.reason), { once: true });
+      return runAfterRunHooks(ctx, result);
+    }, commandFailed).pipe(Effect.mapError(classify));
     if (!result.ok) return yield* Effect.fail(classify(commandFailed(result.error ?? new Error("A job hook failed the run."))));
     const text = result.text ?? "";
     return { rendered: text, summary: text.slice(0, 500) };

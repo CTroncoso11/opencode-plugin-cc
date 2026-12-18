@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  runCommand, resolveExecutable, buildSpawnCommand, escapeCmdArgument, spawnDetached, isProcessAlive,
+  runCommand, resolveExecutable, buildSpawnCommand, escapeCmdArgument, spawnDetached, isProcessAlive, treeWithout,
 } from "../plugins/opencode/src/lib/process.ts";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 
@@ -51,6 +51,27 @@ describe("process", () => {
     assert.deepEqual(JSON.parse(fs.readFileSync(logFile, "utf8")), TRICKY_ARGS);
     assert.equal(isProcessAlive(child.pid), false);
     assert.equal(isProcessAlive(process.pid), true);
+  });
+});
+
+describe("treeWithout", () => {
+  const rows = [
+    { pid: 10, parent: 1, created: 1 },
+    { pid: 20, parent: 10, created: 2 },
+    { pid: 30, parent: 20, created: 3 },
+    { pid: 40, parent: 10, created: 4 },
+    { pid: 50, parent: 30, created: 5 },
+    { pid: 60, parent: 10, created: 0 },
+  ];
+
+  it("lists the tree root first without the kept process and what it started", () => {
+    assert.deepEqual(treeWithout(rows, 10, 30), [10, 20, 40]);
+  });
+
+  it("is null when the kept process is not in the tree, and skips a child older than its parent (a reused pid)", () => {
+    assert.equal(treeWithout(rows, 10, 99), null);
+    assert.equal(treeWithout(rows, 10, 60), null);
+    assert.deepEqual(treeWithout(rows, 20, 50), [20, 30]);
   });
 });
 

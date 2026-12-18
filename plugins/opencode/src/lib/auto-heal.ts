@@ -14,12 +14,12 @@ import { recordAudit } from "./audit.ts";
 import { describeActivity } from "./progress.ts";
 import { messageOf } from "./errors.ts";
 import { writeJson } from "./fs.ts";
-import { isActiveJob, type StoredJob } from "./job-control.ts";
+import { findJob, isActiveJob, readJob, type StoredJob } from "./job-control.ts";
 import { requestFlags } from "./jobs.ts";
 import { isRecord } from "./json.ts";
 import { connect, createClient, type CompanionClient, type SessionResult } from "./opencode-server.ts";
 import { isProcessAlive } from "./process.ts";
-import { jobDataPath, upsertJob } from "./state.ts";
+import { jobDataPath, upsertJobWhen, type JobData } from "./state.ts";
 import { recordJobOutcome } from "./tracked-jobs.ts";
 
 /** Where to reach the service: a given endpoint (tests), else the running service. */
@@ -106,6 +106,12 @@ function failureOf(probe: Probe, job: StoredJob): string | null {
   return verifyUnfinished(job) ? UNVERIFIED_MESSAGE : null;
 }
 
+/** Write a heal only while the job is still active: a cancel or the worker's own ending that came first wins. */
+const healIfActive = (workspace: string, fields: JobData): boolean => upsertJobWhen(workspace, fields, (current) => isActiveJob(current && readJob(current)));
+
+const changedMeanwhile = (workspace: string, job: StoredJob): HealResult =>
+  ({ job: findJob(workspace, job.id) ?? job, action: "skip", reason: "the job ended meanwhile" });
+
 /**
  * Heal one job from its session's outcome. Writes the state on a transition
  * (unless `dryRun`) and returns the up-to-date job.
@@ -124,7 +130,9 @@ export async function autoHealJob(workspace: string, job: StoredJob, opts: HealO
     const errorMessage = failure;
     if (opts.dryRun) return { job, action: "would-fail", details: { errorMessage } };
     await recordJobOutcome(workspace, job, probe.client);
-    upsertJob(workspace, { id: job.id, status: "failed", errorMessage, completedAt: new Date(probe.completed).toISOString(), healed: true });
+    if (!healIfActive(workspace, { id: job.id, status: "failed", errorMessage, completedAt: new Date(probe.completed).toISOString(), healed: true })) {
+      return changedMeanwhile(workspace, job);
+    }
     await recordHealedEnd(workspace, job.id);
     recordAudit(workspace, job.id);
     return { job: { ...job, status: "failed", errorMessage, healed: true }, action: "healed-failed", details: { errorMessage } };
@@ -142,7 +150,7 @@ export async function autoHealJob(workspace: string, job: StoredJob, opts: HealO
     process.stderr.write(`auto-heal: failed to write data file for ${job.id}: ${messageOf(err)}\n`);
   }
   await recordJobOutcome(workspace, job, probe.client, probe.message ?? null);
-  upsertJob(workspace, {
+  const healed = healIfActive(workspace, {
     id: job.id,
     status: "completed",
     completedAt,
@@ -151,6 +159,7 @@ export async function autoHealJob(workspace: string, job: StoredJob, opts: HealO
     healed: true,
     finish: probe.finish,
   });
+  if (!healed) return changedMeanwhile(workspace, job);
   await recordHealedEnd(workspace, job.id);
   recordAudit(workspace, job.id);
   return {

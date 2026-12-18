@@ -280,7 +280,7 @@ describe("runVerifyCommand edge cases", () => {
     }
   });
 
-  it("kills the command and exits like the signal when the worker is told to stop", async () => {
+  it("kills the command but leaves the process to the command runtime when the worker is told to stop", async () => {
     const exits: Array<number | undefined> = [];
     const realExit = process.exit;
     process.exit = ((code?: number) => {
@@ -297,7 +297,7 @@ describe("runVerifyCommand edge cases", () => {
     } finally {
       process.exit = realExit;
     }
-    assert.deepEqual(exits, [143]);
+    assert.deepEqual(exits, []);
   });
 
   it("falls back to the platform shell when sh is not on the PATH", { skip: process.platform !== "win32" && "sh is /bin/sh here" }, (t) => {

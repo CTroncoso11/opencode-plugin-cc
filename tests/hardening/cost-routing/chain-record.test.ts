@@ -8,6 +8,7 @@ import { snapshotWorktree } from "../../../plugins/opencode/src/lib/git.ts";
 import { escalationAttempts, runRoutedTask } from "../../../plugins/opencode/src/lib/model-routing.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import { recordAudit } from "../../../plugins/opencode/src/lib/audit.ts";
+import { withRunSignal } from "../../../plugins/opencode/src/lib/run-signal.ts";
 import { upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
 import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
 import { createGitRepo } from "../../helpers.mjs";
@@ -70,6 +71,19 @@ describe("a routed task whose server cannot be reached", () => {
     assert.equal(result.jobId, attempts.at(-1)?.id);
     assert.equal(field(attempts.at(-1), "routing", "chain", "usage"), null);
     assert.equal(field(attempts.at(-1), "routing", "chain", "attempts"), 2);
+  });
+
+  it("does not escalate a run that was interrupted", async (t) => {
+    unreachableServer(t);
+    const workspace = await createGitRepo(t);
+    const job = createJobRecord(workspace, "task", { request: REQUEST, model: "vendor/cheap" });
+    upsertJob(workspace, { id: job.id, opencodeSessionId: "ses_1", routing: { profile: "cheap", source: "--model", root: job.id } });
+    const interrupted = new AbortController();
+    interrupted.abort();
+    const result = await withRunSignal(interrupted.signal, () => runRoutedTask(workspace, job.id, REQUEST));
+    assert.equal(result.ok, false);
+    assert.equal(result.jobId, job.id);
+    assert.equal(escalationAttempts(workspace, findJob(workspace, job.id)).length, 1);
   });
 });
 

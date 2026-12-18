@@ -33,6 +33,8 @@ export interface JobContext {
   stopReason: string | null;
   /** Unset; onBeforePrompt may set it to replace the completion timeout. */
   timeoutMs?: number;
+  /** Send a later prompt of the run (a verify fix-up) under the run's budget watch; `turn` gets the signal that stops it. */
+  readonly watchTurn: <A>(turn: (signal: AbortSignal) => Promise<A>, signal: AbortSignal) => Promise<A>;
   /** Stop the run; the job fails with this reason. The first reason wins. */
   readonly abort: (reason: string) => void;
   /** Save fields on the job record. */

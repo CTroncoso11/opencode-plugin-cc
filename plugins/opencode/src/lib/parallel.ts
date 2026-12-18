@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import { parseMaxWait } from "./job-wait.ts";
 import type {
-  ApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind,
+  ParallelApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind,
 } from "../core/domain/parallel.ts";
 import { commandSchema, type FullOptionSchema, type OptionSchema, type OptionValidator } from "./args.ts";
 import { commandName, requireJob, type LocatedJob } from "./cli.ts";
@@ -19,7 +19,7 @@ import { activeChildJobs, isActiveJob, type StoredJob } from "./job-control.ts";
 import { isRecord, isStringArray, numberOrNull, recordField, stringField, stringValue, type JsonRecord } from "./json.ts";
 import { createJobRecord } from "./tracked-jobs.ts";
 
-export type { ApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind };
+export type { ParallelApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind };
 
 export const FOREGROUND_WAIT_SECONDS = 570;
 
@@ -232,7 +232,7 @@ export function isApplicable(entry: ParallelEntry): boolean {
 }
 
 /** Describe an apply outcome in a few lines; `noun` is "task" or "candidate". */
-export function describeApply(outcome: ApplyOutcome, noun: string): string[] {
+export function describeApply(outcome: ParallelApplyOutcome, noun: string): string[] {
   return [
     ...outcome.applied.map((e) => `Applied ${noun} ${e.n} (${e.jobId}): ${e.files.length} file(s).${e.error ? ` ${e.error}` : ""}`),
     ...outcome.conflicted.map((e) => `Conflict in ${noun} ${e.n} (${e.jobId}): ${e.conflicts.join(", ")}. Nothing of it was written; its worktree is kept.`),

@@ -58,7 +58,7 @@ export interface ChildSpec<Request extends Readonly<Record<string, unknown>> = C
 }
 
 /** What an apply of several children did. */
-export interface ApplyOutcome {
+export interface ParallelApplyOutcome {
   readonly applied: ReadonlyArray<ParallelEntry>;
   readonly conflicted: ReadonlyArray<ParallelEntry>;
   readonly skipped: ReadonlyArray<ParallelEntry>;

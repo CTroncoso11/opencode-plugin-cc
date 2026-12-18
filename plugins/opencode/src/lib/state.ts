@@ -235,6 +235,21 @@ export function upsertJob(workspacePath: string, job: JobData): void {
   updateState(workspacePath, (state) => upsertJobIn(state, job, new Date().toISOString()));
 }
 
+/**
+ * Insert or update a job only when `when` holds for its current record
+ * (undefined when there is none), checked under the same lock as the write.
+ * Whether the job was written.
+ */
+export function upsertJobWhen(workspacePath: string, job: JobData, when: (current: JobData | undefined) => boolean): boolean {
+  let written = false;
+  updateState(workspacePath, (state) => {
+    if (!when(state.jobs?.find((j) => j.id === job.id))) return;
+    upsertJobIn(state, job, new Date().toISOString());
+    written = true;
+  });
+  return written;
+}
+
 const retainers: Array<(job: JobData) => boolean> = [];
 
 /**

@@ -117,16 +117,13 @@ export function runVerifyCommand(cmd: string, { cwd, signal, timeoutMs = VERIFY_
     }, timeoutMs);
     signal?.addEventListener("abort", killChild, { once: true });
     // The command runs in its own process group and would outlive a worker
-    // stopped by cancel (SIGTERM) or Ctrl+C.
-    const onTerminate = (name: NodeJS.Signals) => {
-      killChild();
-      process.exit(name === "SIGINT" ? 130 : 143);
-    };
-    for (const name of TERMINATING) process.once(name, onTerminate);
+    // stopped by cancel (SIGTERM) or Ctrl+C. The process itself is left to
+    // the command runtime, which interrupts the run so its finalizers run.
+    for (const name of TERMINATING) process.once(name, killChild);
     const done = (exitCode: number | null, error?: Error) => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", killChild);
-      for (const name of TERMINATING) process.removeListener(name, onTerminate);
+      for (const name of TERMINATING) process.removeListener(name, killChild);
       if (signal?.aborted) {
         reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason)));
         return;

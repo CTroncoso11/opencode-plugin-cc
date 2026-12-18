@@ -123,15 +123,15 @@ async function sendFix(ctx: JobContext, result: RunResult, cmd: string, retries:
   const onProgress = listJobHooks("onProgress").length > 0
     ? (snapshot: ProgressSnapshot) => runJobHooks("onProgress", ctx, snapshot)
     : undefined;
-  const response = await ctx.client.sendPrompt(ctx.sessionId, verifyRetryPrompt(cmd, run, { attempt, retries }), {
+  const response = await ctx.watchTurn((turnSignal) => ctx.client.sendPrompt(ctx.sessionId, verifyRetryPrompt(cmd, run, { attempt, retries }), {
     ...ctx.promptOptions,
     agent: ctx.options.agentName,
     model: retryModel(ctx),
     readOnly: !ctx.options.isWrite,
-    signal,
+    signal: turnSignal,
     timeoutMs: ctx.timeoutMs,
     onProgress,
-  });
+  }), signal);
   result.response = response;
   result.text = extractResponseText("content" in response ? response : null);
 }

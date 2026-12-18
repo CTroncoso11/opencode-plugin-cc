@@ -290,6 +290,21 @@ describe("runChildren", () => {
     const noted = first.exit.value.find((e) => e.jobId === stuck.jobId);
     assert.match(noted?.error ?? "", /Its empty worktree was not removed: cannot discard/);
   });
+
+  it("keeps a worktree whose diff fails: a failed diff is not an empty one", async (t) => {
+    const workspace = useWorkspace(t);
+    const unreadable = child(t, workspace, 1, { files: [] });
+    const parent = parentWith(workspace, "fanout", [unreadable], { status: "running" });
+    const { calls, layer } = world({ diffFails: [unreadable.worktree?.path ?? ""] });
+    const { exit } = await exec(runChildren(workspace, parent.id, { concurrency: 1, setup: null, log: silentLog() }), layer);
+    assert.ok(Exit.isSuccess(exit));
+    const kept = exit.value[0];
+    assert.deepEqual(kept?.worktree, unreadable.worktree);
+    assert.notEqual(kept?.emptyRemoved, true);
+    assert.match(kept?.error ?? "", /cannot diff/);
+    assert.deepEqual(calls.discarded, []);
+    assert.ok(findJob(workspace, unreadable.jobId)?.worktree, "the child keeps its worktree record");
+  });
 });
 
 describe("coordinateParent", () => {

@@ -57,6 +57,14 @@ describe("isolation section", () => {
     assert.match(String(iso.summary?.({ id: "j1", worktree: WT })), /- \*\*Isolated Worktree\*\*: pending, branch opencode\/j1\n- \*\*Next\*\*: `apply j1`/);
   });
 
+  it("asks for a review before applying the worktree of a job that failed or was cancelled", () => {
+    for (const status of ["failed", "cancelled"]) {
+      assert.match(String(iso.render({ id: "j1", status, worktree: WT })), new RegExp(`Next: the job ${status}, so review the changes before you apply them\\. \`apply j1\``));
+      assert.match(String(iso.summary?.({ id: "j1", status, worktree: WT })), /- \*\*Next\*\*: the job .*, so review the changes/);
+    }
+    assert.match(String(iso.render({ id: "j1", status: "completed", worktree: WT })), /\nNext: `apply j1`/);
+  });
+
   it("embeds the saved patch of a pending job, truncated at 150 lines", (t) => {
     const dir = createTmpDir("hard-report");
     t.after(() => cleanupTmpDir(dir));

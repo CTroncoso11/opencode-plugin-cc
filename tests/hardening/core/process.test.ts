@@ -140,7 +140,7 @@ test("spawnOrphan returns a live pid, and a bad command rejects", async () => {
     killProcessTree(pid);
   }
   await until(() => !isProcessAlive(pid));
-  await assert.rejects(spawnOrphan(path.resolve("no-such-command-here.exe"), []), /spawn .*no-such-command-here\.exe ENOENT/);
+  await assert.rejects(spawnOrphan(path.resolve("no-such-command-here.exe"), []), /spawn .*no-such-command-here\.exe ENOENT|ENOENT: .*uv_spawn '.*no-such-command-here\.exe'/);
 });
 
 test("process liveness and command lines are read for real processes", async () => {

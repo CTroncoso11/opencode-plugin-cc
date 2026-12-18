@@ -6,7 +6,7 @@ import { matchJobReference, type JobMatch, type JobRecord } from "./domain/job.t
 import { NotFoundError } from "./errors.ts";
 import { StateStore } from "./services/StateStore.ts";
 
-export interface LocatedJob extends JobMatch<JobRecord> {
+export interface JobLookup extends JobMatch<JobRecord> {
   readonly workspace: string;
 }
 
@@ -15,12 +15,12 @@ export const locateJob = (ref: string, workspace: string) =>
   Effect.gen(function* () {
     const store = yield* StateStore;
     const local = matchJobReference((yield* store.load(workspace)).jobs, ref);
-    if (local.job || local.ambiguous) return { ...local, workspace } satisfies LocatedJob;
+    if (local.job || local.ambiguous) return { ...local, workspace } satisfies JobLookup;
     const others = (yield* store.listWorkspaces)
       .filter((entry) => entry.workspace !== workspace)
       .flatMap((entry) => entry.jobs.map((job) => ({ job, owner: entry.workspace })));
     const found = matchJobReference(others.map((entry) => ({ ...entry, id: entry.job.id })), ref);
-    return { job: found.job?.job ?? null, ambiguous: found.ambiguous, workspace: found.job?.owner ?? workspace } satisfies LocatedJob;
+    return { job: found.job?.job ?? null, ambiguous: found.ambiguous, workspace: found.job?.owner ?? workspace } satisfies JobLookup;
   });
 
 /** The job a reference names and the workspace that owns it; NotFoundError when none or several match. */

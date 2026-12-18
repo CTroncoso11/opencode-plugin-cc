@@ -16,14 +16,13 @@ import { findJob, type StoredJob } from "./job-control.ts";
 import type { JsonRecord } from "./json.ts";
 import { formatModel, type CompanionClient, type SessionMessage } from "./opencode-server.ts";
 import {
-  generateJobId, jobDataPath, jobLogPath, JOB_FIELD_DEFAULTS, updateState, upsertJob, type JobData, type StateData,
+  generateJobId, jobDataPath, jobLogPath, JOB_FIELD_DEFAULTS, updateState, upsertJob, upsertJobWhen, type JobData, type StateData,
 } from "./state.ts";
 
 export { getClaudeSessionId };
 
 const settleTimeout = (): number => Number(process.env["OPENCODE_SETTLE_TIMEOUT_MS"] ?? 5_000);
 
-const statusOf = (workspace: string, jobId: string): string | null | undefined => findJob(workspace, jobId)?.status;
 
 const finishListeners = new Set<JobFinishedListener>();
 
@@ -84,9 +83,12 @@ export function jobLog(workspace: string, jobId: string): JobLog {
 }
 
 /** Mark a job running in this process; a job cancelled before it started is refused. */
+const notCancelled = (job: JobData | undefined): boolean => job?.["status"] !== "cancelled";
+
 export function startTrackedJob(workspace: string, jobId: string): JobLog {
-  if (statusOf(workspace, jobId) === "cancelled") throw new Error(`Job ${jobId} was cancelled before it started.`);
-  upsertJob(workspace, { id: jobId, status: "running", pid: process.pid });
+  if (!upsertJobWhen(workspace, { id: jobId, status: "running", pid: process.pid }, notCancelled)) {
+    throw new Error(`Job ${jobId} was cancelled before it started.`);
+  }
   return jobLog(workspace, jobId);
 }
 
@@ -126,9 +128,7 @@ function completeTrackedJob(workspace: string, jobId: string, result: TrackedRes
 /** Mark a job failed with the error's message, unless it was cancelled. */
 export function failTrackedJob(workspace: string, jobId: string, error: unknown, { log }: JobLog): void {
   const message = messageOf(error);
-  if (statusOf(workspace, jobId) !== "cancelled") {
-    upsertJob(workspace, { id: jobId, status: "failed", phase: "failed", completedAt: new Date().toISOString(), errorMessage: message });
-  }
+  upsertJobWhen(workspace, { id: jobId, status: "failed", phase: "failed", completedAt: new Date().toISOString(), errorMessage: message }, notCancelled);
   log(`[failed] Job ${jobId} failed: ${message}`);
 }
 

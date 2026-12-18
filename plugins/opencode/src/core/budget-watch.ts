@@ -6,7 +6,7 @@
 
 import { Duration, Effect, Stream } from "effect";
 import { getConfig } from "../lib/config.ts";
-import { dailyBudget, limitBreaches, resolveLimits, watchIntervalMs } from "../lib/limits.ts";
+import { dailyBudget, limitBreaches, othersSpendUSD, resolveLimits, watchIntervalMs } from "../lib/limits.ts";
 import { MIN_WAKE_GAP_MS } from "../lib/session-events.ts";
 import { jobDataPath } from "../lib/state.ts";
 import type { CompanionClient } from "../lib/opencode-server.ts";
@@ -24,6 +24,8 @@ export interface BudgetPlan {
   readonly spentBeforeUSD: number;
   /** Set when today's spend already reached the daily budget before the run started. */
   readonly reason: string | null;
+  /** When `spentBeforeUSD` was read (epoch ms); a check adds what other jobs spent since. */
+  readonly plannedAtMs?: number;
 }
 
 /** Whether the plan limits anything. */
@@ -33,8 +35,9 @@ export const isLimited = ({ limits, dailyUSD }: BudgetPlan): boolean => Boolean(
 export const planBudget = (workspace: string, flags: Readonly<Record<string, unknown>>): Effect.Effect<BudgetPlan, CompanionFailure> =>
   attempt(() => {
     const { maxCostUSD, maxSteps } = resolveLimits(flags, getConfig(workspace));
+    const plannedAtMs = Date.now();
     const { dailyUSD, spentUSD, reason } = dailyBudget(workspace);
-    return { limits: { maxCostUSD, maxSteps }, dailyUSD, spentBeforeUSD: spentUSD, reason } satisfies BudgetPlan;
+    return { limits: { maxCostUSD, maxSteps }, dailyUSD, spentBeforeUSD: spentUSD, reason, plannedAtMs } satisfies BudgetPlan;
   });
 
 export interface BudgetWatchInput {
@@ -50,8 +53,17 @@ export interface BudgetWatchInput {
   readonly recordUsage?: boolean;
 }
 
-const breachOf = (plan: BudgetPlan, usage: Usage): string | undefined =>
-  limitBreaches(plan.limits, { usage, dailyUSD: plan.dailyUSD, spentBeforeUSD: plan.spentBeforeUSD })[0];
+const breachOf = (plan: BudgetPlan, usage: Usage, othersUSD: number): string | undefined =>
+  limitBreaches(plan.limits, { usage, dailyUSD: plan.dailyUSD, spentBeforeUSD: plan.spentBeforeUSD + othersUSD })[0];
+
+/**
+ * What concurrent jobs (fanout, best-of and queue children, parallel tasks)
+ * spent since the plan was made; 0 without a daily budget or when it cannot be read.
+ */
+const othersSpend = ({ plan, jobId }: BudgetWatchInput) =>
+  plan.dailyUSD
+    ? attempt(() => othersSpendUSD(plan.plannedAtMs ?? Date.now(), jobId)).pipe(Effect.orElseSucceed(() => 0))
+    : Effect.succeed(0);
 
 /** The plan for a second session of the same job: what the first one spent is no longer left. */
 export const afterSpending = (plan: BudgetPlan, spent: Usage): BudgetPlan => {
@@ -119,8 +131,9 @@ const observe = (input: BudgetWatchInput) =>
 const check = (input: BudgetWatchInput, breach: Breach) =>
   Effect.gen(function* () {
     const usage = yield* observe(input);
-    const reason = usage && breachOf(input.plan, usage);
-    if (usage && reason) return yield* stopRun(input, breach, reason, usage);
+    if (!usage) return;
+    const reason = breachOf(input.plan, usage, yield* othersSpend(input));
+    if (reason) return yield* stopRun(input, breach, reason, usage);
   });
 
 /** Watch the session until a limit is passed; never returns, and fails with BudgetExceededError. */

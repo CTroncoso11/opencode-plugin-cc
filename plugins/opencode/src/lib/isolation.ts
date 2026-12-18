@@ -4,6 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import type { MessageClient } from "./session-diff.ts";
 import { sessionMessages } from "./usage.ts";
 import type { IsolationInfo, WorktreeInfo } from "../core/domain/worktree.ts";
 import { healJobs } from "./auto-heal.ts";
@@ -16,8 +17,6 @@ import { connect } from "./opencode-server.ts";
 import { generateJobId, stateRoot, upsertJob, type JobData } from "./state.ts";
 import { createJobWorktree, deleteRefs, diffJobWorktree, pinnedRefs, pinSnapshots, snapshotRefRoot } from "./worktree.ts";
 
-/** The client calls that list a session's messages. */
-export type MessageClient = Parameters<typeof sessionMessages>[0];
 
 const isolationRecord = (job: JobData) => (isRecord(job["isolation"]) ? job["isolation"] : null);
 
@@ -79,13 +78,34 @@ export interface TaskIsolationRequest {
   readonly resumeSessionId?: string | null | undefined;
 }
 
+/** The active task jobs that write in the workspace itself. */
+const inPlaceWriters = (workspace: string): StoredJob[] =>
+  workspaceJobs(workspace).filter((job) => job.type === "task" && !job.worktree && job.agent !== "plan" && isActiveJob(job));
+
 /** Whether a task job that writes in the workspace itself is active; a job whose worker died is healed first. */
 async function writerActiveInPlace(workspace: string): Promise<boolean> {
-  const writers = () => workspaceJobs(workspace).filter((job) => job.type === "task" && !job.worktree && job.agent !== "plan" && isActiveJob(job));
-  const active = writers();
+  const active = inPlaceWriters(workspace);
   if (active.length === 0) return false;
   await healJobs(workspace, active);
-  return writers().length > 0;
+  return inPlaceWriters(workspace).length > 0;
+}
+
+const isAutoInPlace = ({ mode = "none", isWrite = true, resumeSessionId = null }: TaskIsolationRequest): boolean =>
+  mode === "auto" && isWrite && !resumeSessionId;
+
+/**
+ * A worktree for an `--isolation auto` job, or null when the workspace is
+ * not a git repository or the worktree cannot be made: the job then runs in
+ * the workspace.
+ */
+async function autoWorktree(workspace: string, id: string): Promise<WorktreeInfo | null> {
+  if ((await getGitRoot(workspace)) === null) return null;
+  try {
+    return await createJobWorktree(workspace, id);
+  } catch (error) {
+    console.error(`--isolation auto: could not create a worktree (${messageOf(error)}); the job runs in ${workspace}.`);
+    return null;
+  }
 }
 
 /** The job record fields that make a new task isolated. */
@@ -116,22 +136,38 @@ export async function taskIsolation(
     if (forced) throw usageError("Worktree isolation (--isolate, --isolation worktree) cannot resume a session that did not run isolated; start a fresh task.");
     return {};
   }
-  const auto = !forced && mode === "auto" && isWrite && await writerActiveInPlace(workspace);
-  if (!forced && !auto) return {};
+  const id = generateJobId("task");
+  if (!forced) {
+    const worktree = isAutoInPlace({ mode, isWrite }) && await writerActiveInPlace(workspace) ? await autoWorktree(workspace, id) : null;
+    return worktree ? { id, worktree } : {};
+  }
   if ((await getGitRoot(workspace)) === null) {
-    if (auto) return {};
     throw usageError(`Worktree isolation (--isolate, --isolation worktree) needs a git repository; ${workspace} is not one.`);
   }
-  const id = generateJobId("task");
   try {
     return { id, worktree: await createJobWorktree(workspace, id) };
   } catch (error) {
-    if (auto) {
-      console.error(`--isolation auto: could not create a worktree (${messageOf(error)}); the job runs in ${workspace}.`);
-      return {};
-    }
     throw new CompanionError(`Worktree isolation could not create a worktree: ${messageOf(error)}`);
   }
+}
+
+const createdFirst = (a: StoredJob, b: StoredJob): number =>
+  String(a.createdAt ?? "").localeCompare(String(b.createdAt ?? "")) || a.id.localeCompare(b.id);
+
+/**
+ * Close the race of `--isolation auto` tasks started together: each saw no
+ * writer before its record existed. Once the records exist, every in-place
+ * writer but the first one created moves to its own worktree before it
+ * starts. The job as it will run.
+ */
+export async function isolateLateWriter<J extends JobData>(workspace: string, job: J, request: TaskIsolationRequest): Promise<J> {
+  if (!isAutoInPlace(request) || job["worktree"]) return job;
+  const first = inPlaceWriters(workspace).sort(createdFirst)[0];
+  if (!first || first.id === job.id) return job;
+  const worktree = await autoWorktree(workspace, job.id);
+  if (!worktree) return job;
+  upsertJob(workspace, { id: job.id, worktree });
+  return { ...job, worktree };
 }
 
 /** Save the isolated job's diff as a patch file and return its summary. */

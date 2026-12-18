@@ -6,6 +6,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import type { ReportMode } from "../core/domain/config.ts";
 import type { ReportJob, ResultData } from "../core/domain/report.ts";
 import { getConfig } from "./config.ts";
 import { isRecord } from "./json.ts";
@@ -16,7 +17,6 @@ export const EXCERPT_LINES = 15;
 export const EXCERPT_CHARS = 1500;
 const OUTPUT_ORDER = 200;
 
-export type ReportMode = "full" | "summary";
 
 type Flags = Readonly<Record<string, unknown>>;
 

@@ -66,6 +66,7 @@ async function context(t: TestContext, { flags = {}, failMessages = false, resum
     promptOptions: {},
     signal: new AbortController().signal,
     stopReason: null,
+    watchTurn: (turn, signal) => turn(signal),
     abort: (reason) => void aborts.push(reason),
     update: (fields) => void updates.push(fields),
     log: (message) => void logs.push(message),

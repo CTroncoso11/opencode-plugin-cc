@@ -1,6 +1,6 @@
 import { Clock, Effect, Layer } from "effect";
 import { escalationChain, routeModel } from "../../lib/model-routing.ts";
-import { isolationMode, taskIsolation } from "../../lib/isolation.ts";
+import { isolateLateWriter, isolationMode, taskIsolation } from "../../lib/isolation.ts";
 import { readPrompt } from "../../lib/args.ts";
 import { connectChecked, requireJob } from "../../lib/cli.ts";
 import { getConfig } from "../../lib/config.ts";
@@ -80,10 +80,12 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
     yield* legacyPromise(() => connectChecked(workspace, model, { agent: options.agent }));
 
     const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, profile: routing["profile"] ?? null, flags: raw };
-    const isolation: unknown = yield* legacyPromise((): Promise<unknown> => taskIsolation(workspace, { mode: isolationMode(raw), isWrite, resumeSessionId }));
-    const job = yield* legacy(() => createJobRecord(workspace, "task", {
+    const isolationRequest = { mode: isolationMode(raw), isWrite, resumeSessionId };
+    const isolation: unknown = yield* legacyPromise((): Promise<unknown> => taskIsolation(workspace, isolationRequest));
+    const created = yield* legacy(() => createJobRecord(workspace, "task", {
       agent: agentName, model: request.model, resumeSessionId, request, routing, ...(isRecord(isolation) ? isolation : {}),
     }));
+    const job = yield* legacyPromise(() => isolateLateWriter(workspace, created, isolationRequest));
     return yield* legacyPromise(() => launchTask(workspace, job, { background: options.background === true, wait }));
   });
 

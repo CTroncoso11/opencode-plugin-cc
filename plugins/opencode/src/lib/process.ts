@@ -7,6 +7,7 @@
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { errorCode } from "./errors.ts";
 import { entryArgs } from "./plugin-paths.ts";
@@ -318,4 +319,77 @@ export function killProcessTree(pid: number | null | undefined, signal: NodeJS.S
       // No such group, or already gone
     }
   }
+}
+
+/** One row of the Windows process table: `created` orders a child after its parent, so a reused parent pid is not followed. */
+export interface ProcessRow {
+  readonly pid: number;
+  readonly parent: number;
+  readonly created: number;
+}
+
+/**
+ * `pid` and the processes it started, without `keep` and what `keep`
+ * started, root first. Null when `keep` is not in the tree.
+ */
+export function treeWithout(rows: ReadonlyArray<ProcessRow>, pid: number, keep: number): number[] | null {
+  const children = new Map<number, ProcessRow[]>();
+  for (const row of rows) children.set(row.parent, [...children.get(row.parent) ?? [], row]);
+  const tree = [pid];
+  const seen = new Set(tree);
+  let kept = false;
+  const visit = (parent: number, created: number): void => {
+    for (const child of children.get(parent) ?? []) {
+      if (child.created < created || seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      if (child.pid === keep) {
+        kept = true;
+        continue;
+      }
+      tree.push(child.pid);
+      visit(child.pid, child.created);
+    }
+  };
+  visit(pid, rows.find((row) => row.pid === pid)?.created ?? Number.NEGATIVE_INFINITY);
+  return kept ? tree : null;
+}
+
+/** The pid in the local OpenCode service's registration file (the XDG state folder @opencode/client uses), or null. */
+function openCodeServicePid(): number | null {
+  const stateHome = process.env["XDG_STATE_HOME"] || path.join(os.homedir(), ".local", "state");
+  try {
+    const info: unknown = JSON.parse(fs.readFileSync(path.join(stateHome, "opencode", "service.json"), "utf8"));
+    const pid = typeof info === "object" && info !== null && "pid" in info ? info.pid : null;
+    return typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+const PROCESS_TABLE = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)\" }";
+
+function windowsProcessRows(): ProcessRow[] {
+  const query = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", PROCESS_TABLE], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
+  if (query.status !== 0) return [];
+  return query.stdout.split(/\r?\n/).flatMap((line) => {
+    const [pid, parent, created] = line.trim().split(/\s+/).map(Number);
+    return pid && parent !== undefined && Number.isFinite(parent) && created !== undefined && Number.isFinite(created) ? [{ pid, parent, created }] : [];
+  });
+}
+
+/**
+ * killProcessTree for a companion process (a worker, a foreground command):
+ * the OpenCode service it may have started keeps running. On Windows the
+ * service stays in its starter's process tree although it is detached, and
+ * taskkill /T would stop every other job's session with it.
+ */
+export function killCompanionTree(pid: number | null | undefined): void {
+  if (!pid) return;
+  const service = IS_WINDOWS ? openCodeServicePid() : null;
+  const tree = service && service !== pid && isProcessAlive(service) ? treeWithout(windowsProcessRows(), pid, service) : null;
+  if (!tree) {
+    killProcessTree(pid);
+    return;
+  }
+  spawnSync("taskkill", ["/F", ...tree.flatMap((target) => ["/PID", String(target)])], { windowsHide: true });
 }

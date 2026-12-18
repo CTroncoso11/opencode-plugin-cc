@@ -9,6 +9,7 @@ import { formatUSD } from "./cost.ts";
 import { usageError } from "./errors.ts";
 import { formatDuration, watchdogStopKind } from "./jobs.ts";
 import { isRecord, isStringArray } from "./json.ts";
+import { listWorkspaceStates } from "./state.ts";
 
 export type { DailyBudget, Limits };
 
@@ -116,6 +117,22 @@ export const runUsageOf = (value: unknown): RunUsage | null =>
   isRecord(value) && typeof value["costUSD"] === "number" && typeof value["steps"] === "number"
     ? { costUSD: value["costUSD"], steps: value["steps"] }
     : null;
+
+/**
+ * What other jobs spent that the daily budget of a run planned at
+ * `plannedAtMs` does not count yet: the audit lines written since then, and
+ * the usage running jobs recorded today in every workspace (a parent job is
+ * left out: its children count).
+ */
+export function othersSpendUSD(plannedAtMs: number, exceptJobId: string): number {
+  const dayStart = startOfDay();
+  const live = listWorkspaceStates().flatMap((entry) => entry.jobs).reduce((sum, job) => {
+    if (job.id === exceptJobId || job["auditedAt"] || job["parallel"]) return sum;
+    if (!(Date.parse(String(job["updatedAt"] ?? "")) >= dayStart)) return sum;
+    return sum + (runUsageOf(job["usage"])?.costUSD ?? 0);
+  }, 0);
+  return spentSince(Math.max(plannedAtMs, dayStart)) + live;
+}
 
 /** The measured changes of a stored job record (`filesChanged`), when it has them. */
 export function changeSizeOf(value: unknown): ChangeSize | null {

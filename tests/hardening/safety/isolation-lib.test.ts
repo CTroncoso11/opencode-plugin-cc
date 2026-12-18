@@ -6,8 +6,9 @@ import { makeRepo, write } from "./repo-fixture.ts";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import {
   captureIsolation, hasPendingWorktree, isolationFiles, isolationPatchPath, isolationState, isolationTree, jobWorktree, recordJobEnd,
-  recordStoppedJob, requireFinishedJob, runStartMs, sessionChangedFiles, sweepSnapshots, taskIsolation, type MessageClient,
+  recordStoppedJob, requireFinishedJob, runStartMs, sessionChangedFiles, sweepSnapshots, taskIsolation,
 } from "../../../plugins/opencode/src/lib/isolation.ts";
+import type { MessageClient } from "../../../plugins/opencode/src/lib/session-diff.ts";
 import type { JobData } from "../../../plugins/opencode/src/lib/state.ts";
 import { loadState, saveState, upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
 import { createJobWorktree, pinnedRefs, pinSnapshots, snapshotRefRoot } from "../../../plugins/opencode/src/lib/worktree.ts";

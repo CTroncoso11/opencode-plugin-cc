@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { Context, Effect, Layer, Option, type Scope } from "effect";
 import {
-  buildSpawnCommand, isProcessAlive, isScriptProcess, killProcessTree, mergeEnv, resolveExecutable, runCommand, spawnOrphan,
+  buildSpawnCommand, isProcessAlive, isScriptProcess, killCompanionTree, killProcessTree, mergeEnv, resolveExecutable, runCommand, spawnOrphan,
   type CommandResult, type DetachedOptions, type RunOptions,
 } from "../../lib/process.ts";
 import { CommandFailedError, messageOf } from "../errors.ts";
@@ -23,7 +23,7 @@ export class Process extends Context.Service<Process, {
   readonly isAlive: (pid: number) => Effect.Effect<boolean>;
   /** Whether the process runs the given script (its command line names it). */
   readonly runsScript: (pid: number, script: string) => Effect.Effect<boolean>;
-  /** Stop a process and every process it started. */
+  /** Stop a companion process and every process it started, except the OpenCode service. */
   readonly killTree: (pid: number) => Effect.Effect<void>;
   /** Start a detached process outside the caller's process tree; its pid. */
   readonly spawnOrphan: (command: string, args: ReadonlyArray<string>, options?: DetachedOptions) => Effect.Effect<number, CommandFailedError>;
@@ -59,7 +59,7 @@ export const ProcessLive = Layer.succeed(Process, {
   run: (command, args, options) => Effect.promise(() => runCommand(command, [...args], options)),
   isAlive: (pid) => Effect.sync(() => isProcessAlive(pid)),
   runsScript: (pid, script) => Effect.sync(() => isScriptProcess(pid, script)),
-  killTree: (pid) => Effect.sync(() => killProcessTree(pid)),
+  killTree: (pid) => Effect.sync(() => killCompanionTree(pid)),
   spawnOrphan: (command, args, options) =>
     Effect.tryPromise({
       try: () => spawnOrphan(command, [...args], options),

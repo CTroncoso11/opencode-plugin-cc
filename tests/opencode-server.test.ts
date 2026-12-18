@@ -75,7 +75,11 @@ test("auto-heal persists V2 final text, not reasoning, and preserves active or s
   const stale = { ...job, startedAt: new Date(fixture.now + 10_000).toISOString() };
   assert.equal((await autoHealJob(workspace, stale, fixture)).action, "skip");
   const failed = await serveV2(t, { outcome: "failed" });
-  assert.equal(field(await autoHealJob(workspace, job, failed), "job", "status"), "failed");
+  assert.equal((await autoHealJob(workspace, job, failed)).action, "skip", "a job that already ended keeps its ending");
+  assert.equal(storedJobs(workspace)[0]?.["status"], "completed");
+  const other = { ...job, id: "task-heal-failed" };
+  upsertJob(workspace, other);
+  assert.equal(field(await autoHealJob(workspace, other, failed), "job", "status"), "failed");
 });
 
 test("stop gate sends the previous assistant message and blocks an unexpected answer", async (t) => {

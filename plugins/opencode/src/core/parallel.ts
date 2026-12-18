@@ -19,9 +19,9 @@ import {
 import { upsertJobIn } from "../lib/state.ts";
 import { spawnJobProcess, startTaskWorker } from "../lib/task-launch.ts";
 import { createJobRecord, type JobLog } from "../lib/tracked-jobs.ts";
-import type { ApplyOutcome, ChildSpec, ParallelEntry } from "./domain/parallel.ts";
+import type { ParallelApplyOutcome, ChildSpec, ParallelEntry } from "./domain/parallel.ts";
 import type { WorktreeInfo } from "./domain/worktree.ts";
-import { CommandFailedError, NotFoundError, UsageError, type CompanionFailure } from "./errors.ts";
+import { CommandFailedError, fromLegacy, NotFoundError, UsageError, type CompanionFailure } from "./errors.ts";
 import { awaitJobReport, runJobs, type JobWaitServices } from "./job-wait.ts";
 import { legacy, legacyPromise } from "./legacy.ts";
 import { AuditLogLive } from "./services/AuditLog.ts";
@@ -30,6 +30,7 @@ import { Process, ProcessLive } from "./services/Process.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { Worktree, WorktreeLive } from "./services/Worktree.ts";
 import { trackedJob } from "./task-runner.ts";
+import { settledPromise } from "./promise.ts";
 import { nowIso } from "./time.ts";
 
 /** The services of fanout and best-of: children in worktrees, tracked parent jobs. */
@@ -201,19 +202,30 @@ const removeWorktree = (workspace: string, entry: ParallelEntry, state: "applied
 export const discardEntry = (workspace: string, entry: ParallelEntry) =>
   removeWorktree(workspace, entry, "discarded").pipe(Effect.map((removed): ParallelEntry => ({ ...removed, discarded: true })));
 
+/** True only when a fresh diff of the worktree succeeds and shows no change; a failed diff keeps it. */
+const worktreeIsEmpty = (workspace: string, worktree: WorktreeInfo) =>
+  Effect.gen(function* () {
+    return yield* (yield* Worktree).diff(workspace, worktree);
+  }).pipe(
+    Effect.map((diff) => diff.files.length === 0),
+    Effect.orElseSucceed(() => false),
+  );
+
 /**
  * Remove the worktrees of finished children that changed nothing: nothing
  * is left to apply, and a pending worktree would keep the job forever.
  */
 const removeEmptyWorktrees = (workspace: string, entries: ReadonlyArray<ParallelEntry>) =>
-  Effect.forEach(entries, (entry) => {
-    if (!entry.worktree || entry.files.length > 0 || entry.applied || entry.discarded) return Effect.succeed(entry);
-    if (isActiveJob(findJob(workspace, entry.jobId))) return Effect.succeed(entry);
-    return removeWorktree(workspace, entry, "discarded").pipe(
+  Effect.forEach(entries, (entry) => Effect.gen(function* () {
+    if (!entry.worktree || entry.files.length > 0 || entry.applied || entry.discarded) return entry;
+    const job = findJob(workspace, entry.jobId);
+    if (isActiveJob(job)) return entry;
+    if (job?.worktree && !(yield* worktreeIsEmpty(workspace, job.worktree))) return entry;
+    return yield* removeWorktree(workspace, entry, "discarded").pipe(
       Effect.catch((failure) => Effect.succeed({ ...entry, error: entry.error ?? `Its empty worktree was not removed: ${failure.message}` })),
       Effect.map((removed): ParallelEntry => ({ ...removed, emptyRemoved: true })),
     );
-  });
+  }));
 
 /** Apply one child's worktree: applied, or the conflicting files (nothing written). */
 const applyWorktree = (workspace: string, worktree: WorktreeInfo) =>
@@ -226,7 +238,7 @@ const applyWorktree = (workspace: string, worktree: WorktreeInfo) =>
 
 export interface Applied {
   readonly entries: ParallelEntry[];
-  readonly outcome: ApplyOutcome;
+  readonly outcome: ParallelApplyOutcome;
 }
 
 /**
@@ -276,7 +288,7 @@ export const isCancelled = (workspace: string, jobId: string): Effect.Effect<boo
  */
 const setupChild = (workspace: string, jobId: string, directory: string, cmd: string) =>
   Effect.gen(function* () {
-    const result = yield* legacyPromise(() => runVerifyCommand(cmd, { cwd: directory }));
+    const result = yield* settledPromise((signal) => runVerifyCommand(cmd, { cwd: directory, signal }), fromLegacy);
     if (result.passed) return true;
     if (findJob(workspace, jobId)?.status === "pending") {
       yield* failChild(workspace, jobId, `The setup command failed (exit ${String(result.exitCode)}): ${result.output.slice(-500)}`);

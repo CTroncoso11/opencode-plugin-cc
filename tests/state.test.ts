@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createTmpDir, cleanupTmpDir, setupTestEnv } from "./helpers.mjs";
-import { loadState, saveState, updateState, generateJobId, upsertJob, stateRoot, listWorkspaceStates, loadPluginConfig, updatePluginConfig, retainJobsWhen } from "../plugins/opencode/src/lib/state.ts";
+import { loadState, saveState, updateState, generateJobId, upsertJob, upsertJobWhen, stateRoot, listWorkspaceStates, loadPluginConfig, updatePluginConfig, retainJobsWhen } from "../plugins/opencode/src/lib/state.ts";
 
 let tmpDir = "";
 const workspace = "/test/workspace";
@@ -33,6 +33,16 @@ describe("state", () => {
     upsertJob("/workspace/b", { id: "task-b" });
     const found = listWorkspaceStates().map((s) => [s.workspace, s.jobs.map((j) => j.id)]).sort();
     assert.deepEqual(found, [["/workspace/a", ["task-a"]], ["/workspace/b", ["task-b"]]]);
+  });
+
+  it("upsertJobWhen writes only when the current record passes the check", () => {
+    upsertJob(workspace, { id: "task-x", status: "cancelled" });
+    const notCancelled = (job: { readonly [key: string]: unknown } | undefined) => job?.["status"] !== "cancelled";
+    assert.equal(upsertJobWhen(workspace, { id: "task-x", status: "running" }, notCancelled), false);
+    assert.equal(loadState(workspace).jobs?.[0]?.["status"], "cancelled");
+    assert.equal(upsertJobWhen(workspace, { id: "task-y", status: "running" }, notCancelled), true, "a missing record is passed as undefined");
+    assert.equal(upsertJobWhen(workspace, { id: "task-z", status: "running" }, (job) => job !== undefined), false);
+    assert.deepEqual(loadState(workspace).jobs?.map((job) => [job.id, job["status"]]), [["task-x", "cancelled"], ["task-y", "running"]]);
   });
 
   it("plugin config is shared by all workspaces", () => {

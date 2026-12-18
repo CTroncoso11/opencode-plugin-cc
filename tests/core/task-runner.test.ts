@@ -139,6 +139,66 @@ test("a task that crosses --max-cost mid-run is aborted, fails with a budget sto
   assert.deepEqual(recorder.audited, [job.id]);
 });
 
+/** A later turn of the run (a verify fix-up) that lasts until its signal is aborted. */
+function laterTurn() {
+  const turn = { started: Deferred.makeUnsafe<void>(), aborted: false };
+  registerJobHook({
+    id: "later-turn",
+    onAfterRun: (ctx) => ctx.watchTurn((signal) => new Promise<never>((_resolve, reject) => {
+      const stop = () => {
+        turn.aborted = true;
+        reject(new Error("turn aborted"));
+      };
+      if (signal.aborted) stop();
+      else signal.addEventListener("abort", stop, { once: true });
+      Effect.runSync(Deferred.succeed(turn.started, undefined));
+    }), ctx.signal),
+  });
+  return turn;
+}
+
+const answered = () => Effect.succeed({ id: "m" } as never);
+
+test("a later turn of the run (a verify fix-up) is stopped by --max-cost like the first prompt", async (t) => {
+  const spent = { ...emptyUsage(), costUSD: 0.9, steps: 2 };
+  const { workspace, job, layer, recorder } = await setup(t, { prompt: answered, usages: [emptyUsage(), spent] });
+  const turn = laterTurn();
+  const request = { ...REQUEST, flags: { "max-cost": "0.5" } };
+
+  const exit = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(Effect.exit(runTask(workspace, job.id, request)));
+    yield* Deferred.await(turn.started);
+    for (let step = 0; step < 6 && fiber.pollUnsafe() === undefined; step++) yield* TestClock.adjust("10 seconds");
+    return yield* Fiber.join(fiber);
+  }).pipe(Effect.provide([layer, TestClock.layer()])));
+
+  assert.ok(Exit.isFailure(exit));
+  const failure = Cause.findErrorOption(exit.cause);
+  assert.equal(Option.isSome(failure) ? failure.value._tag : null, "BudgetExceededError");
+  assert.equal(turn.aborted, true);
+  assert.ok(recorder.aborted.length > 0, "the session was aborted");
+  const stored = findJob(workspace, job.id);
+  assert.equal(stored?.status, "failed");
+  assert.match(String(stored?.errorMessage), /^budget: job cost \$0\.90 passed the limit of \$0\.50/);
+});
+
+test("interrupting a run during a later turn aborts that turn and its session before the run ends", async (t) => {
+  const { workspace, job, layer, recorder } = await setup(t, { prompt: answered });
+  const turn = laterTurn();
+
+  const exit = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(runTask(workspace, job.id, REQUEST));
+    yield* Deferred.await(turn.started);
+    yield* Fiber.interrupt(fiber);
+    return yield* Fiber.await(fiber);
+  }).pipe(Effect.provide(layer)));
+
+  assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+  assert.equal(turn.aborted, true);
+  assert.deepEqual(recorder.aborted, [recorder.prompts[0]?.sessionId]);
+  assert.equal(findJob(workspace, job.id)?.errorMessage, "The task run was interrupted.");
+});
+
 test("a task that starts over the daily budget never sends its prompt", async (t) => {
   const { workspace, job, layer, recorder } = await setup(t);
   setConfigValue(GLOBAL_SCOPE, "budgets.dailyUSD", 1);

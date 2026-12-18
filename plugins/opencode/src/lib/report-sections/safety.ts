@@ -35,8 +35,11 @@ function readPatch(file: string | null | undefined): string | null {
   }
 }
 
+const UNFINISHED = new Set(["failed", "cancelled"]);
+
 function nextStep(job: ReportJob): string {
-  return `Next: \`apply ${job.id}\` copies the changes into the workspace; \`discard ${job.id}\` removes the worktree.`;
+  const choices = `\`apply ${job.id}\` copies the changes into the workspace; \`discard ${job.id}\` removes the worktree.`;
+  return UNFINISHED.has(job.status ?? "") ? `Next: the job ${job.status}, so review the changes before you apply them. ${choices}` : `Next: ${choices}`;
 }
 
 registerReportSection({

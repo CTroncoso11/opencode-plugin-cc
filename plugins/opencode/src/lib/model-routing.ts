@@ -13,6 +13,7 @@ import { findJob, type StoredJob } from "./job-control.ts";
 import { isRecord, recordField, stringField, type JsonRecord } from "./json.ts";
 import { connect, parseModel } from "./opencode-server.ts";
 import { isProcessAlive } from "./process.ts";
+import { runSignal } from "./run-signal.ts";
 import { jobLogPath, upsertJob } from "./state.ts";
 import { runTask } from "./task-runner.ts";
 import { createJobRecord } from "./tracked-jobs.ts";
@@ -328,7 +329,7 @@ async function recordChain(workspace: string, jobId: string, request: Readonly<J
 
 /**
  * Run a task; with --escalate, retry a failed run with the next profile until
- * one succeeds or the list ends.
+ * one succeeds or the list ends. An interrupted run is not retried.
  */
 export async function runRoutedTask(workspace: string, jobId: string, request: Readonly<JsonRecord>): Promise<RoutedRun> {
   const tried: Array<string | null> = [];
@@ -342,7 +343,7 @@ export async function runRoutedTask(workspace: string, jobId: string, request: R
       failed = true;
       error = err;
     }
-    const escalate = failed && Boolean(recordField(current.request, "flags")?.["escalate"]);
+    const escalate = failed && !runSignal()?.aborted && Boolean(recordField(current.request, "flags")?.["escalate"]);
     const spent = escalate ? await chainUsage(workspace, current.jobId, current.request) : null;
     const next = escalate ? escalateJob(workspace, current.jobId, current.request, tried, { error, spent }) : null;
     if (!next) {
