@@ -147,7 +147,7 @@ test("the client serves models, vcs, forms, permissions and prompts with files",
   assert.ok((await client.listModels({ types: ["chat"] })).data.length > 0);
   assert.equal(callWhere(calls, (c) => c.path === "/api/model").query.get("types"), "chat");
   assert.ok(Array.isArray(await client.vcsStatus()));
-  assert.equal((await client.vcsBase()).name, "main");
+  assert.equal((await client.vcsBase())?.name, "main");
   assert.equal((await client.listPermissions(sessionID)).length, 1);
   await client.replyPermission(sessionID, "per_1", "once", "go");
   assert.equal((await client.listPermissions(sessionID)).length, 0);
