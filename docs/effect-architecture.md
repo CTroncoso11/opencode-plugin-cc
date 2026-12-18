@@ -177,13 +177,18 @@ whenever the event stream (`OpenCode.sessionActivity`) shows activity, and on a
 `Stream.tick` every `OPENCODE_WATCHDOG_INTERVAL_MS` (10 s) when the stream is
 down or silent. `limitBreaches` and `dailyBudget` (`src/lib/limits.ts`)
 decide: the per-job cost and steps, and today's audited spend plus the running
-cost against `budgets.dailyUSD`. On a breach the fiber aborts the session,
-keeps the text the session wrote (the job's data file), stores `stopReason`
-and the usage, and fails with `BudgetExceededError`; the race interrupts the
-run. The job ends `failed` with a `budget:` stop reason (shown as
-"failed (stopped: budget)") and `printJobReport` exits 6. A session that
-cannot be aborted is logged and the run still ends. When today's spend has
-already reached the budget, the run does not start.
+cost against `budgets.dailyUSD`. On a breach the fiber keeps the text the session wrote (the job's data file),
+stores `stopReason` and the usage, aborts the session, and fails with
+`BudgetExceededError`; this step cannot be interrupted, and a run that fails
+or ends because of the abort still ends as the breach. The usage is stored on
+the job while the run goes. A run that ends before a check saw a breach
+completes, and the task hook lists the limits it passed in `limitWarnings`. A review's adversarial pass is
+watched with what the first review left. The job ends `failed` with a
+`budget:` stop reason (shown as "failed (stopped: budget)"; the status stays
+`failed`, as for the size and timeout watchdogs) and `printJobReport` exits 6.
+A session that cannot be aborted is logged and the run still ends. When the
+event stream drops, a line in the job log says so and the timer takes over.
+When today's spend has already reached the budget, the run does not start.
 
 ### Task runs
 

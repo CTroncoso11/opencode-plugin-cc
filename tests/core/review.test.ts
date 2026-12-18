@@ -142,3 +142,31 @@ test("a review that crosses its per-job budget mid-run is aborted, exits 6 and k
   assert.deepEqual(recorder.aborted, ["session-1"]);
   assert.deepEqual(recorder.audited, [job?.id]);
 });
+
+test("the adversarial pass is held to the budget the first review left", async (t) => {
+  const answer = await finalAnswer(t);
+  const used = (costUSD: number) => ({ ...emptyUsage(), costUSD, steps: 1 });
+  const { repo, layer, recorder } = await setup(t, {
+    command: () => Effect.succeed(answer),
+    prompt: () => Effect.never,
+    usages: [used(0.3), used(0.5)],
+    partialOutput: "a challenge so far",
+  });
+  setConfigValue(GLOBAL_SCOPE, "budgets.perJobUSD", 0.5);
+  fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
+
+  const code = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(runReview(["--cwd", repo, "--no-cache", "--adversarial"]));
+    for (let step = 0; step < 400 && fiber.pollUnsafe() === undefined; step++) {
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
+      yield* TestClock.adjust("10 seconds");
+    }
+    return yield* Fiber.join(fiber);
+  }).pipe(Effect.provide([layer, TestClock.layer()])));
+
+  assert.equal(code, 0);
+  const [job] = storedJobs(repo);
+  assert.equal(job?.["status"], "completed");
+  assert.match(String(field(job, "review", "adversarial", "error")), /^budget: job cost \$0\.50 passed the limit of \$0\.20/);
+  assert.deepEqual(recorder.aborted, ["session-2"]);
+});

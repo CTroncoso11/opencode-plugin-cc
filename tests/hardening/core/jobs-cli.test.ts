@@ -128,6 +128,10 @@ test("printJobReport returns the exit code of the job's outcome", async (t) => {
   const stopped = await captureConsole(() => printJobReport("/w", cancelled));
   assert.equal(stopped.value, EXIT.FAILED);
   assert.match(stopped.err[0] ?? "", /cancelled: no details$/);
+  const budget = make("failed", { errorMessage: "budget: job cost $0.90 passed the limit of $0.50", stopReason: "budget: job cost $0.90 passed the limit of $0.50" });
+  assert.equal((await captureConsole(() => printJobReport("/w", budget))).value, EXIT.BUDGET);
+  const timedOut = make("failed", { errorMessage: "timeout: 5m", stopReason: "timeout: 5m" });
+  assert.equal((await captureConsole(() => printJobReport("/w", timedOut))).value, EXIT.FAILED);
   assert.throws(() => printJobReport("/w", "task-missing"), isCompanionError(EXIT.NOT_FOUND, /no longer in \/w/));
   fs.writeFileSync(jobDataPath("/w", completed), "{broken");
   assert.equal((await captureConsole(() => printJobReport("/w", completed))).value, EXIT.OK);

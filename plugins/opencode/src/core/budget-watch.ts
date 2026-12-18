@@ -46,56 +46,114 @@ export interface BudgetWatchInput {
   /** Usage counts from this time on (epoch ms); a resumed session does not count what it spent before. */
   readonly sinceMs: number;
   readonly log: (message: string) => void;
+  /** False when another record of the job already adds this session's usage. */
+  readonly recordUsage?: boolean;
 }
 
 const breachOf = (plan: BudgetPlan, usage: Usage): string | undefined =>
   limitBreaches(plan.limits, { usage, dailyUSD: plan.dailyUSD, spentBeforeUSD: plan.spentBeforeUSD })[0];
 
-/** Stop the session, keep its partial output and the stop reason, and fail with the reason. */
-const stopRun = (input: BudgetWatchInput, reason: string, usage: Usage | null) =>
+/** The plan for a second session of the same job: what the first one spent is no longer left. */
+export const afterSpending = (plan: BudgetPlan, spent: Usage): BudgetPlan => {
+  const { maxCostUSD, maxSteps } = plan.limits;
+  return {
+    ...plan,
+    limits: {
+      ...(maxCostUSD ? { maxCostUSD: Math.max(maxCostUSD - spent.costUSD, Number.EPSILON) } : {}),
+      ...(maxSteps ? { maxSteps: Math.max(maxSteps - spent.steps, 1) } : {}),
+    },
+    spentBeforeUSD: plan.spentBeforeUSD + spent.costUSD,
+  };
+};
+
+/** Fail before anything starts when today's spend already reached the daily budget. */
+export const refuseOverBudget = ({ workspace, jobId, plan, log }: Pick<BudgetWatchInput, "workspace" | "jobId" | "plan" | "log">) =>
+  Effect.gen(function* () {
+    if (!plan.reason) return;
+    const store = yield* StateStore;
+    yield* attempt(() => log(`[stopped] ${plan.reason}`));
+    yield* store.upsertJob(workspace, { id: jobId, stopReason: plan.reason });
+    return yield* new BudgetExceededError({ message: plan.reason });
+  });
+
+/** Set once a breach is found, so a run that fails because of the abort still ends as the breach. */
+interface Breach {
+  reason: string | null;
+}
+
+/**
+ * Keep the partial output and the stop reason, then abort the session, and fail with the reason. It cannot be interrupted: the run
+ * may fail as soon as the session is aborted, and the record must be complete
+ * by then.
+ */
+const stopRun = (input: BudgetWatchInput, breach: Breach, reason: string, usage: Usage | null) =>
+  Effect.uninterruptible(Effect.gen(function* () {
+    const opencode = yield* OpenCode;
+    const store = yield* StateStore;
+    const { workspace, jobId, client, sessionId, sinceMs, log } = input;
+    breach.reason = reason;
+    yield* attempt(() => log(`[stopped] ${reason}`));
+    const partial = yield* opencode.partialOutput(client, sessionId, sinceMs);
+    if (partial) yield* writeJsonAtomic(jobDataPath(workspace, jobId), { rendered: partial, summary: partial.slice(0, 500) });
+    yield* store.upsertJob(workspace, { id: jobId, stopReason: reason, ...(usage && input.recordUsage !== false ? { usage } : {}) });
+    yield* opencode.abortSession(client, sessionId).pipe(
+      Effect.catch((error) => attempt(() => log(`[watchdog] the session could not be aborted: ${error.message}`))),
+    );
+    return yield* new BudgetExceededError({ message: reason });
+  }));
+
+/** The usage of the session, stored on the job as it grows; null when it cannot be read. */
+const observe = (input: BudgetWatchInput) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode;
     const store = yield* StateStore;
     const { workspace, jobId, client, sessionId, sinceMs, log } = input;
-    yield* attempt(() => log(`[stopped] ${reason}`));
-    yield* opencode.abortSession(client, sessionId).pipe(
-      Effect.catch((error) => attempt(() => log(`[watchdog] the session could not be aborted: ${error.message}`))),
+    const usage = yield* opencode.sessionUsage(client, sessionId, sinceMs).pipe(
+      Effect.catch((error) => attempt(() => log(`[watchdog] budget check skipped: ${error.message}`)).pipe(Effect.as(null))),
     );
-    const partial = yield* opencode.partialOutput(client, sessionId, sinceMs);
-    if (partial) yield* writeJsonAtomic(jobDataPath(workspace, jobId), { rendered: partial, summary: partial.slice(0, 500) });
-    yield* store.upsertJob(workspace, { id: jobId, stopReason: reason, ...(usage ? { usage } : {}) });
-    return yield* new BudgetExceededError({ message: reason });
+    if (usage && input.recordUsage !== false) yield* store.upsertJob(workspace, { id: jobId, usage }).pipe(Effect.ignore);
+    return usage;
+  });
+
+/** Read the usage once and stop the run when it passed a limit. */
+const check = (input: BudgetWatchInput, breach: Breach) =>
+  Effect.gen(function* () {
+    const usage = yield* observe(input);
+    const reason = usage && breachOf(input.plan, usage);
+    if (usage && reason) return yield* stopRun(input, breach, reason, usage);
   });
 
 /** Watch the session until a limit is passed; never returns, and fails with BudgetExceededError. */
-const watch = (input: BudgetWatchInput) =>
+const watch = (input: BudgetWatchInput, breach: Breach) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode;
-    const { client, sessionId, sinceMs, plan, log } = input;
+    const { client, sessionId, log } = input;
     const pollMs = watchIntervalMs();
-    const events = opencode.sessionActivity(client, sessionId).pipe(Stream.catch(() => Stream.empty));
+    const events = opencode.sessionActivity(client, sessionId).pipe(
+      Stream.catch((error) => Stream.drain(Stream.fromEffect(attempt(() => log(`[watchdog] the event stream dropped, polling instead: ${error.message}`))))),
+    );
     const polls = Stream.tick(Duration.millis(Math.max(pollMs, 1))).pipe(Stream.drop(1));
-    const ticks = Stream.merge(events, polls);
-    const check = Effect.gen(function* () {
-      const usage = yield* opencode.sessionUsage(client, sessionId, sinceMs).pipe(
-        Effect.catch((error) => attempt(() => log(`[watchdog] budget check skipped: ${error.message}`)).pipe(Effect.as(null))),
-      );
-      const reason = usage && breachOf(plan, usage);
-      if (usage && reason) return yield* stopRun(input, reason, usage);
-      yield* Effect.sleep(Duration.millis(Math.min(pollMs, MIN_WAKE_GAP_MS)));
-    });
-    yield* Stream.runForEach(ticks, () => check);
+    yield* Stream.runForEach(Stream.merge(events, polls), () =>
+      check(input, breach).pipe(Effect.andThen(Effect.sleep(Duration.millis(Math.min(pollMs, MIN_WAKE_GAP_MS))))));
     return yield* Effect.never;
   });
 
 /**
  * Run `run` with the budget watched. A breach interrupts `run` (its release
- * interrupts the session) and fails with BudgetExceededError. When today's
- * spend already reached the daily budget, `run` does not start. Without a
- * limit `run` is returned unchanged.
+ * interrupts the session) and fails with BudgetExceededError, also when the
+ * run itself fails or ends because the session was aborted. A run that ends
+ * before a check has seen a breach is not stopped; the task hook reports the
+ * limits it passed in the warnings of the finished job. When today's spend
+ * already reached the daily budget, `run` does not start. Without a limit `run` is returned
+ * unchanged.
  */
 export const withBudgetWatch = <A, E, R>(input: BudgetWatchInput, run: Effect.Effect<A, E, R>) => {
-  const { plan } = input;
-  if (plan.reason) return stopRun(input, plan.reason, null);
-  return isLimited(plan) ? Effect.raceFirst(run, watch(input)) : run;
+  if (!isLimited(input.plan)) return run;
+  const breach: Breach = { reason: null };
+  const stopped = () => new BudgetExceededError({ message: breach.reason ?? "" });
+  const guarded = run.pipe(
+    Effect.catch((error: E): Effect.Effect<never, E | BudgetExceededError> => Effect.fail(breach.reason ? stopped() : error)),
+    Effect.flatMap((value) => (breach.reason ? Effect.fail(stopped()) : Effect.succeed(value))),
+  );
+  return refuseOverBudget(input).pipe(Effect.andThen(Effect.raceFirst(guarded, watch(input, breach))));
 };

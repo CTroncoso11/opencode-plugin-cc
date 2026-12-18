@@ -131,6 +131,7 @@ export interface Recorder {
   readonly commands: Array<{ readonly sessionId: string; readonly name: string; readonly text: string }>;
   readonly killed: number[];
   readonly usageReads: number[];
+  readonly usageSince: number[];
   readonly aborted: string[];
   readonly audited: string[];
   readonly modelRequests: Array<{ readonly directory: string; readonly all: boolean }>;
@@ -164,7 +165,7 @@ const notInTests = (what: string) => Effect.die(`${what} is not available in uni
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
-    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], usageReads: [], aborted: [], audited: [], appended: [],
+    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], usageReads: [], usageSince: [], aborted: [], audited: [], appended: [],
     modelRequests: [], checkedModels: [], settingWrites: [], healRequests: [], pruned: [], swept: [], processRuns: [],
     states: [], patches: [], patchRequests: [], discarded: [], pinned: [], unpinned: [], ignoreChecks: [], auditReads: [],
     inboxReads: [], inboxReplies: [], inboxSaves: [],
@@ -283,7 +284,8 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         return world.checkModel?.(model) ?? Effect.succeed(false);
       }),
       serverUrl: Effect.succeed(Option.fromUndefinedOr(world.serverUrl)),
-      sessionUsage: () => Effect.suspend(() => {
+      sessionUsage: (_client, _sessionId, sinceMs) => Effect.suspend(() => {
+        recorder.usageSince.push(sinceMs);
         const usages = world.usages ?? [emptyUsage()];
         const next = usages[Math.min(recorder.usageReads.length, usages.length - 1)] ?? emptyUsage();
         recorder.usageReads.push(recorder.usageReads.length + 1);

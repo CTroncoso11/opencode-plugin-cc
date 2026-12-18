@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test, type TestContext } from "node:test";
-import { Cause, Effect, Exit, Fiber, Option, Stream } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 import { useDataDir } from "../support.ts";
 import { serveV2 } from "../v2-fixture.mjs";
 import { makeWorld, type World } from "./fakes.ts";
 import { exitCodeOf, OpenCodeError, type CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
-import { withBudgetWatch, type BudgetPlan, type BudgetWatchInput } from "../../plugins/opencode/src/core/budget-watch.ts";
+import { afterSpending, withBudgetWatch, type BudgetPlan, type BudgetWatchInput } from "../../plugins/opencode/src/core/budget-watch.ts";
 import type { Usage } from "../../plugins/opencode/src/core/domain/usage.ts";
 import type { ConnectedClient } from "../../plugins/opencode/src/lib/opencode-server.ts";
 import { jobDataPath } from "../../plugins/opencode/src/lib/state.ts";
@@ -87,6 +87,9 @@ test("a run that crosses the limit mid-run is aborted, keeps its partial output 
   assert.deepEqual(world.recorder.aborted, ["session-1"]);
   assert.equal(world.recorder.usageReads.length, 3);
   assert.deepEqual(world.recorder.upserts.map((entry) => entry.job), [
+    { id: "job-1", usage: costing(0.1) },
+    { id: "job-1", usage: costing(0.4) },
+    { id: "job-1", usage: costing(0.9, 3) },
     { id: "job-1", stopReason: failure?.message, usage: costing(0.9, 3) },
   ]);
   assert.deepEqual(JSON.parse(fs.readFileSync(jobDataPath(input.workspace, "job-1"), "utf8")), { rendered: "half an answer", summary: "half an answer" });
@@ -113,7 +116,7 @@ test("a run that starts over the daily budget never starts", async (t) => {
 
 test("an event wakes the check before the poll, and a stream that drops falls back to polling", async (t) => {
   const dropped = new OpenCodeError({ message: "the event stream closed" });
-  const { input, world } = await fixture(t, {
+  const { input, logs, world } = await fixture(t, {
     usages: [costing(0.1), costing(0.7)],
     activity: Stream.make(undefined).pipe(Stream.concat(Stream.fail(dropped))),
   });
@@ -121,6 +124,43 @@ test("an event wakes the check before the poll, and a stream that drops falls ba
   const exit = await Effect.runPromise(drive(withBudgetWatch(input, run), 10).pipe(Effect.provide([world.layer, TestClock.layer()])));
   assert.equal(failureOf(exit)?._tag, "BudgetExceededError");
   assert.equal(world.recorder.usageReads.length, 2);
+  assert.ok(logs.some((line) => line === "[watchdog] the event stream dropped, polling instead: the event stream closed"));
+});
+
+test("an event triggers a check without the clock moving", async (t) => {
+  const { input, world } = await fixture(t, { usages: [costing(0.9)], activity: Stream.make(undefined).pipe(Stream.concat(Stream.never)) });
+  const exit = await Effect.runPromise(Effect.exit(withBudgetWatch(input, lasting(3_600_000).run)).pipe(Effect.provide([world.layer, TestClock.layer()])));
+  assert.equal(failureOf(exit)?._tag, "BudgetExceededError");
+  assert.equal(world.recorder.usageReads.length, 1);
+});
+
+test("a run that fails because the abort reached it still ends as the budget failure", async (t) => {
+  const aborted = Deferred.makeUnsafe<void>();
+  const { input, world } = await fixture(t, {
+    usages: [costing(0.9)], partialOutput: "half an answer", abortSession: Effect.sync(() => void Deferred.doneUnsafe(aborted, Effect.void)),
+  });
+  const run = Deferred.await(aborted).pipe(Effect.andThen(Effect.fail(new OpenCodeError({ message: "the session was aborted" }))));
+  const exit = await Effect.runPromise(drive(withBudgetWatch(input, run), 10).pipe(Effect.provide([world.layer, TestClock.layer()])));
+  const failure = failureOf(exit);
+  assert.equal(failure?._tag, "BudgetExceededError");
+  assert.match(failure?.message ?? "", /^budget: job cost \$0\.90/);
+  const stored = world.recorder.upserts.map((entry) => entry.job).find((job) => job["stopReason"]);
+  assert.equal(stored?.["stopReason"], failure?.message);
+  assert.deepEqual(JSON.parse(fs.readFileSync(jobDataPath(input.workspace, "job-1"), "utf8")), { rendered: "half an answer", summary: "half an answer" });
+});
+
+test("a session is not counted twice when its usage is recorded elsewhere", async (t) => {
+  const { input, world } = await fixture(t, { usages: [costing(0.9)] });
+  const exit = await Effect.runPromise(drive(withBudgetWatch({ ...input, recordUsage: false }, lasting(3_600_000).run), 10).pipe(Effect.provide([world.layer, TestClock.layer()])));
+  assert.equal(failureOf(exit)?._tag, "BudgetExceededError");
+  assert.ok(world.recorder.upserts.every((entry) => !("usage" in entry.job)));
+});
+
+test("a second session of the job gets what the first one left", () => {
+  const plan: BudgetPlan = { limits: { maxCostUSD: 1, maxSteps: 5 }, dailyUSD: 3, spentBeforeUSD: 1, reason: null };
+  assert.deepEqual(afterSpending(plan, costing(0.4, 2)), { limits: { maxCostUSD: 0.6, maxSteps: 3 }, dailyUSD: 3, spentBeforeUSD: 1.4, reason: null });
+  assert.deepEqual(afterSpending({ ...plan, limits: {} }, costing(0.4, 2)).limits, {});
+  assert.ok((afterSpending(plan, costing(2, 9)).limits.maxCostUSD ?? 0) > 0);
 });
 
 test("a session that cannot be aborted still ends the run with the budget failure", async (t) => {
