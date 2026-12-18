@@ -2,7 +2,7 @@
 // --max-files, --max-lines and --timeout. The timeout is checked on each
 // progress poll, so it cannot fire after OpenCode has answered.
 
-import { jobChanges } from "../../../scripts/lib/session-diff.mjs";
+import { jobChanges } from "../session-diff.ts";
 import type { JobContext } from "../../core/domain/hooks.ts";
 import type { Limits } from "../../core/domain/limits.ts";
 import type { Usage } from "../../core/domain/usage.ts";

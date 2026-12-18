@@ -2,11 +2,11 @@
 // Each child is a normal task job run by its own task worker; fanout and
 // best-of children run in their own git worktree. The parent keeps a
 // snapshot of its children in `job.parallel`. This module has the parts the
-// report section and JavaScript need; the coordination runs in the Effect
+// report section and the task options need; the coordination runs in the Effect
 // core (src/core/parallel.ts).
 
 import fs from "node:fs";
-import { parseMaxWait } from "../../scripts/lib/job-wait.mjs";
+import { parseMaxWait } from "./job-wait.ts";
 import type {
   ApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind,
 } from "../core/domain/parallel.ts";

@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { CLIENT_PACKAGE, checkClient, installedClientVersion, main, parsePin, pinnedClientVersion, satisfiesPin } from "../.github/scripts/opencode-client.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 
 const SCRIPT = path.resolve(".github/scripts/opencode-client.mjs");
 

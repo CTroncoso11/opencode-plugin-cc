@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
 import { field, jsonField, useDataDir } from "./support.ts";
 import { cli, runStopHook, serveV2, type RecordedCall } from "./v2-fixture.mjs";
-import { stagedTree } from "../plugins/opencode/scripts/lib/git-state.mjs";
+import { stagedTree } from "../plugins/opencode/src/lib/git-state.ts";
 import { emptyUsage } from "../plugins/opencode/src/core/domain/usage.ts";
 import type { ReviewTarget } from "../plugins/opencode/src/core/domain/review.ts";
 import { GLOBAL_SCOPE, setConfigValue } from "../plugins/opencode/src/lib/config.ts";

@@ -3,16 +3,16 @@
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 
 /**
  * Path of a plugin entry point as it ships: the bundle in dist/. With
- * OPENCODE_COMPANION_FROM_SOURCE=1 the unbundled source runs instead.
+ * OPENCODE_COMPANION_FROM_SOURCE=1 the TypeScript source in src/ runs instead.
  * @param {string} name - entry point file name, such as "opencode-companion.mjs"
  * @returns {string}
  */
 export function entryPoint(name) {
-  if (process.env.OPENCODE_COMPANION_FROM_SOURCE === "1") return path.resolve("plugins/opencode/scripts", name);
+  if (process.env.OPENCODE_COMPANION_FROM_SOURCE === "1") return path.resolve("plugins/opencode/src", name.replace(/\.mjs$/, ".ts"));
   const bundle = path.resolve("plugins/opencode/dist", name);
   if (!fs.existsSync(bundle)) throw new Error(`${bundle} is missing. Run "npm run build" first.`);
   return bundle;

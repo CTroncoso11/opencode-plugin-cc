@@ -7,7 +7,7 @@
 // needs a review loads the server client and the Effect runtime.
 
 import process from "node:process";
-import { WAITING_STATUS } from "../scripts/lib/inbox.mjs";
+import { WAITING_STATUS } from "./lib/inbox.ts";
 import type { GateSkipDecision } from "./core/domain/review.ts";
 import { readHookInput } from "./lib/hook-input.ts";
 import { isActiveJob, readJob } from "./lib/job-control.ts";
@@ -64,7 +64,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { dailyBudget } = await import("../scripts/lib/limits.mjs");
+  const { dailyBudget } = await import("./lib/limits.ts");
   const { reason: budgetStop } = dailyBudget(workspace);
   if (budgetStop) {
     logNote(`The stop-time OpenCode review was skipped: ${budgetStop}`);

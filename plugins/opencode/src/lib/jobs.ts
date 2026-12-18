@@ -1,5 +1,5 @@
-// Pure job helpers shared by the JavaScript companion and the Effect core.
-// No Effect import: the JavaScript subcommands and the hooks load this module.
+// Pure job helpers shared by src/lib and the Effect core.
+// No Effect import: the hooks and the extension packs load this module.
 
 import { isRecord, type JsonRecord } from "./json.ts";
 

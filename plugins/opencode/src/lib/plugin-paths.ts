@@ -1,4 +1,4 @@
-// Where the plugin's files are, from source (scripts/, src/) or from the
+// Where the plugin's files are, from source (src/) or from the
 // bundle (dist/, dist/chunks/): every runtime path starts here, never at
 // the folder of one module, which differs between the two layouts.
 
@@ -31,20 +31,22 @@ export function isBundled(): boolean {
 
 /**
  * The file that runs an entry point now: `dist/<base name>` from the bundle,
- * `scripts/<source>` from source. `source` is relative to scripts/, such as
- * "opencode-companion.mjs" or "lib/orphan-launcher.mjs".
+ * `src/<entry>.ts` from source. `entry` is the bundled name relative to src/,
+ * such as "opencode-companion.mjs" or "lib/orphan-launcher.mjs".
  */
-export function entryScript(source: string): string {
-  return isBundled() ? path.join(pluginRoot(), DIST, path.basename(source)) : path.join(pluginRoot(), "scripts", source);
+export function entryScript(entry: string): string {
+  return isBundled()
+    ? path.join(pluginRoot(), DIST, path.basename(entry))
+    : path.join(pluginRoot(), "src", entry.replace(/\.mjs$/, ".ts"));
 }
 
 /**
  * The arguments for `process.execPath` that start an entry point: Node needs
  * the type-stripping flags for sources (they import .ts files) before 22.18.
  */
-export function entryArgs(source: string, args: ReadonlyArray<string>): string[] {
+export function entryArgs(entry: string, args: ReadonlyArray<string>): string[] {
   const flags = !isBundled() && process.versions.bun === undefined
     ? ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"]
     : [];
-  return [...flags, entryScript(source), ...args];
+  return [...flags, entryScript(entry), ...args];
 }

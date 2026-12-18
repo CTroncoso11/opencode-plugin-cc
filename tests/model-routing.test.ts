@@ -320,7 +320,7 @@ test("models lists the server's models with the profiles that use them", async (
   assert.match(text.stdout, /### Model routing/);
 });
 
-const stateModule = JSON.stringify(pathToFileURL(path.resolve("plugins/opencode/scripts/lib/state.mjs")).href);
+const stateModule = JSON.stringify(pathToFileURL(path.resolve("plugins/opencode/src/lib/state.ts")).href);
 
 async function runGate(t: TestContext, run: CliRunner, baseUrl: string, settings: ReadonlyArray<string>) {
   const workspace = createTmpDir("opencode-gate");
@@ -333,7 +333,7 @@ async function runGate(t: TestContext, run: CliRunner, baseUrl: string, settings
   const enable = `import { updateState } from ${stateModule};
 updateState(process.argv[1], (state) => { state.config = { reviewGate: true }; });`;
   await runCommand(process.execPath, ["--input-type=module", "-e", enable, workspace], { env });
-  return { workspace, env, gate: () => runCommand(process.execPath, [path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs")], {
+  return { workspace, env, gate: () => runCommand(process.execPath, [path.resolve("plugins/opencode/src/stop-review-gate-hook.ts")], {
     cwd: workspace, env, input: JSON.stringify({ cwd: workspace, last_assistant_message: "Done." }),
   }) };
 }

@@ -10,7 +10,7 @@
 // Every function is a no-op when the service is unreachable, so callers can
 // heal at the top of status-reading paths without their own error handling.
 
-import { recordAudit } from "../../scripts/lib/audit.mjs";
+import { recordAudit } from "./audit.ts";
 import { describeActivity } from "./progress.ts";
 import { messageOf } from "./errors.ts";
 import { writeJson } from "./fs.ts";

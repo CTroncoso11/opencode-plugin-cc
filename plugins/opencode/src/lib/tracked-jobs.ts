@@ -1,13 +1,13 @@
 // Job lifecycle tracking and progress reporting for the OpenCode companion.
-// runTrackedJob runs a JavaScript runner; the Effect task runner
+// runTrackedJob runs a promise-based runner; the Effect task runner
 // (src/core/task-runner.ts) goes through the same steps.
 
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { recordAudit } from "../../scripts/lib/audit.mjs";
-import { sessionUsage } from "../../scripts/lib/cost.mjs";
+import { recordAudit } from "./audit.ts";
+import { sessionUsage } from "./cost.ts";
 import { jobChanges } from "./session-diff.ts";
-import { sessionMessages } from "../../scripts/lib/usage.mjs";
+import { sessionMessages } from "./usage.ts";
 import type { JobFinishedListener } from "../core/domain/hooks.ts";
 import { getClaudeSessionId } from "./claude-session.ts";
 import { messageOf } from "./errors.ts";

@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { refreshBackgroundJobs } from "../../../scripts/lib/progress.mjs";
+import { refreshBackgroundJobs } from "../../lib/progress.ts";
 import { printJobReport, requireJob } from "../../lib/cli.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { findJob, isActiveJob, isFinishedJob, sortNewestFirst, workspaceJobs, type StoredJob } from "../../lib/job-control.ts";

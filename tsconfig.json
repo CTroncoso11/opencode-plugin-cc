@@ -20,5 +20,5 @@
     "allowJs": true,
     "checkJs": false
   },
-  "include": ["plugins/opencode/src/**/*.ts", "plugins/opencode/scripts/**/*.mjs", "tests/**/*.ts"]
+  "include": ["plugins/opencode/src/**/*.ts", "tests/**/*.ts"]
 }

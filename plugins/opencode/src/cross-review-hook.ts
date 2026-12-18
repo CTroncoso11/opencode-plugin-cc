@@ -11,7 +11,7 @@ import { readHookInput, type HookInput } from "./lib/hook-input.ts";
 import type { JsonRecord } from "./lib/json.ts";
 
 const event = process.argv[2];
-const COMPANION_CALL = /(?:opencode[^\s"'`]*|CLAUDE_PLUGIN_ROOT\}?)[\\/]scripts[\\/]run\.sh\b|opencode-companion\.mjs/;
+const COMPANION_CALL = /(?:opencode[^\s"'`]*|CLAUDE_PLUGIN_ROOT\}?)[\\/]scripts[\\/]run\.sh\b|opencode-companion\.(?:mjs|ts)\b/;
 const MSYS_DRIVE = /^\/([a-zA-Z])(?:\/|$)/;
 const CWD_ARGUMENT = /(?:--cwd|--workspace)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|`([^`]+)`|(\S+))|^\s*cwd:\s*(.+?)\s*$/gm;
 
@@ -66,7 +66,7 @@ async function main(): Promise<void> {
   process.stdout.write(`${JSON.stringify(output)}\n`);
 }
 
-/** Run as a script (also through scripts/cross-review-hook.mjs), not when a test imports the helpers. */
+/** Run as a script, not when a test imports the helpers. */
 const isEntry = import.meta.main === true || /cross-review-hook\.(?:mjs|ts)$/.test(process.argv[1] ?? "");
 
 if (isEntry) {

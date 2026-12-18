@@ -3,9 +3,9 @@
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { createClient } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
+import { createClient } from "../plugins/opencode/src/lib/opencode-server.ts";
 import { createTmpDir, cleanupTmpDir, entryPoint } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 
 const model = (providerID, id, variants = []) => ({ id, modelID: id, providerID, variants: variants.map((v) => ({ id: v })) });
 const DEFAULT_MODELS = [

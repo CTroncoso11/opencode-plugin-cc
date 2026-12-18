@@ -2,8 +2,8 @@
 // session diff, or else the files and lines the session's write tools touched.
 
 import path from "node:path";
-import { worktreeChanges } from "../../scripts/lib/git.mjs";
-import { sessionMessages } from "../../scripts/lib/usage.mjs";
+import { worktreeChanges } from "./git.ts";
+import { sessionMessages } from "./usage.ts";
 import type { JobChanges } from "../core/domain/job.ts";
 import { isRecord, numberOrNull, recordOf, type JsonRecord } from "./json.ts";
 

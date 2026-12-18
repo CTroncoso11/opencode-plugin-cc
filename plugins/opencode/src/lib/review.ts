@@ -3,8 +3,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { snapshotWorktree } from "../../scripts/lib/git.mjs";
-import { currentBranch, hasUncommittedChanges, mergeBase, resolveRev, stagedTree } from "../../scripts/lib/git-state.mjs";
+import { snapshotWorktree } from "./git.ts";
+import { currentBranch, hasUncommittedChanges, mergeBase, resolveRev, stagedTree } from "./git-state.ts";
 import type {
   AdversarialResult, AdversaryChoice, ReviewCacheEntry, ReviewCacheParts, ReviewTarget,
 } from "../core/domain/review.ts";

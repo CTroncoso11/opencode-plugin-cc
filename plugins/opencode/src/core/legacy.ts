@@ -1,4 +1,4 @@
-// Calls into JavaScript modules that are not migrated yet, from Effect.
+// Calls into the promise-based modules of src/lib, from Effect.
 
 import { Effect, Schema } from "effect";
 import type { OptionSchema } from "../lib/args.ts";
@@ -32,7 +32,7 @@ export interface ExtendedInput<Options> {
 }
 
 /**
- * Parse a subcommand's arguments as the JavaScript commands do (the packs'
+ * Parse a subcommand's arguments with src/lib/args.ts (the packs'
  * extra options and validators included), then type them with its spec.
  */
 export const extendedCommandInput = <Options>(

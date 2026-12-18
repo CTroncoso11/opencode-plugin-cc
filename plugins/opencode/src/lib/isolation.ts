@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { sessionMessages } from "../../scripts/lib/usage.mjs";
+import { sessionMessages } from "./usage.ts";
 import type { IsolationInfo, WorktreeInfo } from "../core/domain/worktree.ts";
 import { healJobs } from "./auto-heal.ts";
 import { requireJob, type LocatedJob } from "./cli.ts";

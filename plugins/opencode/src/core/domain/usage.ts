@@ -38,7 +38,7 @@ const count = (value: unknown): number => (typeof value === "number" ? value : 0
 
 /**
  * A stored usage total (`job.usage`, a review cache entry), read as the
- * JavaScript commands added it: a missing count, cost or step total is 0.
+ * companion has always added it: a missing count, cost or step total is 0.
  * Null when the value is not a record.
  */
 export function usageOrNull(value: unknown): Usage | null {

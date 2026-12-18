@@ -3,7 +3,7 @@
 // the fanout of runJobs is bounded by its concurrency.
 
 import { Clock, Console, Effect, Exit, FiberSet, Layer, ManagedRuntime, Schedule } from "effect";
-import { refreshInbox } from "../../scripts/lib/inbox-state.mjs";
+import { refreshInbox } from "../lib/inbox-state.ts";
 import { printJobReport } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { isActiveJob, type StoredJob } from "../lib/job-control.ts";
@@ -178,11 +178,11 @@ const legacyResult = <A>(exit: Exit.Exit<A, CompanionFailure>): A => {
   throw legacyErrorOf(exit.cause);
 };
 
-/** Run a wait for JavaScript callers: a failure rejects with the error JavaScript expects. */
+/** Run a wait for promise-based callers: a failure rejects with the error they expect. */
 const runWait = <A>(program: Effect.Effect<A, CompanionFailure, JobWaitServices>, signal?: AbortSignal): Promise<A> =>
   Effect.runPromiseExit(program.pipe(Effect.provide(layer)), signalOptions(signal)).then(legacyResult);
 
-/** jobPoller for JavaScript callers: its services live as long as the poller. */
+/** jobPoller for promise-based callers: its services live as long as the poller. */
 export function jobPollerPromise(workspace: string): JobPollerPromise {
   const runtime = ManagedRuntime.make(layer);
   const poller = runtime.runPromise(jobPoller(workspace));

@@ -74,7 +74,7 @@ const openCodeError = (text: (cause: unknown) => string) => (cause: unknown) => 
 
 const toOpenCodeError = openCodeError(errorText);
 
-/** An Error's own message without its name, as the JavaScript subcommands printed it. */
+/** An Error's own message without its name, as the v2 subcommands printed it. */
 export const toPlainOpenCodeError = openCodeError((cause) => (cause instanceof Error ? cause.message : errorText(cause)));
 
 /** A client request whose AbortSignal is aborted when the effect is interrupted. */

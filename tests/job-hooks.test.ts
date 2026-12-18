@@ -75,7 +75,7 @@ describe("job hooks", () => {
   });
 
   it("one registry holds the hooks of JavaScript packs and of TypeScript packs", async () => {
-    const legacy = await import("../plugins/opencode/scripts/lib/job-hooks.mjs");
+    const legacy = await import("../plugins/opencode/src/lib/job-hooks.ts");
     legacy.registerJobHook({ id: "from-js", onAfterRun() {} });
     registerJobHook({ id: "from-ts", onAfterRun() {} });
     assert.deepEqual(listJobHooks("onAfterRun").map((hook) => hook.id), ["from-js", "from-ts"]);

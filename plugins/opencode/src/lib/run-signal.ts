@@ -1,6 +1,6 @@
-// The interruption of the command that runs JavaScript code, as an
+// The interruption of the command that runs promise-based code, as an
 // AbortSignal that follows that code across awaits: a task run started deep
-// inside JavaScript (model routing, flows) is interrupted with its command.
+// inside it (model routing, flows) is interrupted with its command.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 

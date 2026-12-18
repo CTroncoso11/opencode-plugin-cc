@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
-import { assertNoSecrets } from "../../../scripts/lib/secret-scan.mjs";
+import { assertNoSecrets } from "../../lib/secret-scan.ts";
 import { readPrompt } from "../../lib/args.ts";
 import { errorCode, messageOf, usageError } from "../../lib/errors.ts";
 import { isRecord, stringValue } from "../../lib/json.ts";

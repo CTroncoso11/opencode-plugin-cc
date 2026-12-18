@@ -1,6 +1,6 @@
 // Plugin settings: global values in the plugin data dir, merged with
 // per-workspace overrides kept in the workspace state. No Effect import: the
-// JavaScript subcommands and the hooks read settings too. The Effect core
+// hooks and the extension packs read settings too. The Effect core
 // reads them through the Settings service (src/core/services/Settings.ts).
 
 import { CONFIG_DEFAULTS, GLOBAL_SCOPE, type Config, type ConfigKey, type ModelChoice } from "../core/domain/config.ts";

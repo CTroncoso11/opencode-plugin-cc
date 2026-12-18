@@ -47,7 +47,7 @@ const JobPrunerOnStore = Layer.effect(JobPruner, Effect.gen(function* () {
       }),
     sweepSnapshots: (workspace) =>
       Effect.tryPromise(async () => {
-        const { sweepSnapshots } = await import("../../../scripts/lib/isolation.mjs");
+        const { sweepSnapshots } = await import("../../lib/isolation.ts");
         await sweepSnapshots(workspace);
       }).pipe(Effect.ignore),
   };

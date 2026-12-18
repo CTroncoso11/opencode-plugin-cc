@@ -2,36 +2,37 @@
 # Start the OpenCode companion with Bun (>= 1.4) when it is on PATH, else Node (>= 22.6).
 #
 #   sh run.sh <subcommand> [args...]     runs opencode-companion.mjs
-#   sh run.sh <script>.mjs [args...]     runs another entry point (hooks)
+#   sh run.sh <entry>.mjs [args...]      runs another entry point (hooks)
 #
-# Entry points run from the bundled ../dist/<script>.mjs. When dist/ is missing
+# Entry points run from the bundled ../dist/<entry>.mjs. When dist/ is missing
 # (a source checkout that was not built), or OPENCODE_COMPANION_FROM_SOURCE=1,
-# the source file in this folder runs instead. Without dist/ and without
-# node_modules (a copy of main installed as a plugin), it explains how to switch
-# to the compiled release.
+# the TypeScript source ../src/<entry>.ts runs instead. Without dist/ and
+# without node_modules (a copy of main installed as a plugin), it explains how
+# to switch to the compiled release.
 # OPENCODE_COMPANION_RUNTIME=node|bun forces one runtime.
 
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
-root=$(dirname -- "$dir")
+root=${dir%/*}
 case "${1:-}" in
   *.mjs) name=$1; shift ;;
   *) name=opencode-companion.mjs ;;
 esac
 
-# has_client <dir>: @opencode/client is in a node_modules at or above <dir>.
+# has_client <dir>: @opencode/client is in a node_modules at or above <dir>
+# (an absolute path). No subshells: a failed fork must not end the walk early.
 has_client() {
   d=$1
-  while :; do
+  while [ -n "$d" ]; do
     [ -d "$d/node_modules/@opencode/client" ] && return 0
-    parent=$(dirname -- "$d")
-    [ "$parent" = "$d" ] && return 1
-    d=$parent
+    d=${d%/*}
   done
+  [ -d "/node_modules/@opencode/client" ]
 }
 
 script=$root/dist/$name
+source=$root/src/${name%.mjs}.ts
 if [ "${OPENCODE_COMPANION_FROM_SOURCE:-}" = 1 ] || [ ! -f "$script" ]; then
-  script=$dir/$name
+  script=$source
 fi
 if [ ! -d "$root/dist" ] && [ "${OPENCODE_COMPANION_FROM_SOURCE:-}" != 1 ] && ! has_client "$root"; then
   cat >&2 <<'EOF'
@@ -76,8 +77,8 @@ if ! version_at_least "$node_version" 22 6; then
   echo "opencode-companion: Node.js 22.6 or later, or Bun 1.4 or later, is required (node: ${node_version:-not found})." >&2
   exit 1
 fi
-# Sources may import TypeScript; Node 22.6 to 22.17 strips types only with this flag.
-if [ "$script" = "$dir/$name" ]; then
+# Node 22.6 to 22.17 runs TypeScript sources only with this flag.
+if [ "$script" = "$source" ]; then
   exec node --experimental-strip-types --disable-warning=ExperimentalWarning "$script" "$@"
 fi
 exec node "$script" "$@"

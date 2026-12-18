@@ -266,7 +266,7 @@ async function stopHookWith(t: TestContext, jobs: ReadonlyArray<{ readonly id: s
   const workspace = createTmpDir();
   useDataDir(t, workspace);
   for (const job of jobs) upsertJob(workspace, job);
-  const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
+  const script = path.resolve("plugins/opencode/src/stop-review-gate-hook.ts");
   return runCommand(process.execPath, [script], {
     cwd: workspace, env: { ...process.env }, input: JSON.stringify({ cwd: workspace, session_id: "claude-session" }),
   });

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { serveV2 } from "./v2-fixture.mjs";
-import { resolveExecutable, runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { resolveExecutable, runCommand } from "../plugins/opencode/src/lib/process.ts";
 
 const PLUGIN = path.resolve("plugins/opencode");
 const AGENTS = ["opencode-worker", "opencode-investigator"];
@@ -125,7 +125,7 @@ describe("forwarding skill commands", { skip: !SH && "sh is not on PATH" }, () =
     const rules = calls.filter((c) => c.method === "PATCH").at(-1).body.permissions;
     assert.ok(rules.some((p) => p.action === "question" && p.effect === "deny"), "the forwarded job runs unattended");
 
-    const script = path.join(PLUGIN, "scripts", "opencode-companion.mjs");
+    const script = path.join(PLUGIN, "src", "opencode-companion.ts");
     const started = await runCommand(process.execPath, [script, "task", "--background", "--cwd", folder, "Second task"], { env });
     const second = started.stdout.match(/background: (\S+)/)?.[1];
     assert.ok(second, started.stderr);

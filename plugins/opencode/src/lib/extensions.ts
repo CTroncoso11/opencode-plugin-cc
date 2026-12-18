@@ -1,6 +1,5 @@
-// Packs that add report sections, job hooks or options. JavaScript packs live
-// in scripts/lib/<folder>/*.mjs, migrated ones in src/lib/<folder>/*.ts; both
-// load the same way. The bundle needs static imports, so a new pack file gets
+// Packs that add report sections, job hooks or options, in
+// src/lib/<folder>/*.ts. The bundle needs static imports, so a new pack file gets
 // a line here, report sections first, then job hooks, each folder by file
 // name; tests/extensions.test.ts checks the list against the folders.
 

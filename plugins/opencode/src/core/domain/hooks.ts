@@ -1,4 +1,4 @@
-// The job hook contract (scripts/lib/job-hooks.mjs): packs add watchdogs,
+// The job hook contract (src/lib/job-hooks.ts): packs add watchdogs,
 // verification, notification and audit to every task run.
 
 import type { Mutable } from "effect/Types";
@@ -60,5 +60,5 @@ export interface JobHook {
   readonly onAfterRun?: (ctx: JobContext, result: RunResult) => unknown;
 }
 
-/** `onJobFinished` listeners (lib/tracked-jobs.mjs) see every ending of a job. */
+/** `onJobFinished` listeners (src/lib/tracked-jobs.ts) see every ending of a job. */
 export type JobFinishedListener = (job: JobRecord, workspace: string) => unknown;

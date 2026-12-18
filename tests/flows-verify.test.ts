@@ -24,7 +24,7 @@ const ENV_KEYS = [
   "OPENCODE_COMPLETION_POLL_MS", "OPENCODE_PROMPT_TIMEOUT_MS",
 ];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
-const HOOK_SCRIPT = path.resolve("plugins/opencode/scripts/cross-review-hook.mjs");
+const HOOK_SCRIPT = path.resolve("plugins/opencode/src/cross-review-hook.ts");
 
 // Read when src/lib/opencode-server.ts loads, so every module that imports it loads below.
 const load = async () => ({
@@ -34,10 +34,10 @@ const load = async () => ({
   ...await import("../plugins/opencode/src/lib/state.ts"),
   ...await import("../plugins/opencode/src/lib/verify.ts"),
   ...await import("../plugins/opencode/src/lib/plan-first.ts"),
-  ...await import("../plugins/opencode/scripts/lib/cross-review.mjs"),
+  ...await import("../plugins/opencode/src/lib/cross-review.ts"),
   ...await import("../plugins/opencode/src/lib/config.ts"),
   ...await import("../plugins/opencode/src/lib/render.ts"),
-  ...await import("../plugins/opencode/scripts/cross-review-hook.mjs"),
+  ...await import("../plugins/opencode/src/cross-review-hook.ts"),
   ...await import("../plugins/opencode/src/lib/auto-heal.ts"),
   ...await import("../plugins/opencode/src/lib/job-hooks.ts"),
   ...await import("../plugins/opencode/src/core/approval.ts"),

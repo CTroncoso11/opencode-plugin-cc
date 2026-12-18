@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 import { cli, serveV2 } from "./v2-fixture.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 
 const TRICKY_PROMPT = [
   `Line 1: "double" and 'single' quotes, $HOME and \`backticks\``,
@@ -59,7 +59,7 @@ test("a background task run from source passes the type-stripping flag to its wo
   const { baseUrl } = await serveV2(t);
   // Node before 22.18 does not strip types by default; this makes Node 24 behave the same.
   const run = cli(t, baseUrl, { NODE_OPTIONS: "--no-experimental-strip-types" });
-  const source = path.resolve("plugins/opencode/scripts/opencode-companion.mjs");
+  const source = path.resolve("plugins/opencode/src/opencode-companion.ts");
   const flags = ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"];
   const started = await runCommand(process.execPath, [...flags, source, "task", "--background", "Reply with the final output"], {
     cwd: run.dataDir, env: run.env,

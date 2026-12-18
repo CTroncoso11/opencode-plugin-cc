@@ -29,7 +29,7 @@ const load = async () => {
     ...await import("../plugins/opencode/src/lib/render.ts"),
     ...await import("../plugins/opencode/src/lib/config.ts"),
     ...await import("../plugins/opencode/src/lib/report-sections/cost-limits.ts"),
-    ...await import("../plugins/opencode/scripts/lib/session-diff.mjs"),
+    ...await import("../plugins/opencode/src/lib/session-diff.ts"),
     ...await import("../plugins/opencode/src/lib/auto-heal.ts"),
     ...await import("../plugins/opencode/src/core/spend.ts"),
     ...await import("../plugins/opencode/src/core/services/AuditLog.ts"),

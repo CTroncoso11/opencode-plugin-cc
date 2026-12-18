@@ -6,7 +6,7 @@
 
 import fs from "node:fs";
 import { Clock, Console, Effect, Layer } from "effect";
-import { runVerifyCommand } from "../../scripts/lib/verify.mjs";
+import { runVerifyCommand } from "../lib/verify.ts";
 import { connectChecked } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { childAttempt } from "../lib/attempts.ts";

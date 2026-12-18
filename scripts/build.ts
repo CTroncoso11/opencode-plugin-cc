@@ -3,7 +3,7 @@
 // only when it runs. dist/ carries every dependency, so it needs no node_modules;
 // dist/THIRD_PARTY_LICENSES.txt holds the licenses of the bundled packages.
 
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { LICENSES_FILE, writeThirdPartyLicenses } from "./third-party.mjs";
@@ -11,7 +11,7 @@ import { LICENSES_FILE, writeThirdPartyLicenses } from "./third-party.mjs";
 const PLUGIN = path.resolve(import.meta.dir, "../plugins/opencode");
 const OUT_DIR = path.join(PLUGIN, "dist");
 
-/** Entry points by their path under scripts/ (and src/), without the extension. Each bundles into dist/<base name>.mjs. */
+/** Entry points by their path under src/, without the extension. Each bundles into dist/<base name>.mjs. */
 export const ENTRY_POINTS = [
   "opencode-companion",
   "stop-review-gate-hook",
@@ -20,11 +20,6 @@ export const ENTRY_POINTS = [
   "lib/orphan-launcher",
 ] as const;
 
-/** A migrated entry point lives in src/<name>.ts; until then it is scripts/<name>.mjs. */
-function entrySource(name: string): string {
-  const migrated = path.join(PLUGIN, "src", `${name}.ts`);
-  return existsSync(migrated) ? migrated : path.join(PLUGIN, "scripts", `${name}.mjs`);
-}
 
 /** The @opencode/client version the bundle carries, for the server version check. */
 function clientVersion(): string {
@@ -47,7 +42,7 @@ function externalImports(file: string): string[] {
 
 rmSync(OUT_DIR, { recursive: true, force: true });
 const result = await Bun.build({
-  entrypoints: ENTRY_POINTS.map(entrySource),
+  entrypoints: ENTRY_POINTS.map((name) => path.join(PLUGIN, "src", `${name}.ts`)),
   outdir: OUT_DIR,
   naming: { entry: "[name].mjs", chunk: "chunks/[name]-[hash].mjs" },
   splitting: true,

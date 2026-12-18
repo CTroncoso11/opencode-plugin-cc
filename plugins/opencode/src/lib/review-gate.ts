@@ -1,6 +1,6 @@
 // Stop review gate: which model reviews, and when the review can be skipped.
 
-import { worktreeFingerprint } from "../../scripts/lib/git-state.mjs";
+import { worktreeFingerprint } from "./git-state.ts";
 import type { GateFingerprint, GateLast, GateModel, GateSkipDecision, GateVerdict } from "../core/domain/review.ts";
 import { getConfig, resolveProfile } from "./config.ts";
 import { messageOf } from "./errors.ts";

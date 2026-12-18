@@ -11,7 +11,7 @@ import { GLOBAL_SCOPE } from "../../plugins/opencode/src/core/domain/config.ts";
 import { jsonField, useDataDir } from "../support.ts";
 import { AuditLogLive } from "../../plugins/opencode/src/core/services/AuditLog.ts";
 import { auditLogPath, spentSince, startOfDay } from "../../plugins/opencode/src/lib/audit.ts";
-import { appendLine } from "../../plugins/opencode/scripts/lib/fs.mjs";
+import { appendLine } from "../../plugins/opencode/src/lib/fs.ts";
 import { createTmpDir } from "../helpers.mjs";
 import { job, makeWorld, run, WORKSPACE } from "./fakes.ts";
 

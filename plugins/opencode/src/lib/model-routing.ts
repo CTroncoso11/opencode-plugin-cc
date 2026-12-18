@@ -1,10 +1,10 @@
 // Model routing: per-command models, profiles, and escalation to the next
-// profile after a failed task. No Effect import: the JavaScript subcommands
-// (result, review, the flows) read escalation chains too.
+// profile after a failed task. No Effect import: the extension packs and the
+// hooks read escalation chains too.
 
 import process from "node:process";
-import { worktreeChanges } from "../../scripts/lib/git.mjs";
-import { usageForSession } from "../../scripts/lib/usage.mjs";
+import { worktreeChanges } from "./git.ts";
+import { usageForSession } from "./usage.ts";
 import type { Config } from "../core/domain/config.ts";
 import type { Usage } from "../core/domain/usage.ts";
 import { configuredModel, getConfig, resolveProfile } from "./config.ts";

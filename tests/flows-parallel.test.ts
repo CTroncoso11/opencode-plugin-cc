@@ -14,7 +14,7 @@ import {
 import { decodeQueue } from "../plugins/opencode/src/lib/queue.ts";
 import { CompanionError } from "../plugins/opencode/src/lib/errors.ts";
 import type { StoredJob } from "../plugins/opencode/src/lib/job-control.ts";
-import { runVerifyCommand } from "../plugins/opencode/scripts/lib/verify.mjs";
+import { runVerifyCommand } from "../plugins/opencode/src/lib/verify.ts";
 import { extendOptions } from "../plugins/opencode/src/lib/args.ts";
 
 async function gitRepo(t: TestContext): Promise<string> {
@@ -335,7 +335,7 @@ test("cancel also cancels the active jobs a parent started; the poller fails a j
   const { findJob } = await import("../plugins/opencode/src/lib/job-control.ts");
   const { upsertJob } = await import("../plugins/opencode/src/lib/state.ts");
   const { cancelJob } = await import("../plugins/opencode/src/core/job-cancel.ts");
-  const { jobPoller } = await import("../plugins/opencode/scripts/lib/job-wait.mjs");
+  const { jobPoller } = await import("../plugins/opencode/src/lib/job-wait.ts");
 
   const parent = createJobRecord(workspace, "fanout", { status: "running" });
   const child = createJobRecord(workspace, "task", { status: "pending", parentJobId: parent.id });

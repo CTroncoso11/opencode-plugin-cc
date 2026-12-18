@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { autoHealJob } from "../plugins/opencode/scripts/lib/auto-heal.mjs";
+import { autoHealJob } from "../plugins/opencode/src/lib/auto-heal.ts";
 import { formatModel, validateModel } from "../plugins/opencode/src/lib/opencode-server.ts";
 import { jobDataPath, updateState, upsertJob } from "../plugins/opencode/src/lib/state.ts";
-import { readAudit } from "../plugins/opencode/scripts/lib/audit.mjs";
+import { readAudit } from "../plugins/opencode/src/lib/audit.ts";
 import { setConfigValue } from "../plugins/opencode/src/lib/config.ts";
 import { createTmpDir } from "./helpers.mjs";
 import { callWhere, field, jsonField, records, storedJobs, usageError, useDataDir } from "./support.ts";

@@ -22,7 +22,7 @@ type Signal = (typeof SIGNALS)[number];
  * Run a command program with its services and settle on an exit code. A typed
  * failure is printed as one line on stderr. SIGINT and SIGTERM interrupt the
  * program, so its finalizers (locks, sessions, worktrees) run; then the signal
- * is raised again and ends the process the way it ends a JavaScript subcommand
+ * is raised again and ends the process the way an unhandled signal does
  * (exit status 130 or 143 in a POSIX shell), so the promise does not settle.
  */
 export function runCommand<R>(

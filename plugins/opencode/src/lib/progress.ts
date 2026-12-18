@@ -1,6 +1,6 @@
 // Live progress of a running task and the OpenCode background jobs of its session.
 
-import { sessionMessages, sumUsage } from "../../scripts/lib/usage.mjs";
+import { sessionMessages, sumUsage } from "./usage.ts";
 import type { Activity } from "../core/domain/job.ts";
 import type { BackgroundJob, JobProgress } from "../core/domain/progress.ts";
 import type { Usage } from "../core/domain/usage.ts";

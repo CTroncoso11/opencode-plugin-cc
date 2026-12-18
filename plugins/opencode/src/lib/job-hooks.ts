@@ -1,6 +1,6 @@
 // Lifecycle hooks for task runs: watchdogs, verification, notification, audit.
-// Packs register them from JavaScript (lib/job-hooks/*.mjs) or TypeScript
-// (src/lib/job-hooks/*.ts); with no hook registered a task runs as before.
+// Packs register them from src/lib/job-hooks/*.ts; with no hook registered a
+// task runs as before.
 
 import type { JobContext, JobHook, JobHookEvent, ProgressSnapshot, RunResult } from "../core/domain/hooks.ts";
 import type { JobRecord } from "../core/domain/job.ts";

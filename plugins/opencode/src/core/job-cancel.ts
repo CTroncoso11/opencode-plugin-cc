@@ -17,7 +17,7 @@ import { nowIso } from "./time.ts";
 
 export const WORKER_EXIT_WAIT = "3 seconds";
 const WORKER_POLL = Schedule.spaced("100 millis");
-const COMPANION_SCRIPT_NAME = "opencode-companion.mjs";
+const COMPANION_SCRIPT_NAME = "opencode-companion.";
 const DEFAULT_REASON = "Cancelled by user";
 
 type CancelServices = StateStore | OpenCode | Process | AuditLog;
@@ -102,8 +102,8 @@ export const layer = Layer.mergeAll(AuditLogLive, OpenCodeLive, ProcessLive, Sta
 const runCancel = <A>(program: Effect.Effect<A, CompanionFailure, CancelServices>): Promise<A> =>
   Effect.runPromise(program.pipe(Effect.provide(layer)));
 
-/** cancel for JavaScript callers. */
+/** cancel for promise-based callers. */
 export const cancelJob = (workspace: string, job: StoredJob, reason?: string): Promise<string[]> => runCancel(cancel(workspace, job, reason));
 
-/** cancelChildren for JavaScript callers. */
+/** cancelChildren for promise-based callers. */
 export const cancelChildJobs = (workspace: string, parentId: string): Promise<string[]> => runCancel(cancelChildren(workspace, parentId));

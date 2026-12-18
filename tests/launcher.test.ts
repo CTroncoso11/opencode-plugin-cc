@@ -19,14 +19,14 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
   before(() => {
     dir = createTmpDir("opencode-launcher");
     scripts = path.join(dir, "scripts");
+    const src = path.join(dir, "src");
     const dist = path.join(dir, "dist");
-    fs.mkdirSync(scripts);
-    fs.mkdirSync(dist);
+    for (const folder of [scripts, src, dist]) fs.mkdirSync(folder);
     fs.copyFileSync(LAUNCHER, path.join(scripts, "run.sh"));
     for (const name of ["companion", "hook", "unbuilt"]) {
-      const file = name === "companion" ? "opencode-companion.mjs" : `${name}.mjs`;
-      fs.writeFileSync(path.join(scripts, file), probe(`source:${name}`));
-      if (name !== "unbuilt") fs.writeFileSync(path.join(dist, file), probe(`dist:${name}`));
+      const entry = name === "companion" ? "opencode-companion" : name;
+      fs.writeFileSync(path.join(src, `${entry}.ts`), probe(`source:${name}`));
+      if (name !== "unbuilt") fs.writeFileSync(path.join(dist, `${entry}.mjs`), probe(`dist:${name}`));
     }
     fakeBin = path.join(dir, "fake-bin");
     fs.mkdirSync(fakeBin);
@@ -54,7 +54,7 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     assert.deepEqual(JSON.parse(out.stdout), { runtime: "node", script: "dist:hook", args: ["SessionEnd"] });
   });
 
-  it("runs the source file when the bundle is missing or OPENCODE_COMPANION_FROM_SOURCE=1", async () => {
+  it("runs the TypeScript source when the bundle is missing or OPENCODE_COMPANION_FROM_SOURCE=1", async () => {
     const PATH = pathWithoutBun;
     assert.equal(jsonField((await launch({ PATH }, "unbuilt.mjs")).stdout, "script"), "source:unbuilt");
     assert.equal(jsonField((await launch({ PATH, OPENCODE_COMPANION_FROM_SOURCE: "1" }, "status")).stdout, "script"), "source:companion");
@@ -62,9 +62,9 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
 
   it("explains how to switch to the release when there is no dist/ and no @opencode/client", async (t) => {
     const plugin = path.join(dir, "unbuilt-plugin");
-    fs.mkdirSync(path.join(plugin, "scripts"), { recursive: true });
+    for (const folder of ["scripts", "src"]) fs.mkdirSync(path.join(plugin, folder), { recursive: true });
     fs.copyFileSync(LAUNCHER, path.join(plugin, "scripts", "run.sh"));
-    fs.writeFileSync(path.join(plugin, "scripts", "opencode-companion.mjs"), probe("source:companion"));
+    fs.writeFileSync(path.join(plugin, "src", "opencode-companion.ts"), probe("source:companion"));
     const run = (env: Readonly<Record<string, string>> = {}) => runCommand(SH, [path.join(plugin, "scripts", "run.sh"), "status"], {
       env: { PATH: pathWithoutBun, OPENCODE_COMPANION_RUNTIME: "", OPENCODE_COMPANION_FROM_SOURCE: "", ...env },
     });

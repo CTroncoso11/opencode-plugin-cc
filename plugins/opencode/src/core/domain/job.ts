@@ -163,7 +163,7 @@ const decodeState = lenientDecoder({
 const decodeConfig = lenientDecoder(WorkspaceConfig.fields);
 
 /**
- * Decode state.json leniently, as the JavaScript commands read it: a field
+ * Decode state.json leniently, as the promise-based modules read it: a field
  * that does not match its schema is left out, a record without a string `id`
  * is left out, and a missing file is empty.
  */

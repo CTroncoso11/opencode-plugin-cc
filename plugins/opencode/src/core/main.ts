@@ -9,7 +9,7 @@ type Run = (argv: ReadonlyArray<string>) => Promise<ExitCode>;
  * module exports its program and the Layer of the services it uses, and is
  * loaded on demand, so a call loads only its own code.
  */
-const COMMANDS = {
+export const CORE_COMMANDS = {
   setup: async (argv) => {
     const { setup, layer } = await import("./commands/setup.ts");
     return runCommand("setup", setup(argv), layer);
@@ -121,8 +121,8 @@ const COMMANDS = {
   },
 } as const satisfies Record<string, Run>;
 
-export type CoreCommand = keyof typeof COMMANDS;
+export type CoreCommand = keyof typeof CORE_COMMANDS;
 
 export function runCoreCommand(name: CoreCommand, argv: ReadonlyArray<string>): Promise<ExitCode> {
-  return COMMANDS[name](argv);
+  return CORE_COMMANDS[name](argv);
 }

@@ -1,68 +1,31 @@
-// Subcommand registry. A JavaScript subcommand is scripts/commands/<name>.mjs
-// (exports `schema` and `run(argv)`); one ported to the Effect core runs
-// through runCoreCommand. Add a new subcommand with one line below, in
-// alphabetical order inside the v3 block. Modules load on demand, so a call
-// loads only its own subcommand.
+// Subcommand registry. Every subcommand runs in the Effect core
+// (src/core/commands/<name>.ts, listed in src/core/main.ts). Add a new one with
+// one name below, in alphabetical order inside the v3 block. The core loads on
+// demand, so a call loads only its own subcommand.
 
 import module from "node:module";
 import type { CoreCommand } from "../core/main.ts";
+import type { ExitCode } from "./errors.ts";
 
-export interface CommandModule {
-  readonly run: (argv: string[]) => Promise<number | undefined | void>;
-  /** Runs in the Effect core, which loads the extension packs it needs itself. */
-  readonly core?: true;
-}
+/** The subcommands, in the order the usage error lists them. */
+export const COMMANDS: ReadonlyArray<CoreCommand> = [
+  "setup", "review", "task", "task-worker", "task-resume-candidate", "status", "result", "wait-and-result", "cancel",
+  "heal", "doctor", "config",
+  // v3 commands (alphabetical)
+  "answer", "apply", "approve", "best-of", "cost", "discard", "fanout", "followup", "models", "prune", "queue", "run",
+  "statusline", "sync-rules", "undo",
+];
+
+export const isCommand = (name: string | undefined): name is CoreCommand => COMMANDS.some((command) => command === name);
 
 /**
- * A subcommand of the Effect core. The import is lazy, so the other
- * subcommands never load Effect. Node keeps the compiled code of what it
- * imports from here on in its compile cache (Bun has no such cache), which
- * saves most of the cost of compiling Effect in every process.
+ * Run a subcommand in the Effect core. The import is lazy, so the entry point
+ * stays small. Node keeps the compiled code of what it imports from here on in
+ * its compile cache (Bun has no such cache), which saves most of the cost of
+ * compiling Effect in every process.
  */
-export function core(name: CoreCommand): CommandModule {
-  return {
-    core: true,
-    run: async (argv) => {
-      module.enableCompileCache?.();
-      const { runCoreCommand } = await import("../core/main.ts");
-      return runCoreCommand(name, argv);
-    },
-  };
-}
-
-export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | CommandModule>> = {
-  setup: () => core("setup"),
-  review: () => core("review"),
-  task: () => core("task"),
-  "task-worker": () => core("task-worker"),
-  "task-resume-candidate": () => core("task-resume-candidate"),
-  status: () => core("status"),
-  result: () => core("result"),
-  "wait-and-result": () => core("wait-and-result"),
-  cancel: () => core("cancel"),
-  heal: () => core("heal"),
-  doctor: () => core("doctor"),
-  config: () => core("config"),
-  // v3 commands (alphabetical)
-  answer: () => core("answer"),
-  apply: () => core("apply"),
-  approve: () => core("approve"),
-  "best-of": () => core("best-of"),
-  cost: () => core("cost"),
-  discard: () => core("discard"),
-  fanout: () => core("fanout"),
-  followup: () => core("followup"),
-  models: () => core("models"),
-  prune: () => core("prune"),
-  queue: () => core("queue"),
-  run: () => core("run"),
-  statusline: () => core("statusline"),
-  "sync-rules": () => core("sync-rules"),
-  undo: () => core("undo"),
-};
-
-/** The module of a subcommand, or undefined when there is none. */
-export async function loadCommand(name: string | undefined): Promise<CommandModule | undefined> {
-  if (name === undefined || !Object.hasOwn(COMMANDS, name)) return undefined;
-  return COMMANDS[name]?.();
+export async function runCommand(name: CoreCommand, argv: ReadonlyArray<string>): Promise<ExitCode> {
+  module.enableCompileCache?.();
+  const { runCoreCommand } = await import("../core/main.ts");
+  return runCoreCommand(name, argv);
 }

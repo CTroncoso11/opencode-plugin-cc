@@ -198,7 +198,7 @@ export const runTask = (workspace: string, jobId: string, request: TaskRequest) 
 export const layer = Layer.mergeAll(AuditLogLive, GitLive, OpenCodeLive, StateStoreWithLock);
 
 /**
- * runTask for JavaScript callers: resolves to the job's result, or rejects
+ * runTask for promise-based callers: resolves to the job's result, or rejects
  * with the error the run ended with. `signal` interrupts the run.
  */
 export function runTaskPromise(workspace: string, jobId: string, request: unknown, signal?: AbortSignal): Promise<TrackedResult> {

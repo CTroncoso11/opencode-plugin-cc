@@ -106,7 +106,7 @@ test("a task started with --summary keeps it in later wait-and-result calls", as
 test("the run worker is not in the caller's process tree and survives a tree kill", async (t) => {
   const { baseUrl } = await serveV2(t, { onPrompt: () => delay(2500) });
   const run = cli(t, baseUrl);
-  const script = path.resolve("plugins/opencode/scripts/opencode-companion.mjs");
+  const script = path.resolve("plugins/opencode/src/opencode-companion.ts");
   const env = { ...process.env, OPENCODE_SERVER_URL: baseUrl, OPENCODE_SERVER_PASSWORD: "fixture", OPENCODE_SERVER_USERNAME: "opencode",
     OPENCODE_COMPANION_DATA: run.dataDir, OPENCODE_COMPLETION_POLL_MS: "10", OPENCODE_PROMPT_TIMEOUT_MS: "5000" };
   const caller = spawn(process.execPath, [script, "run", "Slow task"], { cwd: run.dataDir, env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });

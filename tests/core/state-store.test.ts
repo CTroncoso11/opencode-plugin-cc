@@ -5,8 +5,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { Effect, Exit, Fiber } from "effect";
 import { StateStore, StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
-import { appendLine } from "../../plugins/opencode/scripts/lib/fs.mjs";
-import { jobLogPath, loadState, upsertJob } from "../../plugins/opencode/scripts/lib/state.mjs";
+import { appendLine } from "../../plugins/opencode/src/lib/fs.ts";
+import { jobLogPath, loadState, upsertJob } from "../../plugins/opencode/src/lib/state.ts";
 import { stateFilePath } from "../../plugins/opencode/src/lib/state.ts";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-core-state-"));

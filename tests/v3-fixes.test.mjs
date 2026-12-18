@@ -5,12 +5,10 @@ import path from "node:path";
 import { describe, it, test } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
 import { cli, runStopHook, serveV2 } from "./v2-fixture.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import { EXTENSIONS } from "../plugins/opencode/src/lib/extensions.ts";
 
-const lib = "../plugins/opencode/scripts/lib";
-const src = "../plugins/opencode/src/lib";
-const hooksDir = path.resolve("plugins/opencode/scripts/lib/job-hooks");
+const lib = "../plugins/opencode/src/lib";
 
 /**
  * Run the test with its own companion data folder and return a workspace.
@@ -43,7 +41,7 @@ async function importAll(folder) {
 
 describe("task lifecycle", () => {
   it("runs every onAfterRun hook after one throws, and keeps the first error", async () => {
-    const { registerJobHook, unregisterJobHook, runAfterRunHooks, createJobContext } = await import(`${lib}/job-hooks.mjs`);
+    const { registerJobHook, unregisterJobHook, runAfterRunHooks, createJobContext } = await import(`${lib}/job-hooks.ts`);
     const seen = [];
     registerJobHook({ id: "test-throws", onAfterRun: () => { throw new Error("first"); } });
     registerJobHook({ id: "test-later", onAfterRun: (ctx, result) => { seen.push(result.ok); } });
@@ -62,9 +60,9 @@ describe("task lifecycle", () => {
 
   it("a verify retry that throws fails the run without throwing, and keeps the prompt options", async (t) => {
     const workspace = useData(t);
-    await import(`${hooksDir.replace(/\\/g, "/").replace(/^([A-Za-z]):/, "file:///$1:")}/flows-verify.mjs`);
-    const { listJobHooks, createJobContext } = await import(`${lib}/job-hooks.mjs`);
-    const { createJobRecord } = await import(`${lib}/tracked-jobs.mjs`);
+    await import(`${lib}/job-hooks/flows-verify.ts`);
+    const { listJobHooks, createJobContext } = await import(`${lib}/job-hooks.ts`);
+    const { createJobRecord } = await import(`${lib}/tracked-jobs.ts`);
     const verify = listJobHooks("onAfterRun").find((hook) => hook.id === "verify");
     const job = createJobRecord(workspace, "task", {});
     const sent = [];
@@ -88,9 +86,9 @@ describe("task lifecycle", () => {
 
   it("a cancel that lands while the run ends is not overwritten with completed", async (t) => {
     const workspace = useData(t);
-    const { createJobRecord, runTrackedJob } = await import(`${lib}/tracked-jobs.mjs`);
-    const { upsertJob } = await import(`${lib}/state.mjs`);
-    const { findJob } = await import(`${lib}/job-control.mjs`);
+    const { createJobRecord, runTrackedJob } = await import(`${lib}/tracked-jobs.ts`);
+    const { upsertJob } = await import(`${lib}/state.ts`);
+    const { findJob } = await import(`${lib}/job-control.ts`);
     const job = createJobRecord(workspace, "task", {});
     await assert.rejects(runTrackedJob(workspace, { id: job.id }, async () => {
       upsertJob(workspace, { id: job.id, status: "cancelled", errorMessage: "Cancelled by user" });
@@ -103,7 +101,7 @@ describe("task lifecycle", () => {
 
 describe("job selection", () => {
   it("--resume-last picks a follow-up, but no fanout, best-of or queue child nor its retry", async () => {
-    const { latestTaskSession } = await import(`${lib}/job-control.mjs`);
+    const { latestTaskSession } = await import(`${lib}/job-control.ts`);
     const at = (n) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
     const jobs = [
       { id: "task-a", type: "task", opencodeSessionId: "s1", updatedAt: at(1) },
@@ -118,8 +116,8 @@ describe("job selection", () => {
 
   it("apply, discard and undo refuse a job while another job runs in its worktree", async (t) => {
     const workspace = useData(t);
-    const { upsertJob } = await import(`${lib}/state.mjs`);
-    const { requireFinishedJob } = await import(`${lib}/isolation.mjs`);
+    const { upsertJob } = await import(`${lib}/state.ts`);
+    const { requireFinishedJob } = await import(`${lib}/isolation.ts`);
     const worktree = { path: path.join(workspace, "wt"), branch: "opencode/task-a", base: "abc" };
     upsertJob(workspace, { id: "task-a", type: "task", status: "failed", worktree, workspace });
     upsertJob(workspace, { id: "task-b", type: "task", status: "running", worktree, pid: process.pid, parentJobId: "task-a", workspace });
@@ -129,7 +127,7 @@ describe("job selection", () => {
   });
 
   it("checks that a pid still runs the companion before cancel kills it", async (t) => {
-    const { isScriptProcess } = await import(`${lib}/process.mjs`);
+    const { isScriptProcess } = await import(`${lib}/process.ts`);
     const dir = createTmpDir("opencode-pid");
     const script = path.join(dir, "pid-probe.mjs");
     fs.writeFileSync(script, "setTimeout(() => {}, 30_000);\n");
@@ -148,8 +146,8 @@ describe("job selection", () => {
 describe("queue", () => {
   it("claims an item and records its job in one step, so a reconcile keeps it running", async (t) => {
     const workspace = useData(t);
-    const { claimIn, enqueueIn, newItem, readQueue, reconcileQueue } = await import(`${src}/queue.ts`);
-    const { createJobRecord } = await import(`${lib}/tracked-jobs.mjs`);
+    const { claimIn, enqueueIn, newItem, readQueue, reconcileQueue } = await import(`${lib}/queue.ts`);
+    const { createJobRecord } = await import(`${lib}/tracked-jobs.ts`);
     const queue = readQueue(workspace);
     enqueueIn(queue, newItem("one", { taskText: "x" }));
     queue.runner = "queue-r";
@@ -166,7 +164,7 @@ describe("file lock", () => {
   it("breaks a lock left by a dead process, also when a breaker died", async (t) => {
     const dir = createTmpDir("opencode-lock");
     t.after(() => cleanupTmpDir(dir));
-    const { withFileLock } = await import(`${lib}/file-lock.mjs`);
+    const { withFileLock } = await import(`${lib}/file-lock.ts`);
     const lock = path.join(dir, "state.json.lock");
     const old = new Date(Date.now() - 60_000);
     for (const file of [lock, `${lock}.break`]) {
@@ -182,7 +180,7 @@ describe("file lock", () => {
 describe("summary reports", () => {
   it("show every pack field and the blocks that need an answer", async () => {
     await importAll("report-sections");
-    const { renderSummary } = await import(`${lib}/report-summary.mjs`);
+    const { renderSummary } = await import(`${lib}/report-summary.ts`);
     const job = {
       id: "task-1", type: "task", status: "completed", title: "make b", opencodeSessionId: "ses_1",
       usage: { tokens: { input: 10, output: 5, reasoning: 0, cacheRead: 30, cacheWrite: 0 }, costUSD: 0.0018, steps: 2, cacheHitRatio: 0.75 },
@@ -212,7 +210,7 @@ describe("summary reports", () => {
 
   it("put header lines without a heading before the Model Routing section", async () => {
     await importAll("report-sections");
-    const { renderResult } = await import(`${lib}/render.mjs`);
+    const { renderResult } = await import(`${lib}/render.ts`);
     const text = renderResult({ id: "task-3", type: "task", status: "completed", title: "t", routing: { profile: "cheap", source: "config" } }, { rendered: "ok" });
     assert.ok(text.indexOf("**Title**") < text.indexOf("### Model Routing"), text);
   });
@@ -220,7 +218,7 @@ describe("summary reports", () => {
 
 describe("secrets", () => {
   it("finds password assignments, not code that names a password", async () => {
-    const { scanSecrets } = await import(`${lib}/secret-scan.mjs`);
+    const { scanSecrets } = await import(`${lib}/secret-scan.ts`);
     for (const text of ["password=hunter2hunter2", 'password = "hunter2hunter2"', "PASSWORD: S3cr3tP4ss!x", 'db_password="Xy9!kq2LmP"']) {
       assert.equal(scanSecrets(text)[0]?.kind, "password assignment", text);
     }
@@ -234,8 +232,8 @@ describe("worktrees and pruning", () => {
   it("undo keeps LF line ends when core.autocrlf=true", async (t) => {
     const repo = await createGitRepo(t, { files: { "a.txt": "hello\n" } });
     await runCommand("git", ["config", "core.autocrlf", "true"], { cwd: repo });
-    const { snapshotWorktree } = await import(`${lib}/git.mjs`);
-    const { applyPatch, snapshotPatch } = await import(`${lib}/worktree.mjs`);
+    const { snapshotWorktree } = await import(`${lib}/git.ts`);
+    const { applyPatch, snapshotPatch } = await import(`${lib}/worktree.ts`);
     const file = path.join(repo, "a.txt");
     const undo = async (original, edited) => {
       fs.writeFileSync(file, original);
@@ -254,7 +252,7 @@ describe("worktrees and pruning", () => {
   it("prune keeps a parent while a child still has a worktree", async (t) => {
     const dir = createTmpDir("opencode-prune-wt");
     t.after(() => cleanupTmpDir(dir));
-    const { selectJobsToKeep } = await import(`${lib}/prune.mjs`);
+    const { selectJobsToKeep } = await import(`${lib}/prune.ts`);
     const at = (n) => new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString();
     const jobs = [
       { id: "fanout-p", type: "fanout", status: "completed", updatedAt: at(1), completedAt: at(1) },
@@ -269,7 +267,7 @@ describe("worktrees and pruning", () => {
 
 describe("blocking approval", () => {
   it("approve --wait gets a deadline under the Bash limit", async () => {
-    const { blockingWait } = await import(`${lib}/task-launch.mjs`);
+    const { blockingWait } = await import(`${lib}/task-launch.ts`);
     assert.equal(blockingWait({}, 1000), null);
     assert.deepEqual(blockingWait({ wait: true }, 1000), { startedAt: 1000, deadline: 1000 + 570_000 });
     assert.deepEqual(blockingWait({ wait: true, "max-wait": "60" }, 0), { startedAt: 0, deadline: 60_000 });
@@ -281,8 +279,8 @@ describe("blocking approval", () => {
 describe("parent commands", () => {
   it("accept --escalate for the children", async () => {
     await importAll("job-hooks");
-    const { withTaskOptions } = await import(`${src}/parallel.ts`);
-    const { schema } = await import("../plugins/opencode/scripts/commands/task.mjs");
+    const { withTaskOptions } = await import(`${lib}/parallel.ts`);
+    const { TASK_SCHEMA: schema } = await import(`${lib}/task-options.ts`);
     const merged = withTaskOptions(schema, {});
     assert.ok(merged.optionalValueOptions.includes("escalate"));
     assert.ok(!merged.booleanOptions.includes("approve"));
@@ -332,8 +330,8 @@ test("statusline counts today's jobs from the audit log, also after prune", asyn
 test("auto-heal fails a --verify job whose worker died before the check passed", async (t) => {
   const workspace = useData(t);
   const fixture = await serveV2(t);
-  const { upsertJob } = await import(`${lib}/state.mjs`);
-  const { autoHealJob } = await import(`${lib}/auto-heal.mjs`);
+  const { upsertJob } = await import(`${lib}/state.ts`);
+  const { autoHealJob } = await import(`${lib}/auto-heal.ts`);
   const job = {
     id: "task-verify", type: "task", status: "running", opencodeSessionId: fixture.sessionID, startedAt: new Date(fixture.now).toISOString(),
     request: { flags: { verify: "npm test" } }, verify: null,
@@ -350,8 +348,8 @@ test("auto-heal fails a --verify job whose worker died before the check passed",
 test("the stop gate ends its review before the hook timeout and still audits it", async (t) => {
   const workspace = useData(t);
   const data = process.env.OPENCODE_COMPANION_DATA;
-  const { updateState } = await import(`${lib}/state.mjs`);
-  const { readAudit } = await import(`${lib}/audit.mjs`);
+  const { updateState } = await import(`${lib}/state.ts`);
+  const { readAudit } = await import(`${lib}/audit.ts`);
   updateState(workspace, (state) => {
     state.config = { reviewGate: true };
   });

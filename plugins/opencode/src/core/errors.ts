@@ -91,7 +91,7 @@ export function exitCodeOf(failure: CompanionFailure): ExitCode {
   return EXIT_CODE_BY_TAG[failure._tag];
 }
 
-/** Map an error thrown by a JavaScript module that is not migrated yet. */
+/** Map an error thrown by a promise-based module (src/lib). */
 export function fromLegacy(error: unknown): CompanionFailure {
   const message = messageOf(error);
   if (!(error instanceof CompanionError)) return new CommandFailedError({ message, cause: error });
@@ -111,13 +111,13 @@ export function fromLegacy(error: unknown): CompanionFailure {
 
 const INTERRUPTED = "interrupted";
 
-/** The error JavaScript expects for a failure: what JavaScript threw, else a CompanionError with the failure's exit code. */
+/** The error a promise-based caller expects for a failure: what was thrown, else a CompanionError with the failure's exit code. */
 export function legacyErrorOfFailure(failure: CompanionFailure): Error {
   const original: unknown = "cause" in failure ? failure.cause : undefined;
   return original instanceof Error ? original : new CompanionError(failure.message, exitCodeOf(failure));
 }
 
-/** The error JavaScript expects from a program that failed; an interruption rejects with `interrupted`. */
+/** The error a promise-based caller expects from a program that failed; an interruption rejects with `interrupted`. */
 export function legacyErrorOf(cause: Cause.Cause<CompanionFailure>, interrupted = INTERRUPTED): Error {
   const failure = Cause.findErrorOption(cause);
   if (Option.isSome(failure)) return legacyErrorOfFailure(failure.value);

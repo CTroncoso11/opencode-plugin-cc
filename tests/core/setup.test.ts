@@ -4,7 +4,7 @@ import { Effect, Exit, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { setup, SERVER_PROBE_TIMEOUT } from "../../plugins/opencode/src/core/commands/setup.ts";
 import { exitCodeOf, OpenCodeError } from "../../plugins/opencode/src/core/errors.ts";
-import { bundledClientVersion } from "../../plugins/opencode/scripts/lib/version-check.mjs";
+import { bundledClientVersion } from "../../plugins/opencode/src/lib/version-check.ts";
 import { field, keysOf, parseStdout } from "../support.ts";
 import { makeWorld, MISSING_DIR, run, SETUP_RETRY, WORKSPACE } from "./fakes.ts";
 
