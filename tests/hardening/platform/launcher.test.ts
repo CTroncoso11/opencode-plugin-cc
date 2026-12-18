@@ -30,7 +30,7 @@ describe("run.sh in a folder with spaces and unicode", { skip: !SH && "sh is not
   };
 
   before(() => {
-    base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `${TRICKY_NAME} launcher `)));
+    base = fs.mkdtempSync(path.join(os.tmpdir(), `${TRICKY_NAME} launcher `));
     noRuntimes = pathWithout("bun", "node");
   });
   after(() => removeDir(base));

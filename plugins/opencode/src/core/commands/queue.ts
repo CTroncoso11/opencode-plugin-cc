@@ -164,6 +164,11 @@ const runQueue = (workspace: string, runnerId: string) =>
     const request = runner["request"];
     const stopOnFailure = isRecord(request) && request["stopOnFailure"] === true;
     const cancelled = isCancelled(workspace, runnerId);
+    // Released before the job records its end too, so a caller that waits for
+    // the job never sees the queue still held by a finished runner.
+    const releaseRunner = modifyQueue(workspace, (queue) => {
+      if (queue.runner === runnerId) queue.runner = null;
+    }).pipe(Effect.ignore);
     yield* trackedJob(workspace, runnerId, ({ report, log }) =>
       Effect.gen(function* () {
         const entries: ParallelEntry[] = [];
@@ -193,11 +198,9 @@ const runQueue = (workspace: string, runnerId: string) =>
         const text = `Ran ${entries.length} queued task(s): ${entries.length - failed} completed, ${failed} did not.`;
         if (failed > 0) return yield* new CommandFailedError({ message: text });
         return { rendered: text, summary: text };
-      })).pipe(
+      }).pipe(Effect.ensuring(releaseRunner))).pipe(
       Effect.catchCause(() => Effect.void),
-      Effect.ensuring(modifyQueue(workspace, (queue) => {
-        if (queue.runner === runnerId) queue.runner = null;
-      }).pipe(Effect.ignore)),
+      Effect.ensuring(releaseRunner),
     );
     return findJob(workspace, runnerId)?.status === "completed" ? EXIT.OK : EXIT.FAILED;
   });
