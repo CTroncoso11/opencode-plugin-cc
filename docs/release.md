@@ -92,10 +92,13 @@ npm run version:sync    # writes package.json's version into every copy
    such as `docs:`, `chore:`, `ci:`, `test:` and `refactor:`, do not start a
    release on their own.
 2. On each push to `main`, release-please opens or updates the release PR
-   `chore: release <version>`. Review its `CHANGELOG.md` entry; edit the PR if
-   needed.
+   `chore(main): release source <version>`. Review its `CHANGELOG.md` entry;
+   edit the PR if needed.
 3. Merge the release PR. `release.yml` then:
-   1. tags the merge commit `source-v<version>` and creates the GitHub Release;
+   1. tags the merge commit `source-v<version>` and creates the GitHub Release
+      as a **draft** (`"draft": true` with `"force-tag-creation": true` in
+      `release-please-config.json`), so nobody sees a release whose checks
+      have not passed;
    2. checks out that tag, checks that `package.json` has the released version,
       and runs `npm run check` and `npm run test:bun`;
    3. runs `scripts/release-dry-run.mjs`, which builds the tree, validates it,
@@ -104,17 +107,34 @@ npm run version:sync    # writes package.json's version into every copy
    4. tests the zip with `unzip -t` and `sha256sum -c`;
    5. runs `scripts/publish-release.sh`, which commits the tree onto `release`
       and pushes it with the tag `opencode--v<version>`;
-   6. attaches the zip and `SHA256SUMS` to the GitHub Release.
+   6. attaches the zip and `SHA256SUMS` to the GitHub Release, and only then
+      makes it public and marks it as the latest release.
 4. Check the release: `/plugin marketplace add CTroncoso11/opencode-plugin-cc#opencode--v<version>`
    in a scratch Claude Code profile, or unzip the asset and run
    `claude plugin validate <folder>`.
 
 To force a version, add `Release-As: 2.4.0` to the body of a commit on `main`.
 
-If the `publish` job fails, fix the cause and use **Re-run failed jobs**: the
-job reuses the outputs of the release-please job, and every step can run again.
-`publish-release.sh` does nothing when the `opencode--v<version>` tag already
-exists, and the upload replaces existing assets.
+If the `publish` job fails, the release stays a draft. Fix the cause and use
+**Re-run failed jobs**: the job reuses the outputs of the release-please job,
+and every step can run again. `publish-release.sh` does nothing when the
+`opencode--v<version>` tag already exists, and the upload replaces existing
+assets.
+
+To run release-please without a new push (for example after you change a
+repository setting), start **Release** by hand from the Actions tab
+(`workflow_dispatch`).
+
+## Pipeline guards
+
+- Every job in `ci.yml` and `release.yml` has `timeout-minutes`, so a test that
+  hangs stops the run within minutes instead of after GitHub's 6-hour limit.
+- `ci.yml` runs the `check` job on Linux, Windows and macOS. When tests fail,
+  `scripts/test-annotations.mjs` turns the Node.js test log and the Bun JUnit
+  report into error annotations that name each failed test, its file and line.
+- `.github/dependabot.yml` opens weekly pull requests for the pinned actions and
+  the npm dependencies. TypeScript stays on its current minor version until
+  typescript-eslint supports the next one.
 
 ## Rehearse a release locally
 
@@ -154,12 +174,20 @@ working tree has uncommitted changes.
 
 ## Repository settings
 
-- **Settings, Actions, General:** allow GitHub Actions to create pull requests,
-  so release-please can open the release PR.
-- **Optional secret `RELEASE_PLEASE_TOKEN`:** a fine-grained token with
-  contents, issues and pull-requests write access. Pull requests opened with the
+- **Settings, Actions, General, Workflow permissions:** choose **Read and write
+  permissions** and turn on **Allow GitHub Actions to create and approve pull
+  requests**, so release-please can open the release PR.
+- **Optional secret `RELEASE_PLEASE_TOKEN`:** pull requests opened with the
   default `GITHUB_TOKEN` do not start `ci.yml`; with this token they do.
-  Without it, push an empty commit to the release PR branch to run CI.
+  Without it, push an empty commit to the release PR branch to run CI. To add
+  it:
+  1. GitHub, **Settings** (your account), **Developer settings**, **Personal
+     access tokens**, **Fine-grained tokens**, **Generate new token**.
+  2. **Repository access:** only this repository. **Permissions:** Contents,
+     Issues and Pull requests set to **Read and write** (Metadata read-only is
+     added for you). Pick an expiration date and note it.
+  3. Repository **Settings**, **Secrets and variables**, **Actions**, **New
+     repository secret**, name `RELEASE_PLEASE_TOKEN`, paste the token.
 - **Branch `release`:** do not commit to it by hand. If you protect it, allow
   GitHub Actions to push to it.
 

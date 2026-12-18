@@ -2,7 +2,9 @@
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/v17.13.0/schemas/config.json",
   "bootstrap-sha": "12c864b96742bad37a114f665a7c423796ebf1bd",
   "include-component-in-tag": true,
-  "pull-request-title-pattern": "chore: release ${version}",
+  "pull-request-title-pattern": "chore${scope}: release${component} ${version}",
+  "draft": true,
+  "force-tag-creation": true,
   "packages": {
     ".": {
       "release-type": "node",

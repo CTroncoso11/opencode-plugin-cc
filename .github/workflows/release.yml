@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -13,6 +14,7 @@ concurrency:
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       issues: write
@@ -29,10 +31,13 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
+  # release-please makes a draft release and its tag; this job tests and builds
+  # that tag, attaches the files, and only then makes the release public.
   publish:
     needs: release-please
     if: needs.release-please.outputs.created == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: write
     env:
@@ -50,7 +55,7 @@ jobs:
           cache: npm
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.3
+          bun-version: 1.4.5
       - run: npm ci --ignore-scripts
       - name: Check that the tag matches package.json
         run: |
@@ -72,9 +77,9 @@ jobs:
         run: |
           sh scripts/publish-release.sh "$OUT/tree" "$VERSION" "$(git rev-parse HEAD)" \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-      - name: Attach the zip and checksums to the GitHub release
+      - name: Attach the zip and checksums, then make the release public
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$TAG" "$OUT/opencode-plugin-cc-v$VERSION.zip" "$OUT/SHA256SUMS" --clobber
-          gh release edit "$TAG" --title "v$VERSION"
+          gh release upload "$TAG" "$OUT/opencode-plugin-cc-v$VERSION.zip" "$OUT/SHA256SUMS" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$TAG" --title "v$VERSION" --draft=false --latest --repo "$GITHUB_REPOSITORY"
