@@ -5,7 +5,7 @@ import type { GateFingerprint, GateLast, GateModel, GateSkipDecision, GateVerdic
 import { getConfig, resolveProfile } from "./config.ts";
 import { messageOf } from "./errors.ts";
 import { isRecord } from "./json.ts";
-import { validateModel, type ModelLister } from "./opencode-server.ts";
+import { validateModel, type ListedModel, type ModelLister } from "./opencode-server.ts";
 import { updateState } from "./state.ts";
 
 export type { GateFingerprint, GateLast };
@@ -15,7 +15,7 @@ export type { GateFingerprint, GateLast };
  * `commandModels.gate`, else the plan agent's own model. A stale or mistyped
  * model must not block every stop.
  */
-export async function resolveGateModel(client: ModelLister, workspace: string): Promise<GateModel> {
+export async function resolveGateModel(client: ModelLister<ListedModel>, workspace: string): Promise<GateModel> {
   const config = getConfig(workspace);
   const candidates = [
     { ref: config.gate.model, source: "config gate.model" },

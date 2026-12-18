@@ -4,7 +4,7 @@
 import { getConfig } from "./config.ts";
 import { isFinishedJob, readJob, type StoredJob } from "./job-control.ts";
 import { isStringArray, recordField, type JsonRecord } from "./json.ts";
-import { loadState, upsertJob } from "./state.ts";
+import { loadState, updateState, type JobData } from "./state.ts";
 
 export const CROSS_REVIEW_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_FILES_LISTED = 15;
@@ -40,13 +40,39 @@ export interface PendingOptions {
   readonly now?: number;
 }
 
+const pendingIn = (jobs: ReadonlyArray<JobData>, sessionId: string | undefined, now: number): StoredJob[] =>
+  jobs.map(readJob).filter((job) => needsCrossReview(job, sessionId, now));
+
 /**
  * Finished write jobs that changed files and were not yet handed to Claude
  * for review. Nothing when the workspace's `crossReview` setting is off.
  */
 export function pendingCrossReviews(workspace: string, { sessionId, now = Date.now() }: PendingOptions = {}): StoredJob[] {
   if (!getConfig(workspace).crossReview) return [];
-  return (loadState(workspace).jobs ?? []).map(readJob).filter((job) => needsCrossReview(job, sessionId, now));
+  return pendingIn(loadState(workspace).jobs ?? [], sessionId, now);
+}
+
+/**
+ * Take the jobs that need a cross-review and mark them as announced in one
+ * locked update, so hooks that run together never announce the same job twice.
+ */
+export function claimCrossReviews(
+  workspace: string,
+  { sessionId, now = Date.now() }: PendingOptions = {},
+  notifiedAt: string = new Date().toISOString(),
+): CrossReviewEntry[] {
+  if (!getConfig(workspace).crossReview) return [];
+  const claimed: CrossReviewEntry[] = [];
+  updateState(workspace, (state) => {
+    const ids = new Set(pendingIn(state.jobs ?? [], sessionId, now).map((job) => job.id));
+    state.jobs = (state.jobs ?? []).map((job) => {
+      if (!ids.has(job.id)) return job;
+      const marked = { ...job, crossReview: { notifiedAt } };
+      claimed.push({ workspace, job: readJob(job) });
+      return marked;
+    });
+  });
+  return claimed;
 }
 
 function jobLine({ workspace, job }: CrossReviewEntry): string {
@@ -67,9 +93,4 @@ export function crossReviewMessage(entries: ReadonlyArray<CrossReviewEntry>): st
     "Cross-review (OpenCode crossReview setting): OpenCode changed files. Before you continue, review each diff yourself against the request: correctness, missed cases, tests, unrelated edits. Tell the user what you find; fix nothing unless the user asks.",
     ...entries.map(jobLine),
   ].join("\n");
-}
-
-/** Remember that Claude was told to review these jobs. */
-export function markCrossReviewed(entries: ReadonlyArray<CrossReviewEntry>, notifiedAt: string = new Date().toISOString()): void {
-  for (const { workspace, job } of entries) upsertJob(workspace, { id: job.id, crossReview: { notifiedAt } });
 }
