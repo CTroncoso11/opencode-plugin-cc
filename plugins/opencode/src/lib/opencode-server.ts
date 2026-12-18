@@ -322,9 +322,12 @@ interface ClientOptions {
 
 const field = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
 
+/** A header value must be ASCII: a folder with other characters travels percent-encoded, which the service decodes. */
+export const directoryHeader = (directory: string): string => (/^[\x20-\x7e]*$/.test(directory) ? directory : encodeURIComponent(directory));
+
 export function createClient(baseUrl: string, opts: ClientOptions = {}) {
   const headers: Record<string, string> = { ...opts.headers };
-  if (opts.directory) headers["x-opencode-directory"] = opts.directory;
+  if (opts.directory) headers["x-opencode-directory"] = directoryHeader(opts.directory);
   const native = OpenCode.make({ baseUrl, headers });
   const requestOptions = (signal?: AbortSignal, timeoutMs = REQUEST_TIMEOUT_MS) => {
     const timeout = AbortSignal.timeout(timeoutMs);

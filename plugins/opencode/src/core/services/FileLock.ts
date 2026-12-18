@@ -17,14 +17,14 @@ const attempt = (path: string): Effect.Effect<void, LockHolder | null> =>
 
 const LOCK_RETRY = Schedule.spaced("5 millis").pipe(Schedule.jittered, Schedule.upTo({ duration: `${LOCK_ACQUIRE_TIMEOUT_MS} millis` }));
 
-/** Take the lock (an exclusive create), retried for up to 30 s; closing the scope removes it. */
+/**
+ * Take the lock (an exclusive create), retried for up to 30 s; closing the scope removes it.
+ * Each try is its own acquire, so the waits between tries can be interrupted.
+ */
 export const lockFile = (path: string): Effect.Effect<void, LockTimeoutError, Scope.Scope> =>
-  Effect.acquireRelease(
-    attempt(path).pipe(
-      Effect.retry(LOCK_RETRY),
-      Effect.mapError((holder) => new LockTimeoutError({ message: lockTimeoutMessage(path, holder), path })),
-    ),
-    () => Effect.sync(() => releaseLock(path)),
+  Effect.acquireRelease(attempt(path), () => Effect.sync(() => releaseLock(path))).pipe(
+    Effect.retry(LOCK_RETRY),
+    Effect.mapError((holder) => new LockTimeoutError({ message: lockTimeoutMessage(path, holder), path })),
   );
 
 export const FileLockLive = Layer.succeed(FileLock, { lock: lockFile });

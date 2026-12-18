@@ -40,11 +40,11 @@ const startScoped = (command: string, args: ReadonlyArray<string>, options: RunO
         const child = spawn(spec.command, spec.args, {
           stdio: "ignore", cwd: options.cwd, env, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments ?? false,
         });
-        if (child.pid === undefined) throw new Error(`${command} did not start.`);
         const exit = new Promise<number>((resolve) => {
           child.once("close", (code) => resolve(code ?? 1));
           child.once("error", () => resolve(1));
         });
+        if (child.pid === undefined) throw new Error(`${command} did not start.`);
         return { pid: child.pid, exited: Effect.promise(() => exit), done: () => child.exitCode !== null };
       },
       catch: (cause) => new CommandFailedError({ message: messageOf(cause), cause }),

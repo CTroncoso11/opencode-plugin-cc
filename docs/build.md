@@ -21,6 +21,7 @@ at runtime.
 | `tests/*.test.ts` | Tests of the modules and of the CLI as a process (TypeScript, node:test and bun test); `tests/support.ts` has typed helpers, `tests/v2-fixture.d.mts` types the fake OpenCode server |
 | `tests/*.test.mjs` | Tests of the tooling: agents, CI, install and release files |
 | `tests/core/` | Unit tests of the Effect core (TypeScript, node:test and bun test) |
+| `tests/hardening/platform/` | Platform tests: Windows paths with spaces and unicode, Node and Bun, bundle and source, the launcher, concurrent companions, crash and kill recovery. `fixtures/` holds the scripts that run as their own processes. |
 | `tsconfig.json` | Type checking of the plugin (Node types only) |
 | `scripts/tsconfig.json` | Type checking of the build tooling (Bun types) |
 | `eslint.config.mjs` | Lint rules that forbid `any` |
@@ -57,12 +58,13 @@ npm run test:bun    # build, then the same suite under bun test
 npm run check       # version check + typecheck + lint + build + test
 npm run bench       # build, then the cold-start benchmark
 npm run bench -- 40 --baseline main   # also time the build of another commit
+npm run coverage    # node:test with line and branch coverage of the sources
 npm run release:dry-run -- --out <dir>   # build, check and package a release locally
 ```
 
 `npm test` and `npm run test:bun` build first (`pretest` scripts), so the tests
-never run a stale bundle. `npm test` runs `tests/*.test.mjs`, `tests/*.test.ts`
-and `tests/core/*.test.ts`. `npm run test:bun` runs the same files in 4 worker
+never run a stale bundle. `npm test` runs `tests/*.test.mjs`, `tests/*.test.ts`,
+`tests/core/*.test.ts` and `tests/hardening/*/*.test.ts`. `npm run test:bun` runs the same files in 4 worker
 processes (`--parallel=4`, which isolates each file: the report-section and
 job-hook registries of one file do not leak into the next); set `OPENCODE_LIVE_SMOKE_DIR` to a throwaway folder to
 add the live smoke test against the local OpenCode service. The tests that start the companion CLI or the Stop hook
