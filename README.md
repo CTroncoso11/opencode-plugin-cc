@@ -973,6 +973,22 @@ sh plugins/opencode/scripts/run.sh doctor --json
 Runtime dependencies and a standalone lockfile live in `plugins/opencode/` so
 the cached Claude Code plugin can run independently of this repository.
 
+CI (`.github/workflows/test.yml`, Ubuntu) runs on every push and pull request,
+every Monday, and on demand. The matrix tests the pinned `@opencode/client` on
+Node 22 and 24, and the latest published `@opencode/client` on Node 22. The
+latest job installs that release with `npm install --no-save`, so the lockfiles
+do not change. `.github/scripts/opencode-client.mjs check --channel
+pinned|latest` confirms the installed client version before the tests run. It
+adds a notice when the latest release differs from the pin, fails when the
+installed client does not match the pin (an exact version, `^x.y.z` or
+`~x.y.z`), and exits 2 on the latest channel when no expected version is given
+(`--expect` or `OPENCODE_CLIENT_EXPECT`). On push and pull request runs the
+latest job does not block (`continue-on-error`), so an upstream release cannot
+turn unrelated changes red; do not make it a required check. The weekly and
+manual runs still fail on it. When the latest job fails and the pinned jobs
+pass, a new client release broke the plugin: fix the plugin, then raise the pin
+in `plugins/opencode/package.json`.
+
 `scripts/opencode-companion.mjs` only dispatches: each subcommand is a module in
 `scripts/commands/`, listed in `scripts/commands/index.mjs`. The shared modules
 and extension points (settings, usage, worktrees, report sections, task hooks)
