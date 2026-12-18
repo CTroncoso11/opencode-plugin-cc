@@ -36,7 +36,7 @@ export const VerifyView = Schema.Struct({
 });
 export type VerifyView = typeof VerifyView.Type;
 
-/** Limits, spend against them and why a watchdog stopped the job. */
+/** Limits, spend against them (`usage.costUSD`, or the live `progress.costUSD` of a running job) and why a watchdog stopped the job. */
 export const BudgetView = Schema.Struct({
   limits: Schema.NullOr(Limits),
   warnings: Schema.Array(Schema.String),
@@ -108,7 +108,7 @@ const verifyViewOf = (job: EnrichedJob): VerifyView | null => {
 };
 
 const budgetViewOf = (job: EnrichedJob): BudgetView => {
-  const spentUSD = job.usage?.costUSD ?? null;
+  const spentUSD = job.usage?.costUSD ?? job.progress?.costUSD ?? null;
   const max = job.limits?.maxCostUSD;
   return {
     limits: job.limits ?? null,

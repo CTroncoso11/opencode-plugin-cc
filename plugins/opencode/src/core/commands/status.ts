@@ -10,6 +10,7 @@ import {
   type EnrichedJob, type JobRecord, type StatusSnapshot,
 } from "../domain/job.ts";
 import { queueStateOf, STATUS_SCHEMA_VERSION, toJobView } from "../domain/job-view.ts";
+import type { QueueFile } from "../domain/parallel.ts";
 import type { BackgroundJob } from "../domain/progress.ts";
 import { fromLegacy } from "../errors.ts";
 import { locateJob } from "../job-lookup.ts";
@@ -24,6 +25,7 @@ export { STATUS_SCHEMA_VERSION };
 /** Breadcrumb lookups for running jobs share the service; a slow one is left out. */
 export const BREADCRUMB_TIMEOUT = "5 seconds";
 const BREADCRUMB_CONCURRENCY = 4;
+const EMPTY_QUEUE: QueueFile = { runner: null, items: [] };
 
 const ownerOf = (job: EnrichedJob, fallback: string): string => job.workspace ?? fallback;
 
@@ -35,11 +37,23 @@ const enrich = (fallback: string) => (job: JobRecord) =>
     return enrichJob(job, now, logTail);
   });
 
-const view = (fallback: string) => (job: EnrichedJob) =>
+type QueuesByOwner = ReadonlyMap<string, QueueFile>;
+
+/** Each owner workspace's queue, read once. */
+const readQueues = (owners: Iterable<string>) =>
+  Effect.gen(function* () {
+    const store = yield* StateStore;
+    const unique = [...new Set(owners)];
+    const queues = yield* Effect.forEach(unique, (owner) => store.readQueue(owner));
+    return new Map(unique.map((owner, index) => [owner, queues[index] ?? EMPTY_QUEUE] as const));
+  });
+
+const view = (fallback: string, queues: QueuesByOwner) => (job: EnrichedJob) =>
   Effect.gen(function* () {
     const owner = ownerOf(job, fallback);
-    const store = yield* StateStore;
-    return toJobView(job, owner, yield* store.jobLogPath(owner, job.id), queueStateOf(job, yield* store.readQueue(owner)));
+    const queue = queues.get(owner);
+    const logFile = yield* (yield* StateStore).jobLogPath(owner, job.id);
+    return toJobView(job, owner, logFile, queue ? queueStateOf(job, queue) : null);
   });
 
 /** Add what each running job is doing now, as reported by its OpenCode session. */
@@ -96,7 +110,8 @@ const singleJob = (ref: string, cwdWorkspace: string, json: boolean) =>
     const refreshed = withJobs[0] ?? enriched;
     const job = breadcrumb === undefined ? refreshed : { ...refreshed, breadcrumb };
     if (json) {
-      yield* Console.log(JSON.stringify({ schemaVersion: STATUS_SCHEMA_VERSION, workspaceRoot: workspace, job: yield* view(workspace)(job) }));
+      const queues = yield* readQueues([ownerOf(job, workspace)]);
+      yield* Console.log(JSON.stringify({ schemaVersion: STATUS_SCHEMA_VERSION, workspaceRoot: workspace, job: yield* view(workspace, queues)(job) }));
     } else {
       const active = isActiveJob(job);
       yield* Console.log(renderStatus({ running: active ? [job] : [], latestFinished: active ? null : job, recent: [] }));
@@ -162,7 +177,8 @@ const workspaceJobs = ({ workspace, all, json, filters, limit }: ListRequest) =>
       }));
       return EXIT.OK;
     }
-    const toView = view(workspace);
+    const shown = [...snapshot.running, ...(snapshot.latestFinished ? [snapshot.latestFinished] : []), ...snapshot.recent];
+    const toView = view(workspace, yield* readQueues(shown.map((job) => ownerOf(job, workspace))));
     yield* Console.log(JSON.stringify({
       schemaVersion: STATUS_SCHEMA_VERSION,
       workspaceRoot: workspace,

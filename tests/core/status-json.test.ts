@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { test } from "node:test";
 import { Schema } from "effect";
 import { status } from "../../plugins/opencode/src/core/commands/status.ts";
@@ -137,4 +138,66 @@ test("status --json lists every job with the new keys and decodes with the schem
   const listed = [...parsed.running, ...(parsed.latestFinished ? [parsed.latestFinished] : []), ...parsed.recent];
   assert.ok(listed.length >= 2);
   for (const view of listed) assert.deepEqual(Object.keys(decodeView(view)), JOB_VIEW_KEYS);
+});
+
+const listOf = async (jobs: ReadonlyArray<ReturnType<typeof job>>, queues: Readonly<Record<string, QueueFile>> = {}) => {
+  const { layer } = makeWorld({ claudeSessionId: "claude-a", queues, states: { [WORKSPACE]: { jobs: [...jobs] } } });
+  const out = await run(status(["--json"]), layer);
+  const parsed = Schema.decodeUnknownSync(ListJson)(JSON.parse(out.stdout.join("\n")));
+  return [...parsed.running, ...(parsed.latestFinished ? [parsed.latestFinished] : []), ...parsed.recent];
+};
+
+test("status --json reports queue state for listed jobs and null for jobs outside the queue", async () => {
+  const listed = await listOf([
+    job({ id: "queue-1", type: "queue", status: "running", sessionId: "claude-a" }),
+    job({ id: "task-b", status: "running", sessionId: "claude-a" }),
+    job({ id: "task-x", status: "completed", sessionId: "claude-a" }),
+  ], { [WORKSPACE]: queue });
+  const byId = new Map(listed.map((view) => [view.id, view.queue]));
+  assert.deepEqual(byId.get("queue-1"), { runner: true, itemId: null, itemStatus: null, position: null, queued: 1 });
+  assert.deepEqual(byId.get("task-b"), { runner: false, itemId: "item-b", itemStatus: "running", position: 2, queued: 1 });
+  assert.equal(byId.get("task-x"), null);
+});
+
+test("an empty queue, or an item without a job, leaves the queue state null", async () => {
+  assert.equal((await listOf([job({ id: "task-a", status: "completed", sessionId: "claude-a" })]))[0]?.queue, null);
+  const waiting = { runner: null, items: [{ ...queue.items[2]!, id: "item-z" }] } satisfies QueueFile;
+  assert.equal((await listOf([job({ id: "task-a", status: "completed", sessionId: "claude-a" })], { [WORKSPACE]: waiting }))[0]?.queue, null);
+});
+
+test("a running job reports its live cost as the amount spent", async () => {
+  const running = job({
+    id: "task-live", status: "running", limits: { maxCostUSD: 1 },
+    progress: { updatedAt: "2026-03-01T10:00:00.000Z", steps: 2, tool: null, files: null, tokens: null, costUSD: 0.25 },
+  });
+  const { budget } = await statusOf("task-live", { states: { [WORKSPACE]: { jobs: [running] } } });
+  assert.deepEqual([budget.spentUSD, budget.remainingUSD], [0.25, 0.75]);
+});
+
+test("routing and escalation keep a null escalation target", async () => {
+  const none = job({ id: "task-none", status: "failed", routing: { profile: "cheap", escalation: { to: null, reason: "no stronger profile" } } });
+  const view = await statusOf("task-none", { states: { [WORKSPACE]: { jobs: [none] } } });
+  assert.deepEqual(view.escalation, { to: null, reason: "no stronger profile" });
+  assert.equal(view.routing?.profile, "cheap");
+});
+
+test("a finished job has an empty inbox even when its record kept items", async () => {
+  const done = job({ id: "task-done", status: "completed", inbox: [{ id: "q1", kind: "question", title: "Which db?", fields: [] }] });
+  assert.deepEqual((await statusOf("task-done", { states: { [WORKSPACE]: { jobs: [done] } } })).inbox, []);
+});
+
+test("an old record with a partial routing and verify still decodes", async () => {
+  const partial = job({ id: "task-part", status: "completed", routing: { source: "default" }, verify: { cmd: "t", passed: true, attempts: 0, output: "" } });
+  const view = await statusOf("task-part", { states: { [WORKSPACE]: { jobs: [partial] } } });
+  assert.deepEqual([view.profile, view.escalation], [null, null]);
+  assert.equal(view.routing?.source, "default");
+  assert.deepEqual(view.verify, { cmd: "t", state: "passed", passed: true, attempts: 0, retries: 0 });
+});
+
+test("the contract doc and the result-handling skill document every key of the schema", () => {
+  const docs = [
+    fs.readFileSync(new URL("../../docs/v3-contract.md", import.meta.url), "utf8"),
+    fs.readFileSync(new URL("../../plugins/opencode/skills/opencode-result-handling/SKILL.md", import.meta.url), "utf8"),
+  ];
+  for (const text of docs) for (const key of JOB_VIEW_KEYS) assert.ok(text.includes(`\`${key}\``), `${key} is not documented`);
 });

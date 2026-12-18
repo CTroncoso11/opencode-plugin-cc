@@ -80,15 +80,15 @@ Every `Job` has all of these keys; unknown values are `null`:
 | `inbox` | What a `waiting-input` job waits on (empty otherwise): `{ id, kind: "question" \| "form", title, fields: [{ key, type, title, description, required, options: [{ value, label, description }], custom }] }` or `{ id, kind: "permission", action, resources, save, message }` |
 | `usage` | `{ tokens: { input, output, reasoning, cacheRead, cacheWrite }, costUSD, steps, cacheHitRatio, cacheSavingsUSD? }` or `null` (cost and tokens of the run; the total of the chain for an escalated task is in `routing.chain.usage`) |
 | `profile` | Model profile used: `routing.profile`, else the requested `--profile`, else `null` (`model` above is the model used) |
-| `routing` | How the model was chosen: `{ profile, source, from?, root?, escalation?, chain? }` or `null` |
-| `escalation` | Where an `--escalate` retry went: `{ to, reason?, profile?, model? }` (`to: null` with a `reason` when there was none), or `null` |
+| `routing` | How the model was chosen: `{ profile?, source?, from?, root?, escalation?, chain? }` (every field optional) or `null` |
+| `escalation` | Where an `--escalate` retry went: `{ to?, reason?, profile?, model? }` (`to: null` with a `reason` when there was none), or `null` |
 | `worktree` | `--isolate` worktree: `{ path, branch, base }` or `null` |
 | `isolation` | State of the isolated changes: `{ state: "pending" \| "applied" \| "discarded" \| "undone", files, stat, tree, patchFile, at }` or `null` |
 | `undone` | `{ at, files?, skipped? }` after `undo`, else `null` |
 | `queue` | `{ runner, itemId, itemStatus, position, queued }` for the queue runner job (`runner: true`, `queued` = items waiting) and for a job a queue item started (`position` = 1-based index of the item in the queue file), else `null` |
 | `verify` | Last `--verify` outcome: `{ cmd, state: "passed" \| "failed" \| "pending", passed, attempts, retries }` (`retries` = `attempts - 1`, at least 0) or `null`; the command output is in `result` |
 | `planApproval` | `--plan-first` state: `{ status, approvedBy?, approvedAt?, supersededBy? }` or `null` |
-| `budget` | Always present: `{ limits, warnings, stopReason, stopKind, spentUSD, remainingUSD }`; `limits` is `{ maxCostUSD?, maxSteps?, maxFiles?, maxLines?, timeoutMs? }` or `null`, `warnings` the limit warnings, `stopReason` the watchdog reason, `stopKind` `"budget" \| "size" \| "timeout"` or `null`, `remainingUSD` the cost limit minus `spentUSD` (at least 0) or `null` without a cost limit |
+| `budget` | Always present: `{ limits, warnings, stopReason, stopKind, spentUSD, remainingUSD }`; `limits` is `{ maxCostUSD?, maxSteps?, maxFiles?, maxLines?, timeoutMs? }` or `null`, `warnings` the limit warnings, `stopReason` the watchdog reason, `stopKind` `"budget" \| "size" \| "timeout"` or `null`, `spentUSD` the cost so far (`usage.costUSD`, else the live cost of a running job), `remainingUSD` the cost limit minus `spentUSD` (at least 0) or `null` without a cost limit |
 
 The prompt text is never part of the status output.
 
