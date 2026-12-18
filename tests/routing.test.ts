@@ -11,7 +11,7 @@ import {
 } from "../plugins/opencode/src/core/domain/verdict.ts";
 import { escalationVeto, registerEscalationGate, unregisterEscalationGate } from "../plugins/opencode/src/lib/escalation-gates.ts";
 import { escalationBlocker } from "../plugins/opencode/src/lib/model-routing.ts";
-import { routingCandidates } from "../plugins/opencode/src/lib/routing-candidates.ts";
+import { routingCandidates } from "../plugins/opencode/src/lib/task-routing.ts";
 
 const routing = (fields: RoutingSettings): RoutingSettings => ({ ...CONFIG_DEFAULTS.routing, ...fields });
 
@@ -219,14 +219,15 @@ describe("review verdicts", () => {
   });
 
   it("builds the job record and its report lines", () => {
-    const record = verdictRecord(block(approve), block(attention(at("a.ts", 1))), true);
-    assert.equal(record?.disagreement?.kind, "verdict");
-    assert.match(record?.warning ?? "", /The reports disagree: one says approve, the other says needs-attention/);
-    assert.deepEqual(verdictLines(record ?? { review: null, adversarial: null, disagreement: null, warning: null }).map((line) => line.split(":")[0]),
+    const record = verdictRecord(approve, attention(at("a.ts", 1)), true);
+    assert.equal(record.disagreement?.kind, "verdict");
+    assert.match(record.warning ?? "", /The reports disagree: one says approve, the other says needs-attention/);
+    assert.deepEqual(verdictLines(record).map((line) => line.split(":")[0]),
       ["- **Verdict**", "- **Adversarial Verdict**", "- **Warning**"]);
-    assert.equal(verdictRecord(block(approve), block(attention(at("a.ts", 1))), false)?.warning, null);
-    assert.equal(verdictRecord("none", undefined, true), null);
-    assert.equal(verdictRecord(block(approve), undefined, true)?.disagreement, null);
+    assert.equal(verdictRecord(approve, attention(at("a.ts", 1)), false).warning, null);
+    assert.equal(verdictRecord(approve, undefined, true).warning, null);
+    assert.match(verdictRecord(null, undefined, false).warning ?? "", /The review gave no valid verdict/);
+    assert.match(verdictRecord(approve, null, true).warning ?? "", /^The adversarial review gave no valid verdict/);
   });
 });
 

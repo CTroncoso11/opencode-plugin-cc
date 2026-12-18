@@ -43,12 +43,32 @@ export function probableFiles(prompt: string, files: ReadonlyArray<string>, limi
   return scored.sort((a, b) => b.score - a.score || a.file.length - b.file.length).slice(0, limit);
 }
 
+/** The model a task would start on, and what chose it. */
+export interface PlannedModel {
+  readonly model: string | null;
+  readonly profile: string | null;
+  readonly source: string;
+  /** The routing rule's reason; null when no rule applied. */
+  readonly reason: string | null;
+}
+
+/** A model the task could move up to, and what its attempt would cost. */
+export interface PlannedEscalation {
+  readonly ref: string;
+  readonly model: string;
+  readonly when: "failure" | "outage";
+  readonly costUSD: number | null;
+}
+
 export interface DryRunTask {
   readonly title: string;
   readonly estimate: Estimate;
   readonly files: ReadonlyArray<ProbableFile>;
   /** How many times the task runs (best-of runs it once per model). */
   readonly runs: number;
+  /** Null for a fanout or best-of child. */
+  readonly route: PlannedModel | null;
+  readonly escalation: ReadonlyArray<PlannedEscalation>;
 }
 
 export interface DryRunReport {
@@ -57,6 +77,8 @@ export interface DryRunReport {
   readonly plan: ReadonlyArray<string>;
   readonly tasks: ReadonlyArray<DryRunTask>;
   readonly totalCostUSD: number | null;
+  /** The cost when every escalation step runs too; null when a model has no price. */
+  readonly maxCostUSD: number | null;
   readonly totalInputTokens: number;
   readonly warnings: ReadonlyArray<string>;
 }
@@ -71,12 +93,14 @@ export function outlineOf(command: string, writes: boolean, tasks: number): Read
   return run;
 }
 
+const sumOrNull = (costs: ReadonlyArray<number | null>): number | null =>
+  costs.reduce((sum: number | null, cost) => (sum === null || cost === null ? null : sum + cost), 0);
+
+const runCost = ({ estimate, runs }: DryRunTask): number | null => (estimate.costUSD === null ? null : estimate.costUSD * runs);
+
 /** The sum of the task costs; null when a task has no price. */
-export function totalCost(tasks: ReadonlyArray<DryRunTask>): number | null {
-  let total = 0;
-  for (const { estimate, runs } of tasks) {
-    if (estimate.costUSD === null) return null;
-    total += estimate.costUSD * runs;
-  }
-  return total;
-}
+export const totalCost = (tasks: ReadonlyArray<DryRunTask>): number | null => sumOrNull(tasks.map(runCost));
+
+/** The sum when every escalation step of every task runs; null when a model has no price. */
+export const maxCost = (tasks: ReadonlyArray<DryRunTask>): number | null =>
+  sumOrNull(tasks.flatMap((task) => [runCost(task), ...task.escalation.map(({ costUSD }) => costUSD)]));

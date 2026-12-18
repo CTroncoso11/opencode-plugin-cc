@@ -50,10 +50,10 @@ export async function announceFinished(workspace: string, jobId: string): Promis
   }
 }
 
-/** Create a new job record. */
-export function createJobRecord(workspace: string, type: string, meta: JsonRecord = {}): JobData {
+/** A new pending job record, not stored yet. */
+export function newJobRecord(workspace: string, type: string, meta: JsonRecord = {}): JobData {
   const request = meta["request"];
-  const job: JobData = {
+  return {
     id: generateJobId(type),
     type,
     status: "pending",
@@ -63,6 +63,11 @@ export function createJobRecord(workspace: string, type: string, meta: JsonRecor
     ...jobLabels(isRecord(request) ? request["flags"] : undefined),
     ...meta,
   };
+}
+
+/** Create and store a new job record. */
+export function createJobRecord(workspace: string, type: string, meta: JsonRecord = {}): JobData {
+  const job = newJobRecord(workspace, type, meta);
   upsertJob(workspace, job);
   return job;
 }

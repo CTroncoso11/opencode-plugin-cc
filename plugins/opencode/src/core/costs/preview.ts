@@ -5,12 +5,14 @@ import { Console, Effect, Layer } from "effect";
 import { EXIT, type ExitCode } from "../../lib/errors.ts";
 import { fromLegacy, UsageError, type CompanionFailure } from "../errors.ts";
 import { Process, ProcessLive } from "../services/Process.ts";
+import { RoutingStats, RoutingStatsWithLock } from "../services/RoutingStats.ts";
 import { Settings, SettingsLive } from "../services/Settings.ts";
 import { TokenEstimator, TokenEstimatorWithServer } from "../services/TokenEstimator.ts";
 import { candidateRefs } from "../commands/best-of.ts";
 import { readTasks } from "../commands/fanout.ts";
 import { dryRunOf, renderDryRun } from "./dry-run.ts";
 import { estimatePrompt, promptOf, renderEstimate } from "./estimate.ts";
+import { plannedRoute } from "./planned-route.ts";
 
 export type PreviewCommand = "task" | "fanout" | "best-of";
 
@@ -29,7 +31,7 @@ const sessionNotes = (raw: PreviewInput["raw"]): ReadonlyArray<string> => [
   ...(raw["plan-first"] === true ? ["--plan-first adds a planning run before the build; the cost is for one run."] : []),
 ];
 
-export const preview = ({ command, raw, positional, workspace }: PreviewInput): Effect.Effect<ExitCode, CompanionFailure, Settings | TokenEstimator | Process> =>
+export const preview = ({ command, raw, positional, workspace }: PreviewInput): Effect.Effect<ExitCode, CompanionFailure, RoutingStats | Settings | TokenEstimator | Process> =>
   Effect.gen(function* () {
     if (raw["approve"] === true) {
       return yield* new UsageError({ message: "--approve builds a plan that exists already; there is no new prompt to estimate. Run it without --estimate or --dry-run." });
@@ -40,7 +42,7 @@ export const preview = ({ command, raw, positional, workspace }: PreviewInput): 
     if (command !== "task" || raw["dry-run"] === true) {
       const tasks = command === "fanout"
         ? yield* Effect.try({ try: () => readTasks(raw), catch: fromLegacy })
-        : [{ prompt: yield* promptOf(raw, positional), model: stringOf(raw["model"]) }];
+        : [{ prompt: yield* promptOf(raw, positional), model: stringOf(raw["model"]), ...(command === "task" ? { flags: raw } : {}) }];
       if (tasks.some(({ prompt }) => !prompt)) return yield* new UsageError({ message: "No task text. Pass the prompt as text, or with --prompt-file <path>." });
       const models = command === "best-of" ? yield* Effect.try({ try: () => candidateRefs(stringList(raw["models"])), catch: fromLegacy }) : undefined;
       const report = yield* dryRunOf({ command, workspace, tasks, files, notes, ...(models ? { models } : {}) });
@@ -49,10 +51,12 @@ export const preview = ({ command, raw, positional, workspace }: PreviewInput): 
     }
     const prompt = yield* promptOf(raw, positional);
     if (!prompt) return yield* new UsageError({ message: "No task text. Pass the prompt as text, or with --prompt-file <path>." });
-    const estimate = yield* estimatePrompt({ workspace, prompt, files, model: stringOf(raw["model"]) });
+    const model = stringOf(raw["model"]);
+    const { route } = yield* plannedRoute({ workspace, prompt, model, files: files.length, flags: raw });
+    const estimate = yield* estimatePrompt({ workspace, prompt, files, model: route.model ?? model });
     const noted = { ...estimate, warnings: [...estimate.warnings, ...notes] };
     yield* Console.log(json ? JSON.stringify(noted, null, 2) : renderEstimate(noted));
     return EXIT.OK;
   });
 
-export const layer = Layer.mergeAll(TokenEstimatorWithServer, SettingsLive, ProcessLive);
+export const layer = Layer.mergeAll(TokenEstimatorWithServer, RoutingStatsWithLock, SettingsLive, ProcessLive);

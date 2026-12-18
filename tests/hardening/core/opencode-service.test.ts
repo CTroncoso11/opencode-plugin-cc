@@ -123,13 +123,6 @@ test("interrupting a waiting prompt interrupts the OpenCode session", async (t) 
   assert.ok(calls.some((call) => call.path.endsWith("/interrupt")));
 });
 
-test("a server command runs to the final message and an interrupted command interrupts the session", async (t) => {
-  const { sessionID, calls } = await useServer(t);
-  const message = await run((s) => Effect.flatMap(s.client("/workspace"), (client) => s.command(client, sessionID, "review", "", {})));
-  assert.equal(message.id, "msg_final");
-  assert.ok(calls.some((call) => call.path.endsWith("/command")));
-});
-
 test("last activity of an unknown session is none", async (t) => {
   await useServer(t);
   assert.deepEqual(await run((s) => s.lastActivity("ses_nobody", "/workspace")), Option.none());

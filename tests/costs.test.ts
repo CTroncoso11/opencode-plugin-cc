@@ -127,6 +127,17 @@ describe("costs pack: companion", () => {
     assert.match(dry.stdout, /^## Dry run: task \(nothing was run\)/);
     assert.match(dry.stdout, /README\.md \(named in the prompt\)/);
 
+    for (const setting of ["profiles.cheap=vendor/requested", "profiles.smart=vendor/model/name#high", "escalate=cheap,smart", "routing.cheapModel=cheap"]) {
+      assert.equal((await run("config", "--set", setting)).exitCode, 0);
+    }
+    const routed = await run("task", "--dry-run", "--cheap-first", "--verify", "npm test", "Rework the parser");
+    assert.equal(routed.exitCode, 0, routed.stderr);
+    assert.match(routed.stdout, /\(vendor\/requested\)\n {2}- model chosen by: routing cheap, profile cheap/);
+    assert.match(routed.stdout, /if it fails: smart \(vendor\/model\/name#high\)/);
+    const refused = await run("task", "--dry-run", "--model", "nope", "Rework the parser");
+    assert.equal(refused.exitCode, 3);
+    assert.match(refused.stderr, /Unknown model or profile "nope"/);
+
     assert.equal(calls.filter((call) => call.method === "POST").length, 0, "no session or prompt was sent");
     const status: unknown = JSON.parse((await run("status", "--json")).stdout);
     assert.deepEqual([field(status, "running"), field(status, "recent"), field(status, "latestFinished")], [[], [], null]);

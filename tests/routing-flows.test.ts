@@ -4,7 +4,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { createGitRepo } from "./helpers.mjs";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
-import { field, jsonField, records } from "./support.ts";
+import { field, jsonField, records, verdictText } from "./support.ts";
 import { cli, serveV2, type CliRunner, type RecordedCall, type V2Fixture, type V2Options } from "./v2-fixture.mjs";
 
 const CHEAP = { providerID: "vendor", id: "requested" };
@@ -156,11 +156,8 @@ test("the review model follows the size and the risk of the diff", async (t) => 
   assert.deepEqual(modelSwitches(explicit.calls).at(-1), CHEAP);
 });
 
-const verdictText = (verdict: string, file: string): string =>
-  `Review notes.\n\`\`\`verdict\n${JSON.stringify({ verdict, findings: verdict === "approve" ? [] : [{ file, line: 3, severity: "high", summary: "bug" }] })}\n\`\`\`\n`;
-
 test("a review asks for a verdict, stores it and shows it in the report", async (t) => {
-  const { run, calls } = await routed(t, { text: verdictText("needs-attention", "app.js") });
+  const { run, calls } = await routed(t, { text: verdictText("needs-attention") });
   const result = await run.exec({ cwd: await dirtyRepo(t, 5) }, "review", "--wait", "--focus", "bugs");
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stdout, /\*\*Verdict\*\*: needs-attention, 1 finding \(app\.js:3\)/);
@@ -170,7 +167,7 @@ test("a review asks for a verdict, stores it and shows it in the report", async 
 });
 
 test("an adversarial review that disagrees gets a warning, unless warnDisagreement is off", async (t) => {
-  const text = (prompts: number): string => (prompts <= 1 ? verdictText("approve", "app.js") : verdictText("needs-attention", "app.js"));
+  const text = (prompts: number): string => (prompts <= 1 ? verdictText("approve") : verdictText("needs-attention"));
   const warned = await routed(t, { text });
   const result = await warned.run.exec({ cwd: await dirtyRepo(t, 5) }, "review", "--wait", "--adversarial", "--focus", "bugs");
   assert.equal(result.exitCode, 0, result.stderr);

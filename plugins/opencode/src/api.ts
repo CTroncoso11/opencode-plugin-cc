@@ -213,6 +213,60 @@ export interface VerifyState {
   readonly attempts: number;
 }
 
+/** How the model of the job was chosen. */
+export interface RoutingState {
+  /** The routing rule: plan, build, adaptive, local, cheap, review or fallback; null when none applied. */
+  readonly tier: string | null;
+  readonly reason: string | null;
+  /** Where the model came from: --model, a setting, routing or an escalation. */
+  readonly source: string | null;
+  readonly profile: string | null;
+}
+
+export interface VerdictFinding {
+  readonly file: string;
+  readonly line: number;
+  readonly severity: "high" | "medium" | "low" | null;
+  readonly summary: string;
+}
+
+export interface VerdictState {
+  readonly verdict: "approve" | "needs-attention";
+  readonly findings: ReadonlyArray<VerdictFinding>;
+}
+
+/** The verdicts of a review; `review` is null when the model gave no valid one. */
+export interface ReviewVerdicts {
+  readonly review: VerdictState | null;
+  readonly adversarial: VerdictState | null;
+  /** The two verdicts disagree, or one is missing. */
+  readonly warning: string | null;
+}
+
+/** Why a run made no progress, and how to hand it over. */
+export interface StallState {
+  readonly reason: "idle" | "repeat" | "no-changes";
+  readonly step: number;
+  readonly message: string;
+  readonly handoff: string;
+}
+
+/** The last pause of a run, at a checkpoint or a stall. */
+export interface PauseState {
+  readonly reason: "checkpoint" | "stall";
+  readonly step: number;
+  readonly state: "waiting" | "continued" | "rejected";
+}
+
+/** Where the time of a finished run went, in milliseconds. */
+export interface TimeState {
+  readonly totalMs: number;
+  readonly waitingMs: number;
+  readonly modelMs: number;
+  readonly toolsMs: number;
+  readonly verifyMs: number;
+}
+
 export interface Question {
   readonly id: string;
   readonly kind: string;
@@ -280,6 +334,14 @@ export interface JobSummary {
   readonly stopReason: string | null;
   readonly worktree: WorktreeState | null;
   readonly verify: VerifyState | null;
+  readonly routing: RoutingState | null;
+  /** A review's verdicts; null for other jobs and for a review with nothing to review. */
+  readonly verdict: ReviewVerdicts | null;
+  readonly stall: StallState | null;
+  readonly pause: PauseState | null;
+  /** Checkpoints the run reached; null without one. */
+  readonly checkpoints: number | null;
+  readonly time: TimeState | null;
   /** What a waiting-input job waits on. */
   readonly questions: ReadonlyArray<Question>;
   /** The children of a fanout or best-of; null for other jobs. */

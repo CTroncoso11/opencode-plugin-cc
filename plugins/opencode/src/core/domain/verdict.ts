@@ -2,7 +2,7 @@
 // findings at file:line. Two verdicts of the same change are compared to
 // warn when reviews disagree. Pure.
 
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
 
 export const VERDICTS = ["approve", "needs-attention"] as const;
 export const SEVERITIES = ["high", "medium", "low"] as const;
@@ -32,6 +32,11 @@ export const VERDICT_INSTRUCTIONS = [
 /** A review prompt that asks for the verdict block. */
 export const withVerdictRequest = (prompt: string): string => `${prompt}${VERDICT_INSTRUCTIONS}`;
 
+/** The second message of a review session whose answer had no valid verdict block. */
+export const VERDICT_FOLLOW_UP = withVerdictRequest(
+  "Your review did not end with a valid verdict block. Do not review again and do not run tools: turn the findings of the review you just gave into the verdict.",
+);
+
 const BLOCK = /```(?:verdict|json)[^\S\n]*\n([\s\S]*?)```/gi;
 const decodeVerdict = Schema.decodeUnknownOption(Verdict);
 
@@ -56,15 +61,16 @@ const NEAR_LINES = 5;
 const sameSpot = (a: Finding, b: Finding): boolean =>
   a.file.replaceAll("\\", "/") === b.file.replaceAll("\\", "/") && Math.abs(a.line - b.line) <= NEAR_LINES;
 
-export type DisagreementKind = "verdict" | "findings";
+export const DISAGREEMENT_KINDS = ["verdict", "findings"] as const;
 
-export interface Disagreement {
-  readonly kind: DisagreementKind;
-  readonly left: string;
-  readonly right: string;
-  readonly onlyLeft: ReadonlyArray<string>;
-  readonly onlyRight: ReadonlyArray<string>;
-}
+export const Disagreement = Schema.Struct({
+  kind: Schema.Literals(DISAGREEMENT_KINDS),
+  left: Schema.String,
+  right: Schema.String,
+  onlyLeft: Schema.Array(Schema.String),
+  onlyRight: Schema.Array(Schema.String),
+});
+export type Disagreement = typeof Disagreement.Type;
 
 /**
  * How two verdicts of the same change differ: a different verdict, or the
@@ -98,21 +104,34 @@ export function disagreementWarning(found: Disagreement, context: ReportContext,
 }
 
 /** What a review job keeps (`job.verdict`): its verdict, the adversarial one and how they differ. */
-export interface VerdictRecord {
-  readonly review: Verdict | null;
-  readonly adversarial: Verdict | null;
-  readonly disagreement: Disagreement | null;
-  readonly warning: string | null;
-}
+export const VerdictRecord = Schema.Struct({
+  review: Schema.NullOr(Verdict),
+  adversarial: Schema.NullOr(Verdict),
+  disagreement: Schema.optional(Schema.NullOr(Disagreement)),
+  warning: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type VerdictRecord = typeof VerdictRecord.Type;
 
-/** The verdicts of a review text and, when one ran, its adversarial text; null when neither has one. */
-export function verdictRecord(review: string | null | undefined, adversarial: string | null | undefined, warn: boolean): VerdictRecord | null {
-  const first = parseVerdict(review);
-  const second = parseVerdict(adversarial);
-  if (!first && !second) return null;
-  const disagreement = first && second ? compareVerdicts(first, second) : null;
-  const warning = disagreement && warn ? disagreementWarning(disagreement, "review", adversarial !== undefined && adversarial !== null) : null;
-  return { review: first, adversarial: second, disagreement, warning };
+const decodeRecord = Schema.decodeUnknownOption(VerdictRecord);
+
+/** A stored verdict record; null when there is none or it does not decode. */
+export const verdictRecordOf = (value: unknown): VerdictRecord | null => Option.getOrNull(decodeRecord(value));
+
+const missing = (which: string): string => `The ${which} gave no valid verdict, also when asked for it again: read its text.`;
+
+/**
+ * The record of a review's verdict and, when one ran, its adversarial verdict
+ * (undefined: none ran). `warn` turns the disagreement warning on; a verdict
+ * the model did not give is always named.
+ */
+export function verdictRecord(review: Verdict | null, adversarial: Verdict | null | undefined, warn: boolean): VerdictRecord {
+  const disagreement = review && adversarial ? compareVerdicts(review, adversarial) : null;
+  const warnings = [
+    !review && missing("review"),
+    adversarial === null && missing("adversarial review"),
+    disagreement && warn && disagreementWarning(disagreement, "review", true),
+  ].filter(Boolean);
+  return { review, adversarial: adversarial ?? null, disagreement, warning: warnings.join(" ") || null };
 }
 
 const ranked = (verdict: Verdict): string => {

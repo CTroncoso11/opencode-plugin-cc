@@ -6,12 +6,13 @@ import {
   escalateJob, escalationPrompt, remainingLimits, routeModel, runRoutedTask,
 } from "../../../plugins/opencode/src/lib/model-routing.ts";
 import { setConfigValue, GLOBAL_SCOPE, MODEL_ENV } from "../../../plugins/opencode/src/lib/config.ts";
+import { registerEscalationGate, unregisterEscalationGate } from "../../../plugins/opencode/src/lib/escalation-gates.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import { isRecord, type JsonRecord } from "../../../plugins/opencode/src/lib/json.ts";
 import { upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
 import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
 import { createGitRepo } from "../../helpers.mjs";
-import { field, usageError } from "../../support.ts";
+import { field, storedJobs, usageError } from "../../support.ts";
 import { serveV2, type V2Options } from "../../v2-fixture.mjs";
 import { dataDir, tmpWorkspace, useEnv, useFixtureServer } from "./fixtures/env.ts";
 
@@ -59,6 +60,24 @@ describe("routeModel", () => {
 });
 
 describe("escalateJob", () => {
+  it("creates no retry when the job is cancelled while the next model is chosen", (t) => {
+    dataDir(t);
+    profiles(t);
+    const workspace = tmpWorkspace(t);
+    const id = failedJob(workspace);
+    registerEscalationGate({
+      id: "cancel-meanwhile",
+      veto: () => {
+        upsertJob(workspace, { id, status: "cancelled" });
+        return null;
+      },
+    });
+    t.after(() => unregisterEscalationGate("cancel-meanwhile"));
+    assert.equal(escalateJob(workspace, id, REQUEST, []), null);
+    assert.deepEqual(storedJobs(workspace).map((job) => [job.id, job["status"]]), [[id, "cancelled"]]);
+    assert.equal(escalationOf(workspace, id), undefined);
+  });
+
   it("records nothing and returns null for a job that is gone, but notes the model as tried", (t) => {
     dataDir(t);
     profiles(t);

@@ -50,11 +50,6 @@ export class OpenCode extends Context.Service<OpenCode, {
   readonly checkModel: (directory: string, model: string) => Effect.Effect<boolean, CompanionFailure>;
   /** The URL of the running V2 service; none when it is not found. */
   readonly serverUrl: Effect.Effect<Option.Option<string>>;
-  /**
-   * Run a server command (such as the built-in /review) and wait until the
-   * session is idle. An interruption interrupts the session before the effect ends.
-   */
-  readonly command: (client: CompanionClient, sessionId: string, name: string, text: string, options: PromptOptions) => Effect.Effect<SessionMessage, OpenCodeError>;
   /** What the session has used since `sinceMs` (0: the whole session). */
   readonly sessionUsage: (client: CompanionClient, sessionId: string, sinceMs: number) => Effect.Effect<Usage, OpenCodeError>;
   /** One value per event that shows the session did something; ends or fails when the event stream drops, and is empty without a stream. */
@@ -111,9 +106,6 @@ const prompt = (client: CompanionClient, sessionId: string, text: string, option
     (_admitted, exit) => (Exit.isSuccess(exit) || waiting ? Effect.void : Effect.promise(() => client.abortSession(sessionId).then(() => undefined, () => undefined))),
   );
 };
-
-const command = (client: CompanionClient, sessionId: string, name: string, text: string, options: PromptOptions) =>
-  settledPromise((signal) => client.sendCommand(sessionId, name, text, withSignal(options, signal)), toOpenCodeError);
 
 const client = (directory: string, options: { readonly start?: boolean } = {}) =>
   Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });
@@ -193,7 +185,6 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
   createSession: (connected, { title, readOnly, allowShell, allowSubagent }) =>
     request(() => connected.createSession({ title, readOnly, allowShell, allowSubagent })).pipe(Effect.map((session) => session.id)),
   prompt,
-  command,
   sessionUsage: (connected, sessionId, sinceMs) => request(() => usageForSession(connected, sessionId, sinceMs)),
   sessionActivity,
   sessionEvents,

@@ -41,7 +41,7 @@ describe("review without content in the answers", () => {
     const answer = await finalAnswer(t);
     const { content: _content, model: _model, ...bare } = answer as typeof answer & { content?: unknown; model?: unknown };
     const { repo, layer } = await reviewSetup(t, {
-      command: () => Effect.succeed(bare as typeof answer), prompt: () => Effect.succeed(bare as typeof answer),
+      prompt: () => Effect.succeed(bare as typeof answer),
     });
     fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
     const { value } = await runReview(["--cwd", repo, "--adversarial"], layer);
@@ -53,7 +53,7 @@ describe("review without content in the answers", () => {
 describe("adversarial model choices", () => {
   it("a challenge on the same model as the review is not validated twice", async (t) => {
     const answer = await finalAnswer(t);
-    const { repo, layer } = await reviewSetup(t, { command: () => Effect.succeed(answer), prompt: () => Effect.succeed(answer) });
+    const { repo, layer } = await reviewSetup(t, { prompt: () => Effect.succeed(answer) });
     setConfigValue(GLOBAL_SCOPE, "profiles", { adversarial: "vendor/requested" });
     fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
     const { value } = await runReview(["--cwd", repo, "--adversarial", "--model", "vendor/requested"], layer);
@@ -64,7 +64,7 @@ describe("adversarial model choices", () => {
   it("a challenge session that cannot start keeps the first review", async (t) => {
     const answer = await finalAnswer(t);
     const { repo, layer } = await reviewSetup(t, {
-      command: () => Effect.succeed(answer),
+      prompt: () => Effect.succeed(answer),
       createSession: (title) => (title.startsWith("Adversarial") ? Effect.fail(new OpenCodeError({ message: "no sessions" })) : Effect.void),
     });
     fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
@@ -98,6 +98,6 @@ describe("small branches", () => {
     const repo = await gitRepo(t);
     await commitFile(repo, "b.js", "b\n");
     fs.writeFileSync(path.join(repo, ".git", "index"), "garbage");
-    assert.equal(await targetHasChanges(repo, { kind: "staged", label: "staged changes", commandText: "" }), null);
+    assert.equal(await targetHasChanges(repo, { kind: "staged", label: "staged changes" }), null);
   });
 });

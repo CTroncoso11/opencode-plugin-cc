@@ -127,6 +127,13 @@ const observe = (input: BudgetWatchInput) =>
     return usage;
   });
 
+/** Whether the session already passed a limit, so no further turn may start in it. */
+export const passedLimit = (input: BudgetWatchInput) =>
+  Effect.gen(function* () {
+    const usage = isLimited(input.plan) ? yield* observe(input) : null;
+    return usage !== null && breachOf(input.plan, usage, yield* othersSpend(input)) !== undefined;
+  });
+
 /** Read the usage once and stop the run when it passed a limit. */
 const check = (input: BudgetWatchInput, breach: Breach) =>
   Effect.gen(function* () {

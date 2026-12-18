@@ -10,7 +10,9 @@ import { buildPriceTable, lookupPrice, type ModelPrice } from "../../plugins/ope
 import { CostLedger } from "../../plugins/opencode/src/core/services/CostLedger.ts";
 import { AlertStore, BatchStore } from "../../plugins/opencode/src/core/services/CostStore.ts";
 import { Http, HttpError } from "../../plugins/opencode/src/core/services/Http.ts";
+import { EMPTY_STATS, type RoutingStats as RecordedStats } from "../../plugins/opencode/src/core/domain/routing.ts";
 import { Pricing } from "../../plugins/opencode/src/core/services/Pricing.ts";
+import { RoutingStats } from "../../plugins/opencode/src/core/services/RoutingStats.ts";
 import { makeTokenEstimator, TokenEstimator } from "../../plugins/opencode/src/core/services/TokenEstimator.ts";
 import { makeWorld, type World } from "./fakes.ts";
 
@@ -24,6 +26,8 @@ export interface CostWorld extends World {
   /** Answers every HTTP call; a string is a failed call. */
   readonly http?: (request: HttpRequest) => HttpResponse | string;
   readonly fileSizes?: Readonly<Record<string, number>>;
+  /** The recorded outcomes adaptive routing reads. */
+  readonly stats?: RecordedStats;
 }
 
 export function makeCostWorld(world: CostWorld = {}) {
@@ -59,6 +63,7 @@ export function makeCostWorld(world: CostWorld = {}) {
       }),
     }),
     pricing,
+    Layer.succeed(RoutingStats, { read: Effect.succeed(world.stats ?? EMPTY_STATS), record: () => Effect.void }),
     Layer.effect(TokenEstimator, makeTokenEstimator((file) => Effect.succeed(Option.fromNullishOr(world.fileSizes?.[file])))).pipe(
       Layer.provide(Layer.mergeAll(pricing, base.layer)),
     ),

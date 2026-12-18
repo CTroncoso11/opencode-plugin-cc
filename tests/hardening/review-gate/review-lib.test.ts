@@ -9,13 +9,13 @@ import { setConfigValue, GLOBAL_SCOPE } from "../../../plugins/opencode/src/lib/
 import { stateRoot } from "../../../plugins/opencode/src/lib/state.ts";
 import {
   addUsage, adversarialModel, assertReviewBase, buildAdversarialPrompt, buildReviewPrompt, nothingToReview, readReviewCache,
-  renderReview, resolveReviewTarget, reviewCacheKey, targetHasChanges, usesNativeReview, writeReviewCache,
+  renderReview, resolveReviewTarget, reviewCacheKey, targetHasChanges, writeReviewCache,
 } from "../../../plugins/opencode/src/lib/review.ts";
 import { commitFile, git, gitRepo, plainDir, reviewClient, withDataDir } from "./support.ts";
 
-const WORKING_TREE: ReviewTarget = { kind: "working-tree", label: "working tree changes", commandText: "" };
-const STAGED: ReviewTarget = { kind: "staged", label: "staged changes", commandText: "" };
-const branchTarget = (base: string): ReviewTarget => ({ kind: "branch", label: `branch diff against ${base}`, commandText: base, base });
+const WORKING_TREE: ReviewTarget = { kind: "working-tree", label: "working tree changes" };
+const STAGED: ReviewTarget = { kind: "staged", label: "staged changes" };
+const branchTarget = (base: string): ReviewTarget => ({ kind: "branch", label: `branch diff against ${base}`, base });
 const PARTS = { model: null, focus: null, adversarial: false } as const;
 
 const touch = (repo: string, content = "export const one = 2;\n"): void => fs.writeFileSync(path.join(repo, "app.js"), content);
@@ -178,14 +178,6 @@ describe("prompts and rendering", () => {
     assert.match(nothingToReview(WORKING_TREE), /Make changes, or pass --base/);
   });
 
-  it("only a focus or staged target needs the companion prompt", () => {
-    assert.equal(usesNativeReview(WORKING_TREE, null), true);
-    assert.equal(usesNativeReview(branchTarget("dev"), null), true);
-    assert.equal(usesNativeReview(STAGED, null), false);
-    assert.equal(usesNativeReview(WORKING_TREE, "security"), false);
-    assert.equal(usesNativeReview(WORKING_TREE, ""), true);
-  });
-
   it("the review prompt carries the git commands of each target", () => {
     assert.match(buildReviewPrompt(branchTarget("dev"), null), /git diff --stat dev\.\.\.HEAD/);
     assert.match(buildReviewPrompt(STAGED, null), /Review only the staged changes/);
@@ -293,7 +285,7 @@ describe("review cache key", () => {
 });
 
 describe("review cache files", () => {
-  const entry = { jobId: "review-1", model: "a/b", agent: "plan", rendered: "R", summary: "S", usage: null } as const;
+  const entry = { jobId: "review-1", model: "a/b", agent: "plan", rendered: "R", summary: "S", usage: null, verdict: null } as const;
   const cacheFile = (workspace: string, key: string): string => path.join(stateRoot(workspace), "review-cache", `${key}.json`);
 
   it("round trips an entry and keeps its usage", (t) => {
@@ -318,12 +310,12 @@ describe("review cache files", () => {
     };
     write("aa", "{not json");
     write("bb", JSON.stringify({ version: 99, rendered: "x" }));
-    write("cc", JSON.stringify({ version: 1 }));
+    write("cc", JSON.stringify({ version: 2 }));
     write("dd", "[1]");
-    write("ee", JSON.stringify({ version: 1, rendered: "only rendered" }));
+    write("ee", JSON.stringify({ version: 2, rendered: "only rendered" }));
     for (const key of ["aa", "bb", "cc", "dd"]) assert.equal(readReviewCache(workspace, key), null, key);
     assert.deepEqual(readReviewCache(workspace, "ee"), {
-      jobId: "", createdAt: "", model: null, agent: null, rendered: "only rendered", summary: "", usage: null,
+      jobId: "", createdAt: "", model: null, agent: null, rendered: "only rendered", summary: "", usage: null, verdict: null,
     });
   });
 

@@ -11,6 +11,7 @@ import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import { jobReportPath } from "../plugins/opencode/src/lib/state.ts";
 import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
 import { cleanupTmpDir, createTmpDir } from "./helpers.mjs";
+import { verdictText } from "./support.ts";
 import { serveFake, useRepo, writingAgent } from "./hardening/flows/helpers.ts";
 import type { V2Options } from "./v2-fixture.mjs";
 
@@ -274,6 +275,41 @@ describe("code mode API: review and cost", () => {
     assert.equal(review.exitCode, 0);
     assert.match(review.report ?? "", /Target: working tree changes/);
     await assert.rejects(oc.review({ cwd: repo, scope: "branch", base: "main", focus: "" }), apiError("usage", 3));
+  });
+
+  it("gives a review's verdict as data, also from the review cache", async (t) => {
+    const repo = await setup(t, { text: verdictText("needs-attention", "README.md") });
+    fs.writeFileSync(path.join(repo, "README.md"), "# changed\n");
+    const review = await oc.review({ cwd: repo });
+    const expected = {
+      review: { verdict: "needs-attention", findings: [{ file: "README.md", line: 3, severity: "high", summary: "bug" }] }, adversarial: null, warning: null,
+    };
+    assert.deepEqual(review.verdict, expected);
+    assert.equal(review.routing?.source, "agent default");
+    assert.equal(review.routing?.tier, null);
+    const cached = await oc.review({ cwd: repo, full: true });
+    assert.match(cached.report ?? "", /Review Cache\*\*: hit/);
+    assert.deepEqual(cached.verdict, expected);
+  });
+
+  it("gives the routing tier, stall, pause, checkpoints and time of a job, and null without them", async (t) => {
+    const repo = await setup(t);
+    const time = { totalMs: 10, waitingMs: 1, modelMs: 5, toolsMs: 4, verifyMs: 0 };
+    const job = createJobRecord(repo, "task", {
+      status: "completed",
+      routing: { profile: "cheap", source: "routing cheap", tier: "cheap", reason: "cheap-first" },
+      control: {
+        stall: { reason: "repeat", step: 2, at: 1, message: "Stalled: same call", handoff: "Hand it over" },
+        pause: { reason: "checkpoint", step: 4, at: 2, state: "continued" }, checkpoints: 1, time,
+      },
+    });
+    const status = await oc.status(job.id, { cwd: repo });
+    assert.deepEqual(status.routing, { tier: "cheap", reason: "cheap-first", source: "routing cheap", profile: "cheap" });
+    assert.deepEqual(status.stall, { reason: "repeat", step: 2, message: "Stalled: same call", handoff: "Hand it over" });
+    assert.deepEqual(status.pause, { reason: "checkpoint", step: 4, state: "continued" });
+    assert.deepEqual([status.checkpoints, status.time], [1, time]);
+    const plain = await oc.status(createJobRecord(repo, "task", { status: "completed" }).id, { cwd: repo });
+    assert.deepEqual([plain.routing, plain.verdict, plain.stall, plain.pause, plain.checkpoints, plain.time], [null, null, null, null, null, null]);
   });
 
   it("reports the spend of the workspace", async (t) => {

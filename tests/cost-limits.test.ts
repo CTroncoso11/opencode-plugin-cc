@@ -510,12 +510,12 @@ describe("cost CLI", () => {
     assert.equal(jsonField((await run("cost", "--json", "--days", "1")).stdout, "plugin", "costUSD"), 0.03);
 
     assert.equal((await run("config", "--set", "budgets.dailyUSD=0.01")).exitCode, 0);
-    const commands = failing.calls.filter((c) => c.path.endsWith("/command")).length;
+    const prompts = failing.calls.filter((c) => c.path.endsWith("/prompt")).length;
     const blocked = await run("review");
     assert.equal(blocked.exitCode, 6);
     assert.match(blocked.stdout, /- \*\*Status\*\*: failed \(stopped: budget\)/);
     assert.match(blocked.stdout, /already reached the daily budget of \$0\.01/);
-    assert.equal(failing.calls.filter((c) => c.path.endsWith("/command")).length, commands);
+    assert.equal(failing.calls.filter((c) => c.path.endsWith("/prompt")).length, prompts);
   });
 
   it("cancel stores the usage of the cancelled job", async (t) => {

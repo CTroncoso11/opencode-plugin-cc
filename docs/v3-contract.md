@@ -710,7 +710,12 @@ Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
 `activity` (the breadcrumb or progress preview of a running job), `files`,
 `costUSD`, `tokens` (`{ input, output, reasoning, cacheRead, cacheWrite }`),
 `steps`, `error`, `stopReason`, `worktree` (`{ path, branch, base, state }`),
-`verify` (`{ cmd, state, attempts }`), `questions` (`{ id, kind, text }` of a
+`verify` (`{ cmd, state, attempts }`), `routing` (`{ tier, reason, source,
+profile }`), `verdict` (a review's `{ review, adversarial, warning }`, each
+verdict `{ verdict, findings: [{ file, line, severity, summary }] }`), `stall`
+(`{ reason, step, message, handoff }`), `pause` (`{ reason, step, state }`),
+`checkpoints`, `time` (`{ totalMs, waitingMs, modelMs, toolsMs, verifyMs }`),
+`questions` (`{ id, kind, text }` of a
 `waiting-input` job), `children` (fanout and best-of: `ChildEntry` with `n`,
 `jobId`, `label`, `status`, `model`, `files`, `insertions`, `deletions`,
 `costUSD`, `tokens`, `durationMs`, `verifyPassed`, `overlaps`, `applied`,
@@ -832,9 +837,10 @@ Results: `structuredContent` is what Claude Code shows the model (it does not
 show the text when structured content is present), so it is compact: nulls,
 `undefined` and empty lists are left out at any depth. A job (`JobSummary`,
 `JobResult`) also leaves out `workspace`, `phase`, `createdAt`,
-`completedAt`, `tokens`, `logFile` and `reportFile`; `result` with `full: true`
+`completedAt`, `tokens`, `logFile`, `reportFile`, `routing`, `checkpoints` and
+`time`; `result` with `full: true`
 keeps every field and adds `report`. Apply, discard and cost results leave out
-`workspace`. A job list is `{ jobs }` without each job's `next`. `next` is
+`workspace`. A job list is `{ jobs }` without each job's `next` and verdict findings. `next` is
 rewritten from API syntax to tool syntax: `wait("<id>")` is `wait
 {"id":"<id>"}`, `apply("<id>")` and `discard("<id>")` are the tools of the
 same name, `pick("<id>", n)` is `apply` with `pick: n`, `result("<id>", { full: true })` is `result`
@@ -908,7 +914,7 @@ Packs add files; they do not edit the core files. Paths are relative to
 | Pack | Commands | Code |
 | --- | --- | --- |
 | Costs | `costs estimate\|dry-run\|budget\|report\|wizard\|batch\|billing`; `--estimate`, `--dry-run` on task, run, followup, fanout, best-of | `core/commands/costs.ts`, `core/costs/*.ts`, `core/domain/{cost-report,cost-budget,dry-run,model-wizard,batch,billing,http}.ts`, `core/services/{CostLedger,CostStore}.ts`, `lib/job-hooks/costs.ts` |
-| Routing | `route status\|explain\|stats\|local\|compare`; `--cheap-first`, `--no-cheap-first` | `core/domain/{routing,verdict,local-server}.ts`, `core/review-routing.ts`, services `RoutingStats`, `LocalServers`, `lib/job-hooks/routing.ts`, `lib/report-sections/routing.ts` |
+| Routing | `route status\|explain\|stats\|local\|compare`; `--cheap-first`, `--no-cheap-first` | `core/domain/{routing,verdict,local-server}.ts`, `core/review-{routing,ask}.ts`, `lib/task-routing.ts`, services `RoutingStats`, `LocalServers`, `lib/job-hooks/routing.ts`, `lib/report-sections/routing.ts` |
 | Prompt | `verify-related`; `--topic`, `--redact-secrets`, `--no-reuse`, `--verify-related`, `--verify-full` | `core/{prompt-shape,result-cache,codegraph-run,codegraph-advice,queue-batch,verify-related}.ts`, `core/services/Codegraph.ts`, `core/domain/{prompt-pack,related-tests}.ts`, `lib/job-hooks/{prompt,wire}.ts` |
 | Control | `history`; `--checkpoint-every`, `--stall-steps` | `core/domain/control.ts`, `core/commands/history.ts`, `lib/job-hooks/control.ts`, `lib/report-sections/control.ts`, the ETA in `core/commands/statusline.ts` |
 | Platform | `daemon status\|stop\|serve`, `pool status\|fill\|clear` | `lib/warm-client.ts`, `core/warm.ts`, `lib/worktree-pool.ts`, `core/services/WorktreePool.ts`, `lib/win-processes.ts`, `lib/log-rotation.ts`, `core/resources.ts` |
@@ -936,9 +942,9 @@ Known limits:
 
 - The cost-limit job hook runs before the routing hook, so its pre-flight
   estimate uses the model the command resolved; the budget watch uses the real
-  spend. `--dry-run` of a task ignores the model profile and escalation.
-- A default review (no `--focus`, not `--scope staged`) has no verdict, and a
-  review cache hit stores none. Reviews have no automatic fallback.
+  spend.
+- `--dry-run` of a fanout or best-of shows no routing or escalation; a task's
+  does (`route` and `escalation` of its entry, `maxCostUSD` with every step).
 - Queue batching shares one session between small queued tasks; it does not
   merge their prompts.
 - Notifications have no `waiting` event and no minimum-duration setting

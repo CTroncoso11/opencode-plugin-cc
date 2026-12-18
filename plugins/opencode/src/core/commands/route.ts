@@ -4,19 +4,18 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { Console, Effect, Layer, Schema } from "effect";
-import { resolveProfile } from "../../lib/config.ts";
+import { Console, Effect, Layer } from "effect";
 import { EXIT, type ExitCode } from "../../lib/errors.ts";
 import { isRecord } from "../../lib/json.ts";
-import { routingCandidates } from "../../lib/routing-candidates.ts";
 import { jobDataPath } from "../../lib/state.ts";
+import { routeTask } from "../../lib/task-routing.ts";
 import { commandInput } from "../cli.ts";
 import type { Config } from "../domain/config.ts";
 import { RouteOptions, type RouteFlags } from "../domain/flags.ts";
 import type { JobRecord } from "../domain/job.ts";
 import { localModelRef, localProviderId, providerBlock, type LocalServer } from "../domain/local-server.ts";
-import { chooseTaskModel, classifyTask, rateRows, type RateRow, type RouteChoice } from "../domain/routing.ts";
-import { compareVerdicts, disagreementWarning, parseVerdict, Verdict, type Disagreement } from "../domain/verdict.ts";
+import { rateRows, type RateRow } from "../domain/routing.ts";
+import { compareVerdicts, disagreementWarning, parseVerdict, verdictRecordOf, type Disagreement, type Verdict } from "../domain/verdict.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
 import { writeJsonAtomic } from "../fs.ts";
 import { requireJob } from "../job-lookup.ts";
@@ -63,11 +62,6 @@ const status = (options: RouteFlags, workspace: string) =>
     return EXIT.OK;
   });
 
-const explainedModel = (config: Config, choice: RouteChoice): string => {
-  const { model } = resolveProfile(choice.model, config.profiles);
-  return model ?? "(agent default)";
-};
-
 const explain = (options: RouteFlags, workspace: string, positional: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const prompt = positional.slice(1).join(" ").trim();
@@ -75,26 +69,23 @@ const explain = (options: RouteFlags, workspace: string, positional: ReadonlyArr
     const settings = yield* Settings;
     const config = yield* settings.get(workspace);
     const current = yield* settings.model(undefined, { workspace, command: "task" });
-    const profile = classifyTask(prompt);
-    const stats = yield* (yield* RoutingStats).read;
-    const choice = chooseTaskModel({
-      routing: config.routing,
-      profile,
-      current: { model: current.model ?? null, explicit: false },
+    const { type, trivial, model: routed, tier, reason } = routeTask(config, {
+      prompt,
+      files: 0,
+      current: { model: current.model ?? null, source: undefined, profile: current.profile },
       planFirst: options["plan-first"] === true,
       building: options.approve === true,
       cheapFirst: options["cheap-first"] === true || config.routing.cheapFirst === true,
-      candidates: routingCandidates(config, profile.trivial),
-      stats,
+      stats: yield* (yield* RoutingStats).read,
     });
-    const model = explainedModel(config, choice);
-    yield* print(options, { task: profile, ...choice, model }, [
+    const model = routed ?? "(agent default)";
+    yield* print(options, { task: { type, trivial }, model, tier, reason }, [
       "## Route Explained",
       "",
-      `- Task type: ${profile.type}${profile.trivial ? " (trivial)" : ""}`,
+      `- Task type: ${type}${trivial ? " (trivial)" : ""}`,
       `- Model: ${model}`,
-      `- Tier: ${choice.tier}`,
-      `- Why: ${choice.reason}`,
+      `- Tier: ${tier}`,
+      `- Why: ${reason}`,
     ]);
     return EXIT.OK;
   });
@@ -169,12 +160,10 @@ const local = (options: RouteFlags, workspace: string) =>
     return EXIT.OK;
   });
 
-const decodeVerdict = Schema.decodeUnknownOption(Verdict);
-
 /** The verdict a job stored, else the one in its result text. */
 function verdictOf(job: JobRecord, workspace: string): Verdict | null {
-  const stored = decodeVerdict(isRecord(job["verdict"]) ? job["verdict"]["review"] : undefined);
-  if (stored._tag === "Some") return stored.value;
+  const stored = verdictRecordOf(job["verdict"])?.review;
+  if (stored) return stored;
   try {
     const data: unknown = JSON.parse(fs.readFileSync(jobDataPath(workspace, job.id), "utf8"));
     return isRecord(data) ? parseVerdict(String(data["rendered"] ?? data["summary"] ?? "")) : null;

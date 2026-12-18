@@ -10,6 +10,7 @@ import type {
   AdversarialResult, AdversaryChoice, ReviewCacheEntry, ReviewCacheParts, ReviewTarget,
 } from "../core/domain/review.ts";
 import { usageOrNull, type Usage } from "../core/domain/usage.ts";
+import { verdictRecordOf } from "../core/domain/verdict.ts";
 import type { OptionSchema } from "./args.ts";
 import { getConfig } from "./config.ts";
 import { errorCode, messageOf, usageError } from "./errors.ts";
@@ -32,7 +33,7 @@ export const REVIEW_SCHEMA: OptionSchema = {
 };
 
 const CACHE_LIMIT = 20;
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const LOCAL_BASES: ReadonlyArray<string> = ["main", "master"];
 
 /** The server calls a review target needs. */
@@ -42,10 +43,10 @@ export interface ReviewClient {
 }
 
 const workingTree = (note?: string): ReviewTarget =>
-  ({ kind: "working-tree", label: "working tree changes", commandText: "", ...(note ? { note } : {}) });
+  ({ kind: "working-tree", label: "working tree changes", ...(note ? { note } : {}) });
 
 const branchDiff = (base: string, note?: string): ReviewTarget =>
-  ({ kind: "branch", label: `branch diff against ${base}`, commandText: base, base, ...(note ? { note } : {}) });
+  ({ kind: "branch", label: `branch diff against ${base}`, base, ...(note ? { note } : {}) });
 
 async function hasChanges(client: ReviewClient, workspace: string): Promise<boolean> {
   if (await hasUncommittedChanges(workspace)) return true;
@@ -73,7 +74,7 @@ export async function resolveReviewTarget(
   { scope = "auto", base }: { readonly scope?: string | undefined; readonly base?: string | undefined } = {},
 ): Promise<ReviewTarget> {
   if (base) return branchDiff(base);
-  if (scope === "staged") return { kind: "staged", label: "staged changes", commandText: "" };
+  if (scope === "staged") return { kind: "staged", label: "staged changes" };
   if (scope === "working-tree" || (scope === "auto" && await hasChanges(client, workspace))) return workingTree();
   const detected = await client.vcsBase().catch(() => null);
   const name = detected?.name;
@@ -119,14 +120,6 @@ export function nothingToReview(target: ReviewTarget): string {
       ? `HEAD has no commits that ${target.base} does not have. Pass --base <ref> to compare with another ref.`
       : "Make changes, or pass --base <ref> to review a branch diff.";
   return `Nothing to review: git shows no ${target.label}. No OpenCode session was started. ${hint}`;
-}
-
-/**
- * The built-in /review takes only a target. A focus or a staged-only review
- * needs the companion's own review prompt.
- */
-export function usesNativeReview(target: ReviewTarget, focus: string | null): boolean {
-  return !focus && target.kind !== "staged";
 }
 
 function gitCommands(target: ReviewTarget): string[] {
@@ -216,7 +209,7 @@ export async function reviewCacheKey(workspace: string, target: ReviewTarget, pa
   const head = await resolveRev(workspace, "HEAD");
   const content = head ? await targetContent(workspace, target) : null;
   if (!content) return null;
-  const material = JSON.stringify({ v: CACHE_VERSION, head, content, kind: target.kind, commandText: target.commandText, ...parts });
+  const material = JSON.stringify({ v: CACHE_VERSION, head, content, kind: target.kind, base: target.kind === "branch" ? target.base : null, ...parts });
   return crypto.createHash("sha256").update(material).digest("hex").slice(0, 32);
 }
 
@@ -238,6 +231,7 @@ export function readReviewCache(workspace: string, key: string): ReviewCacheEntr
     rendered: entry["rendered"],
     summary: String(entry["summary"] ?? ""),
     usage: usageOrNull(entry["usage"]),
+    verdict: verdictRecordOf(entry["verdict"]),
   };
 }
 

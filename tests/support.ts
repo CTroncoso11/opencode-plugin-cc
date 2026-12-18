@@ -60,3 +60,7 @@ export async function waitFor(what: string, done: () => boolean | Promise<boolea
 }
 
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A review answer that ends with a verdict block; needs-attention carries one finding at line 3 of `file`. */
+export const verdictText = (verdict: "approve" | "needs-attention", file = "app.js", notes = "Review notes."): string =>
+  `${notes}\n\`\`\`verdict\n${JSON.stringify({ verdict, findings: verdict === "approve" ? [] : [{ file, line: 3, severity: "high", summary: "bug" }] })}\n\`\`\`\n`;

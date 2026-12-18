@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 import { cli, serveV2, type RecordedCall } from "./v2-fixture.mjs";
-import { callWhere, field, jsonField, keysOf, records } from "./support.ts";
+import { callWhere, field, jsonField, keysOf, records, verdictText } from "./support.ts";
 import { JOB_VIEW_KEYS } from "../plugins/opencode/src/core/domain/job-view.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 
@@ -203,19 +203,19 @@ test("exit codes: usage 3, not found 4, still running 2, and cancel stops the jo
   assert.match(report.stdout, /- \*\*Status\*\*: cancelled/);
 });
 
-test("review runs OpenCode's built-in /review command instead of a pasted diff", async (t) => {
-  const dirty = await serveV2(t);
+test("review sends the review prompt with the git commands instead of a pasted diff", async (t) => {
+  const dirty = await serveV2(t, { text: verdictText("approve", "app.js", "Final V2 output") });
   const dirtyRun = cli(t, dirty.baseUrl);
   const working = await dirtyRun("review");
   assert.equal(working.exitCode, 0, working.stderr);
   assert.match(working.stdout, /Target: working tree changes/);
   assert.match(working.stdout, /Final V2 output/);
   assert.match(working.stdout, /- \*\*Agent\*\*: plan/);
-  const command = callWhere(dirty.calls, (c) => c.path.endsWith("/command")).body;
-  assert.equal(field(command, "name"), "review");
-  assert.match(String(field(command, "text")), /^\nEnd your answer.*`verdict`/s);
-  assert.equal(field(command, "delivery") ?? "steer", "steer", "Immediate reviews must not be queued behind the Plan reminder");
-  assert.equal(dirty.calls.filter((c) => c.path.endsWith("/prompt")).length, 0);
+  const isPrompt = (call: RecordedCall): boolean => call.path.endsWith("/prompt");
+  const prompt = callWhere(dirty.calls, isPrompt).body;
+  assert.match(String(field(prompt, "text")), /git status --short[\s\S]*End your answer.*`verdict`/);
+  assert.equal(field(prompt, "delivery") ?? "steer", "steer", "Immediate reviews must not be queued behind the Plan reminder");
+  assert.equal(dirty.calls.filter(isPrompt).length, 1);
   const permissions = records(field(callWhere(dirty.calls, (c) => c.method === "PATCH").body, "permissions"));
   assert.ok(permissions.some((p) => p["action"] === "edit" && p["effect"] === "deny"));
   assert.ok(permissions.some((p) => p["action"] === "question" && p["effect"] === "deny"));
@@ -226,12 +226,12 @@ test("review runs OpenCode's built-in /review command instead of a pasted diff",
   const branch = await cli(t, branched.baseUrl)("review", "--scope", "branch");
   assert.equal(branch.exitCode, 0, branch.stderr);
   assert.match(branch.stdout, /Target: branch diff against main/);
-  assert.match(String(field(callWhere(branched.calls, (c) => c.path.endsWith("/command")).body, "text")), /^main\nEnd your answer.*`verdict`/s);
+  assert.match(String(field(callWhere(branched.calls, isPrompt).body, "text")), /git diff main\.\.\.HEAD/);
 
   const explicit = await serveV2(t);
   const named = await cli(t, explicit.baseUrl)("review", "--base", "develop");
   assert.equal(named.exitCode, 0, named.stderr);
-  assert.match(String(field(callWhere(explicit.calls, (c) => c.path.endsWith("/command")).body, "text")), /^develop\nEnd your answer.*`verdict`/s);
+  assert.match(String(field(callWhere(explicit.calls, isPrompt).body, "text")), /git diff develop\.\.\.HEAD/);
   assert.equal(explicit.calls.some((c) => c.path.startsWith("/api/vcs")), false);
 
   const rejected = await serveV2(t);
@@ -244,7 +244,7 @@ test("review runs OpenCode's built-in /review command instead of a pasted diff",
   const fromFile = await rejectRun("review", "--prompt-file", promptFile);
   assert.equal(fromFile.exitCode, 3);
   assert.match(fromFile.stderr, /task --agent plan --prompt-file/);
-  assert.equal(rejected.calls.some((c) => c.path.endsWith("/command")), false);
+  assert.equal(rejected.calls.some(isPrompt), false);
 });
 
 test("prompt timeout cancels an in-flight V2 request and interrupts server execution", async (t) => {

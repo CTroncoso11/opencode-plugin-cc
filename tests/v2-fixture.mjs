@@ -47,7 +47,6 @@ export async function serveV2(t, {
   let polls = 0;
   let prompts = 0;
   let admitted = false;
-  let commandAccepted = false;
   const calls = [];
   const streams = new Set();
   const emit = (event) => {
@@ -102,13 +101,6 @@ export async function serveV2(t, {
       setTimeout(() => emit({ type: "session.execution.succeeded", data: { sessionID } }), 200);
       return json({ data: { id: "msg_user", sessionID, time: { created: now }, type: "user", payload: { text: body.text }, delivery: body.delivery ?? "steer" } });
     }
-    if (path === `/api/session/${sessionID}/command` && req.method === "POST") {
-      if (!body?.name) return json({ error: "missing command" }, 400);
-      admitted = true;
-      commandAccepted = true;
-      res.writeHead(204).end();
-      return;
-    }
     if (path === "/api/vcs/status") return json({ data: status });
     if (path === "/api/project") return json(projects);
     if (path === "/api/experimental/session/stats") {
@@ -123,7 +115,7 @@ export async function serveV2(t, {
       return json({ data: busy || paused || (admitted && polls < 2) ? { [sessionID]: { type: "running" } } : {} });
     }
     if (path === `/api/session/${sessionID}`) {
-      return json({ data: { ...session, outcome: typeof outcome === "function" ? outcome(prompts) : outcome, time: { ...session.time, idle: commandAccepted ? now + 10 : now + 3 } } });
+      return json({ data: { ...session, outcome: typeof outcome === "function" ? outcome(prompts) : outcome, time: { ...session.time, idle: now + 3 } } });
     }
     if (path === `/api/session/${sessionID}/context`) {
       if (stall) return; // Deliberately leave this HTTP response open.

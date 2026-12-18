@@ -96,7 +96,7 @@ function nextCalls(next: ReadonlyArray<string>): string[] {
 }
 
 /** Fields a compact job leaves out; `full` keeps them. */
-const DETAIL_KEYS: ReadonlySet<string> = new Set(["workspace", "phase", "createdAt", "completedAt", "tokens", "logFile", "reportFile"]);
+const DETAIL_KEYS: ReadonlySet<string> = new Set(["workspace", "phase", "createdAt", "completedAt", "tokens", "logFile", "reportFile", "routing", "checkpoints", "time"]);
 
 function jobData(job: oc.JobSummary, full = false): JsonRecord {
   const shown = Object.entries({ ...job, next: nextCalls(job.next) }).filter(([key]) => full || !DETAIL_KEYS.has(key));
@@ -302,7 +302,7 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
     const jobs = await oc.list({ ...options, limit, signal });
     const listed = jobs.map((job) => {
       const { next: _, ...data } = jobData(job);
-      return data;
+      return asRecord(pruned(data, (key) => key === "findings"));
     });
     return { text: jobs.map(headline).join("\n") || "No jobs.", data: { jobs: listed } };
   }),

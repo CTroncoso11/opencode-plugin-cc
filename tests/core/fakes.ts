@@ -55,8 +55,6 @@ export interface World {
   readonly claudeSessionId?: string;
   /** The OpenCode answer to every prompt; defaults to a failure. */
   readonly prompt?: (sessionId: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
-  /** The OpenCode answer to every server command; defaults to a failure. */
-  readonly command?: (sessionId: string, name: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
   /** The usage the session reports at each read; the last one repeats. A failure is a read that fails. Defaults to no usage. */
   readonly usages?: ReadonlyArray<Usage | OpenCodeError>;
   /** The session's event stream; defaults to none. */
@@ -83,7 +81,7 @@ export interface World {
   readonly config?: Config;
   /** The stored values of each scope ("global" or a workspace path). */
   readonly scopes?: Readonly<Record<string, JsonRecord>>;
-  /** The model Settings.model returns, by command ("" without one); defaults to the agent's model. */
+  /** The model Settings.model returns without an explicit provider/model, by command ("" without one); defaults to the agent's model. */
   readonly modelChoices?: Readonly<Record<string, ModelChoice>>;
   /** Called by Settings.set; fails to reject the value. */
   readonly setSetting?: (scope: string, keyPath: string, value: unknown) => Effect.Effect<void, CompanionFailure>;
@@ -133,8 +131,7 @@ export interface Recorder {
   readonly backgroundRequests: Array<{ readonly directory: string; readonly sessionIds: ReadonlyArray<string> }>;
   readonly upserts: Array<{ readonly workspace: string; readonly job: JobData }>;
   readonly sessions: string[];
-  readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
-  readonly commands: Array<{ readonly sessionId: string; readonly name: string; readonly text: string }>;
+  readonly prompts: Array<{ readonly sessionId: string; readonly text: string; readonly model: string | undefined }>;
   readonly killed: number[];
   readonly usageReads: number[];
   readonly usageSince: number[];
@@ -171,7 +168,7 @@ const notInTests = (what: string) => Effect.die(`${what} is not available in uni
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
-    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], usageReads: [], usageSince: [], aborted: [], audited: [], appended: [],
+    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], usageReads: [], usageSince: [], aborted: [], audited: [], appended: [],
     modelRequests: [], checkedModels: [], settingWrites: [], healRequests: [], pruned: [], swept: [], processRuns: [],
     states: [], patches: [], patchRequests: [], discarded: [], pinned: [], unpinned: [], ignoreChecks: [], auditReads: [],
     inboxReads: [], inboxReplies: [], inboxSaves: [],
@@ -274,13 +271,9 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         recorder.sessions.push(title);
         return `session-${recorder.sessions.length}`;
       })),
-      prompt: (_client, sessionId, text) => Effect.suspend(() => {
-        recorder.prompts.push({ sessionId, text });
+      prompt: (_client, sessionId, text, options) => Effect.suspend(() => {
+        recorder.prompts.push({ sessionId, text, model: options.model ?? undefined });
         return world.prompt?.(sessionId, text) ?? Effect.fail(new OpenCodeError({ message: "no prompts in unit tests" }));
-      }),
-      command: (_client, sessionId, name, text) => Effect.suspend(() => {
-        recorder.commands.push({ sessionId, name, text });
-        return world.command?.(sessionId, name, text) ?? Effect.fail(new OpenCodeError({ message: "no commands in unit tests" }));
       }),
       models: (directory, { all }) => Effect.suspend(() => {
         recorder.modelRequests.push({ directory, all });
@@ -317,7 +310,8 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         recorder.settingWrites.push({ scope, keyPath: key, value });
         return {};
       }),
-      model: (_explicit, { command }) => Effect.succeed(world.modelChoices?.[command ?? ""] ?? AGENT_DEFAULT),
+      model: (explicit, { command }) =>
+        Effect.succeed(explicit?.includes("/") ? { model: explicit, source: "--model", profile: null } : world.modelChoices?.[command ?? ""] ?? AGENT_DEFAULT),
     }),
     Layer.succeed(Process, {
       which: (name) => Effect.succeed(name === "opencode" ? Option.fromUndefinedOr(world.opencodeBinary) : Option.none()),

@@ -73,7 +73,7 @@ chunk stays small.
 | `FileLock` | `lock(path)`, scoped; `LockTimeoutError` after 30 s | native, `Schedule` retries |
 | `StateStore` | `load`, `findJob`, `read`, `listWorkspaces`, `workspacesWith`, `setReviewGate`, `stateRoot`, `jobLogPath`, `readLogTail`, `modify`, `upsertJob` | native; `modify` runs under `FileLock` with an atomic write (`StateStoreWithLock`) |
 | `Settings` | `get`, `scope`, `set`, `model` | on `src/lib/config.ts` |
-| `OpenCode` | `serverRunning`, `endpoint`, `serverVersion`, `providers`, `lastActivity`, `backgroundJobs`, `client`, `models`, `checkModel`, `serverUrl`, `createSession`, `prompt`, `command` (a server command such as `/review`; interruption interrupts the session) | promise client of `@opencode/client` |
+| `OpenCode` | `serverRunning`, `endpoint`, `serverVersion`, `providers`, `lastActivity`, `backgroundJobs`, `client`, `models`, `checkModel`, `serverUrl`, `createSession`, `prompt` | promise client of `@opencode/client` |
 | `JobHealer` | `heal(workspace, jobIds?)`, `healable(workspace, include)` (the stuck records), `healEach(workspace, jobs, { dryRun })` (per-job actions; loads the packs first) | on `src/lib/auto-heal.ts` |
 | `JobPruner` | `prune(workspace, request)` (loads the packs first), `sweepSnapshots` | plans with `src/lib/prune.ts` and writes through `StateStore.modify` (time from `Clock`) |
 | `Inbox` | `pending(directory, sessionId)` (the waiting items and `send`), `save` | on `OpenCode` and `StateStore` (`InboxWithDeps`) |

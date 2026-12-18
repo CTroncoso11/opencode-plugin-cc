@@ -14,4 +14,4 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" costs dry-run --cwd "<repo>" $ARGUMENT
 - Nothing runs: no session, no worktree, no write. The first word is the command to preview.
 - `fanout` takes `--task` (repeatable) or `--tasks-file`; `best-of` takes `--models a,b[,c]` and counts one run per model.
 - The files are a guess from the words of the prompt and the tracked file names; the real plan is the agent's (`--plan-first`).
-- `task --dry-run` prints the same preview and stops.
+- `task --dry-run` prints the same preview for the same flags (`--model` profile, `--cheap-first`, `--escalate`, ...) and stops. A task names what chose its model and prices each escalation or fallback step.

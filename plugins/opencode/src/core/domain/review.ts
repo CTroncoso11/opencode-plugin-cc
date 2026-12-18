@@ -2,13 +2,12 @@
 // gate and cross-review. Types only: src/lib imports them with `import type`.
 
 import type { Usage } from "./usage.ts";
+import type { Verdict, VerdictRecord } from "./verdict.ts";
 
 export type ReviewTargetKind = "working-tree" | "staged" | "branch";
 
 interface TargetFields {
   readonly label: string;
-  /** The argument of OpenCode's /review. */
-  readonly commandText: string;
   /** Why the review looks at this target and not the one asked for. */
   readonly note?: string;
 }
@@ -35,6 +34,7 @@ export interface ReviewCacheEntry {
   readonly rendered: string;
   readonly summary: string;
   readonly usage: Usage | null;
+  readonly verdict: VerdictRecord | null;
 }
 
 /** How a review used the cache (`job.review.cache`). */
@@ -64,6 +64,9 @@ export interface AdversarialRecord {
 export interface AdversarialResult {
   readonly model: string | null;
   readonly text?: string;
+  readonly verdict?: Verdict | null;
+  /** A model of routing.fallback answered. */
+  readonly fellBack?: boolean;
   readonly error?: string;
 }
 

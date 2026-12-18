@@ -10,7 +10,7 @@ import { alertKey, periodStart, periodStatus, pruneAlerts } from "../../plugins/
 import {
   groupRecords, groupsToCsv, parseDimensions, recordOf, weekKey, type LedgerRecord,
 } from "../../plugins/opencode/src/core/domain/cost-report.ts";
-import { outlineOf, probableFiles, totalCost, type DryRunTask } from "../../plugins/opencode/src/core/domain/dry-run.ts";
+import { maxCost, outlineOf, probableFiles, totalCost, type DryRunTask } from "../../plugins/opencode/src/core/domain/dry-run.ts";
 import type { Estimate } from "../../plugins/opencode/src/core/domain/estimate.ts";
 import { candidatesOf, parseAssignments, suggestionsOf } from "../../plugins/opencode/src/core/domain/model-wizard.ts";
 import type { ModelPrice } from "../../plugins/opencode/src/core/domain/pricing.ts";
@@ -94,11 +94,17 @@ test("probable files: a named path beats a name, which beats shared words; lock 
 const estimate = (costUSD: number | null): Estimate => ({
   model: "p/m", tokens: { prompt: 1, attachments: 0, context: 0, input: 1, output: 1 }, costUSD, price: null, warnings: [],
 });
-const planned = (costUSD: number | null, runs = 1): DryRunTask => ({ title: "t", estimate: estimate(costUSD), files: [], runs });
+const planned = (costUSD: number | null, runs = 1, steps: ReadonlyArray<number | null> = []): DryRunTask => ({
+  title: "t", estimate: estimate(costUSD), files: [], runs, route: null,
+  escalation: steps.map((cost) => ({ ref: "smart", model: "p/big", when: "failure", costUSD: cost })),
+});
 
 test("a dry run totals the task costs and is unknown when one has no price", () => {
   assert.equal(totalCost([planned(1), planned(0.5, 2)]), 2);
   assert.equal(totalCost([planned(1), planned(null)]), null);
+  assert.equal(totalCost([planned(1, 1, [4, 2])]), 1);
+  assert.equal(maxCost([planned(1, 1, [4, 2]), planned(1)]), 8);
+  assert.equal(maxCost([planned(1, 1, [null])]), null);
   assert.match(outlineOf("fanout", true, 3)[0] ?? "", /3 tasks/);
   assert.match(outlineOf("best-of", true, 2)[0] ?? "", /2 separate/);
   assert.equal(outlineOf("task", true, 1).length, 3);
