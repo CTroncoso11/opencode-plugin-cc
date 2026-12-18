@@ -1,25 +1,25 @@
-# Build, test and TypeScript migration
+# Build, test and type checking
 
-The plugin is moving from plain JavaScript to strict TypeScript and Effect, one
-module at a time ([effect-architecture.md](effect-architecture.md) has the
-design). Every companion call and every hook is a fresh process, so the plugin
-ships bundled: one file per entry point plus shared chunks, no `node_modules`
+The plugin is strict TypeScript with an Effect core
+([effect-architecture.md](effect-architecture.md) has the design). Every
+companion call and every hook is a fresh process, so the plugin ships bundled: one file per entry point plus shared chunks, no `node_modules`
 at runtime.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `plugins/opencode/src/` | TypeScript sources (strict, no `any`) |
-| `plugins/opencode/src/lib/` | Migrated modules in plain TypeScript (no Effect at run time), shared by the JavaScript and the Effect core |
-| `plugins/opencode/src/core/` | The Effect core: domain types, services, and the subcommands ported to it (`setup`, `status`) |
-| `plugins/opencode/scripts/` | JavaScript sources not migrated yet, re-export shims of migrated modules, and the launcher `run.sh` |
+| `plugins/opencode/src/` | TypeScript sources (strict, no `any`) and the entry points |
+| `plugins/opencode/src/lib/` | Promise-based modules (no Effect at run time) that the hooks and the subcommand start load, and the extension packs |
+| `plugins/opencode/src/core/` | The Effect core: domain types, services, and every subcommand |
+| `plugins/opencode/scripts/run.sh` | The launcher |
 | `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point, `chunks/` with code they share or load lazily, and `THIRD_PARTY_LICENSES.txt`. Not committed. |
 | `scripts/build.ts` | Bundles the entry points with `Bun.build` |
 | `scripts/third-party.mjs`, `scripts/licenses/` | Lists the packages in the source maps and writes their licenses; `licenses/` holds the texts of packages that publish none |
 | `scripts/bench-startup.mjs` | Cold-start benchmark, optionally against the build of another commit |
 | `scripts/version.mjs`, `scripts/release-dry-run.mjs`, `scripts/publish-release.sh`, `scripts/zip.mjs` | Release tooling, see [release.md](release.md) |
-| `tests/*.test.ts` | Tests of the migrated modules (TypeScript, node:test and bun test); `tests/support.ts` has typed helpers, `tests/v2-fixture.d.mts` types the fake OpenCode server |
+| `tests/*.test.ts` | Tests of the modules and of the CLI as a process (TypeScript, node:test and bun test); `tests/support.ts` has typed helpers, `tests/v2-fixture.d.mts` types the fake OpenCode server |
+| `tests/*.test.mjs` | Tests of the tooling: agents, CI, install and release files |
 | `tests/core/` | Unit tests of the Effect core (TypeScript, node:test and bun test) |
 | `tsconfig.json` | Type checking of the plugin (Node types only) |
 | `scripts/tsconfig.json` | Type checking of the build tooling (Bun types) |
@@ -27,15 +27,14 @@ at runtime.
 
 The entry points are `opencode-companion`, `stop-review-gate-hook`,
 `session-lifecycle-hook`, `cross-review-hook` and `lib/orphan-launcher` (the
-helper that starts detached background workers). `scripts/build.ts` takes
-`src/<name>.ts` when it exists, else `scripts/<name>.mjs`, so an entry point
-moves to TypeScript without a change to the build. The build also sets
+helper that starts detached background workers). `scripts/build.ts` bundles
+`src/<name>.ts` into `dist/<base name>.mjs`. The build also sets
 `__OPENCODE_CLIENT_VERSION__` to the bundled `@opencode/client` version.
 
 The build splits code (`splitting: true`): what a dynamic `import()` loads goes
 into `dist/chunks/` and is read only when that code runs. The companion imports
-the Effect core that way, so the subcommands that are still JavaScript, and the
-hooks, never load Effect. The check after the build allows imports of Node.js
+the Effect core that way, so `--help`, a bad subcommand and the hooks never
+load Effect. The check after the build allows imports of Node.js
 built-ins and of other chunks (`./...`) only.
 
 ## Requirements
@@ -74,9 +73,11 @@ sources instead.
 ## Run from source
 
 `scripts/run.sh` runs `dist/<entry>.mjs`. When `dist/` is missing (a checkout
-that was not built), it runs the source file `scripts/<entry>.mjs` instead, with
-`--experimental-strip-types` under Node so the `.ts` imports load on Node 22.6 to
-22.17 (later versions strip types by default). Bun runs TypeScript natively.
+that was not built), it runs the source file `src/<entry>.ts` instead, with
+`--experimental-strip-types` under Node so it loads on Node 22.6 to 22.17
+(later versions strip types by default). Bun runs TypeScript natively.
+`hooks/hooks.json` passes `<entry>.mjs` to `run.sh`, which picks the bundle or
+the source.
 
 ```bash
 sh plugins/opencode/scripts/run.sh setup --json                               # dist, else source
@@ -87,9 +88,9 @@ A checkout that has a `dist/` from an earlier build keeps running that build
 until you rebuild or delete `dist/`. Background task workers, and the orphan
 launcher that starts them, run the entry point the companion runs:
 `entryScript()` in `src/lib/plugin-paths.ts` picks `dist/<entry>.mjs` when the
-companion is bundled, else `scripts/<entry>.mjs` with the strip-types flags.
+companion is bundled, else `src/<entry>.ts` with the strip-types flags.
 Code that needs a plugin folder (`prompts/`) finds it with `pluginRoot()`, which
-works from `dist/`, `dist/chunks/` and `scripts/` alike.
+works from `dist/`, `dist/chunks/` and `src/` alike.
 
 ## Is `dist/` committed?
 
@@ -106,21 +107,12 @@ with a zip and `SHA256SUMS` on the GitHub Release. See [release.md](release.md).
 
 ## Type checking
 
-`tsconfig.json` covers `plugins/opencode/src`, `plugins/opencode/scripts` and
-`tests/**/*.ts`. It is strict: `strict`, `noUncheckedIndexedAccess`,
-`exactOptionalPropertyTypes`, `noImplicitOverride`, `noImplicitReturns`,
-`noFallthroughCasesInSwitch`, `verbatimModuleSyntax`, `isolatedModules` and
-`erasableSyntaxOnly`. `allowJs` lets TypeScript modules import the JavaScript
-that is not migrated yet, and the bundler takes mixed JavaScript and TypeScript.
-
-`checkJs` is off for the project. With it on, the JavaScript that is not migrated
-has about 400 errors under these strict settings, mostly untyped JSON state and
-SDK results. Clean files opt in with `// @ts-check` on their first line:
-
-| Checked (`// @ts-check`) | Not checked yet |
-| --- | --- |
-| `scripts/lib/git.mjs` | the entry points in `scripts/*.mjs` |
-| the re-export shims of migrated modules: `args`, `attachments`, `cli`, `config`, `errors`, `file-lock`, `fs`, `hook-input`, `job-filters`, `notify`, `opencode-server`, `parallel`, `process`, `queue`, `recipes`, `render`, `rules-sync`, `state`, `workspace`, the `ux` packs, and the commands `best-of`, `fanout`, `queue`, `followup`, `statusline`, `sync-rules` | every other `scripts/lib/*.mjs`, `scripts/commands/*.mjs` and pack module |
+`tsconfig.json` covers `plugins/opencode/src` and `tests/**/*.ts`. It is
+strict: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
+`noImplicitOverride`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
+`verbatimModuleSyntax`, `isolatedModules` and `erasableSyntaxOnly`. `allowJs`
+lets the tests import the JavaScript test helpers (`tests/helpers.mjs`, typed
+by JSDoc, and `tests/v2-fixture.mjs`, typed by `tests/v2-fixture.d.mts`).
 
 `scripts/tsconfig.json` checks the build tooling with `checkJs` on.
 
@@ -133,7 +125,7 @@ SDK results. Clean files opt in with `// @ts-check` on their first line:
 - `@typescript-eslint/no-unsafe-argument`, `-assignment`, `-call`,
   `-member-access` and `-return` on every `.ts` file (type-aware, through the
   TypeScript project service): an implicit `any`, from `JSON.parse` or from a
-  JavaScript module without JSDoc types, cannot flow into TypeScript code.
+  JavaScript helper without JSDoc types, cannot flow into TypeScript code.
 - `local/no-jsdoc-any` (defined in `eslint.config.mjs`) on every `.ts`, `.mjs`
   and `.js` file: a JSDoc type that contains `any`, or is only `*`, fails.
 
@@ -151,9 +143,9 @@ baseline).
 
 ### Baseline: feat/v3-ts
 
-The reference for the migration groups. Every later change must keep the `dist`
+The reference for the migration. Every later change must keep the `dist`
 median of each command within 20 ms of these numbers (`npm run bench -- 15
---baseline feat/v3-ts`). Windows 11, 15 runs each, measured on the commit that
+--baseline c796e60`, the commit this table was measured on). Windows 11, 15 runs each, measured on the commit that
 merged v3 with the TypeScript base (Effect `setup` and `status`, `src/lib`
 modules, all other subcommands JavaScript):
 
@@ -165,6 +157,22 @@ modules, all other subcommands JavaScript):
 | Bun 1.4.3 | status | 258 | 118 | 253 | 115 |
 | Bun 1.4.3 | setup | 402 | 263 | 399 | 258 |
 | Bun 1.4.3 | Stop hook | 185 | 108 | 182 | 106 |
+
+After the migration (every subcommand on Effect, no JavaScript sources), the
+same benchmark against a build of `c796e60` on the same machine, 15 runs each,
+Node 24.24.0 and Bun 1.4.5:
+
+| Runtime | Command | Dist median | Baseline median | Δ median | Dist min | Baseline min |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Node 24.24.0 | status | 150 | 149 | +1 | 146 | 146 |
+| Node 24.24.0 | setup | 303 | 304 | -1 | 297 | 297 |
+| Node 24.24.0 | Stop hook | 111 | 131 | -20 | 107 | 128 |
+| Bun 1.4.5 | status | 123 | 123 | 0 | 121 | 120 |
+| Bun 1.4.5 | setup | 270 | 268 | +2 | 266 | 266 |
+| Bun 1.4.5 | Stop hook | 97 | 110 | -13 | 95 | 108 |
+
+The Stop hook (review gate off) loads no Effect code; it loads the review
+chunk only when a stop needs a review.
 
 `setup` includes `opencode --version` and a probe of the local service, so it
 moves with the machine; compare it against a baseline run on the same machine,
@@ -179,12 +187,10 @@ about 6 ms. The companion uses the promise client of `@opencode/client`, which
 does not load Effect. The cost of the Effect chunk against the JavaScript
 version is in [effect-architecture.md](effect-architecture.md#benchmark).
 
-## Migration plan
+## Code guide
 
-[migration-guide.md](migration-guide.md) has the per-module checklist, the
-shim rule, the test conversion rule, and what each group gets from the domain
-types and services. [effect-architecture.md](effect-architecture.md#migration-order)
-has the order.
+[migration-guide.md](migration-guide.md) has the layout, the domain types and
+services, the checklist for a change and the test rules.
 
 ### Rules
 

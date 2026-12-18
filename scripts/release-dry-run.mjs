@@ -237,7 +237,8 @@ function validateTree(dir, version) {
 
     if (fs.existsSync(path.join(pluginDir, "package.json"))) errors.push(`${label}: package.json is shipped; the bundles must not need one.`);
     const scripts = fs.existsSync(path.join(pluginDir, "scripts")) ? fs.readdirSync(path.join(pluginDir, "scripts")) : [];
-    if (scripts.join() !== "run.sh") errors.push(`${label}: scripts/ must hold only run.sh, so the launcher cannot fall back to sources (found ${scripts.join(", ")}).`);
+    if (scripts.join() !== "run.sh") errors.push(`${label}: scripts/ must hold only run.sh (found ${scripts.join(", ")}).`);
+    if (fs.existsSync(path.join(pluginDir, "src"))) errors.push(`${label}: src/ is shipped; the launcher must run dist/ only.`);
 
     const commands = hookCommands(pluginDir, errors);
     for (const command of commands) {

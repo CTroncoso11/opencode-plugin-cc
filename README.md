@@ -903,7 +903,7 @@ shell action:
 ```json
 { "name": "opencode-companion queue", "directory": "/repo",
   "trigger": { "type": "cron", "cron": "0 2 * * *" },
-  "action": { "type": "shell", "command": "node /path/to/plugins/opencode/scripts/opencode-companion.mjs queue run --cwd /repo" } }
+  "action": { "type": "shell", "command": "sh /path/to/plugins/opencode/scripts/run.sh queue run --cwd /repo" } }
 ```
 
 ### Settings
@@ -1083,7 +1083,8 @@ configuration discovery. Existing supported V1 configuration remains compatible.
 
 ## Development
 
-Build, typecheck, lint and the TypeScript migration plan: [docs/build.md](docs/build.md).
+Build, typecheck and lint: [docs/build.md](docs/build.md). Code layout and how to
+add a subcommand or a pack: [docs/migration-guide.md](docs/migration-guide.md).
 
 ```bash
 npm ci
@@ -1114,9 +1115,9 @@ manual runs still fail on it. When the latest job fails and the pinned jobs
 pass, a new client release broke the plugin: fix the plugin, then raise the pin
 in `plugins/opencode/package.json`.
 
-The companion entry point only dispatches: each subcommand is a module in
-`scripts/commands/` or, once ported to Effect, in `src/core/commands/`, listed
-in `src/lib/commands.ts`. The shared modules
+The companion entry point (`src/opencode-companion.ts`) only dispatches: each
+subcommand is an Effect program in `src/core/commands/`, listed in
+`src/core/main.ts` and `src/lib/commands.ts`. The shared modules
 and extension points (settings, usage, worktrees, report sections, task hooks)
 are described in [docs/v3-contract.md](docs/v3-contract.md).
 

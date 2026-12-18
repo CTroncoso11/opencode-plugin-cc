@@ -8,80 +8,72 @@ conflicts. All paths are relative to `plugins/opencode/`.
 
 - Put new code in new files. Edit a shared file only where this contract says
   so, and keep the edit small.
-- Plain JavaScript ESM (`.mjs`), Node 22+ or Bun 1.4+. No new runtime
-  dependencies unless they are truly needed.
-- Reuse the lib helpers. When two places need the same logic, put it in a lib
-  module.
+- Strict TypeScript (see [migration-guide.md](migration-guide.md)), Node 22.6+
+  or Bun 1.4+. No new runtime dependencies unless they are truly needed.
+- Reuse the `src/lib` helpers. When two places need the same logic, put it in
+  one module.
 - Do not rewrite the base report renderer, the dispatcher or the task runner.
   Use report sections, job hooks and `extendOptions` instead.
 - Keep the docs in sync: `commands/*.md`, `skills/*/SKILL.md`
   (`opencode-runtime`, `opencode-result-handling`, `opencode-forwarding`),
   `agents/*.md` and `README.md`.
-- Tests: `node --test tests/*.test.mjs` from the repository root. Use
-  `tests/v2-fixture.mjs` (`serveV2`, `cli`) and `tests/helpers.mjs`.
+- Tests: `npm test` from the repository root. Use `tests/v2-fixture.mjs`
+  (`serveV2`, `cli`), `tests/helpers.mjs` and `tests/support.ts`.
 
 ## Code layout
 
 ```
-scripts/
-  opencode-companion.mjs     thin dispatcher (do not edit)
-  commands/
-    index.mjs                registry: one line per subcommand
-    <name>.mjs               one subcommand: export schema, export run(argv)
+src/
+  opencode-companion.ts      thin dispatcher (do not edit)
+  core/
+    main.ts                  CORE_COMMANDS: one line per subcommand
+    commands/<name>.ts       one subcommand: an Effect program and its `layer`
   lib/
-    args.mjs                 parseArgs, readPrompt, extendOptions, commandSchema
-    cli.mjs                  commandContext, connectChecked, printJobReport, requireJob, commandName
-    config.mjs               settings: getConfig, setConfigValue, configuredModel
-    usage.mjs                usageForSession, sumUsage
-    worktree.mjs             createJobWorktree, diffJobWorktree, applyJobWorktree, discardJobWorktree
-    render.mjs               registerReportSection, renderResult, renderStatus
-    job-hooks.mjs            registerJobHook, createJobContext, runJobHooks
-    task-runner.mjs          runTask (calls the job hooks)
-    tracked-jobs.mjs         createJobRecord, runTrackedJob, recordOutcome
-    job-control.mjs          findJob, locateJob, enrichJob, toJobView, ...
-    auto-heal.mjs            healJobs, autoHealJobs, healableJobs, ...
-    state.mjs                loadState, updateState, upsertJob, JOB_FIELD_DEFAULTS, ...
-    report-sections/<pack>.mjs   pack report sections (listed in EXTENSIONS)
-    job-hooks/<pack>.mjs         pack job hooks and option extensions (listed in EXTENSIONS)
+    commands.ts              COMMANDS: the subcommand names, in usage order
+    args.ts                  parseArgs, readPrompt, extendOptions, commandSchema
+    cli.ts                   commandContext, connectChecked, printJobReport, requireJob, commandName
+    config.ts                settings: getConfig, setConfigValue, configuredModel
+    usage.ts                 usageForSession, sumUsage
+    worktree.ts              createJobWorktree, diffJobWorktree, applyJobWorktree, discardJobWorktree
+    render.ts                registerReportSection, renderResult, renderStatus
+    job-hooks.ts             registerJobHook, createJobContext, runJobHooks
+    task-runner.ts           runTask (loads the core task runner, which calls the job hooks)
+    tracked-jobs.ts          createJobRecord, runTrackedJob, recordOutcome
+    job-control.ts           findJob, locateJob, enrichJob, toJobView, ...
+    auto-heal.ts             healJobs, autoHealJobs, healableJobs, ...
+    state.ts                 loadState, updateState, upsertJob, JOB_FIELD_DEFAULTS, ...
+    report-sections/<pack>.ts   pack report sections (listed in EXTENSIONS)
+    job-hooks/<pack>.ts         pack job hooks and option extensions (listed in EXTENSIONS)
 ```
-
-Many `lib/*.mjs` files are now one-line re-exports of TypeScript modules in
-`src/lib/`; import them as before. `setup` and `status` run in the Effect core
-(`src/core/commands/`). See [migration-guide.md](migration-guide.md).
 
 ### A subcommand
 
-```js
-// scripts/commands/cost.mjs
-import { commandContext } from "../lib/cli.mjs";
+A subcommand is an Effect program in `src/core/commands/<name>.ts`; the steps
+are in [migration-guide.md](migration-guide.md#adding-a-subcommand):
 
-export const schema = {
-  valueOptions: ["limit"],
-  booleanOptions: ["json", "all"],
-  listOptions: [],
-};
+```ts
+// src/core/commands/cost.ts
+export const cost = (argv: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const { options, workspace } = yield* commandInput(argv, CostOptions);
+    // ...
+    return EXIT.OK;
+  });
 
-export async function run(argv) {
-  const { options, positional, workspace } = await commandContext(argv, schema);
-  // ...
-  return 0; // or undefined for 0; use EXIT from lib/errors.mjs
-}
+export const layer = Layer.mergeAll(SettingsLive, StateStoreWithLock);
 ```
 
-Add one line to `src/lib/commands.ts`, in alphabetical order inside the
-`// v3 commands (alphabetical)` block. The registry loads a module only when its
-subcommand runs:
+Add one entry to `CORE_COMMANDS` (`src/core/main.ts`) and the name to
+`COMMANDS` (`src/lib/commands.ts`). The dispatcher loads a command module only
+when its subcommand runs.
 
-```js
-  cost: () => import("../../scripts/commands/cost.mjs"),
-```
-
-- `--cwd` / `--workspace` work on every subcommand; `commandContext` resolves
-  the workspace (the git root).
-- Throw `usageError(message)` (exit 3) or `new CompanionError(message, EXIT.X)`
-  from `lib/errors.mjs`. The dispatcher prints one line:
-  `opencode-companion <name>: <message>`.
-- `commandName()` (lib/cli.mjs) returns the running subcommand's name.
+- `--cwd` / `--workspace` work on every subcommand; `commandInput` (and
+  `commandContext` in `src/lib/cli.ts`) resolves the workspace (the git root).
+- Fail with a tagged error from `src/core/errors.ts` (`UsageError` exits 3);
+  promise-based code throws `usageError(message)` or `new
+  CompanionError(message, EXIT.X)` from `src/lib/errors.ts`. The dispatcher
+  prints one line: `opencode-companion <name>: <message>`.
+- `commandName()` (`src/lib/cli.ts`) returns the running subcommand's name.
 - `printJobReport(workspace, jobId)` prints the standard report and returns
   the exit code (0 completed, 5 waiting for input, 1 failed or cancelled).
 - `schema.listOptions` are repeatable: `--file a --file b` gives
@@ -92,29 +84,27 @@ subcommand runs:
 
 ### Extension folders
 
-Before a JavaScript subcommand runs, the dispatcher imports the pack files
-listed in `EXTENSIONS` (`src/lib/extensions.ts`): those in
-`lib/report-sections/` and then those in `lib/job-hooks/`, in file-name order;
-a pack migrated to TypeScript (`src/lib/report-sections/<pack>.ts`,
-`src/lib/job-hooks/<pack>.ts`) is listed and loaded the same way.
-The bundle needs static imports, so a new pack file gets a line there;
-`tests/extensions.test.ts` checks the list against the folders. A pack
-registers its sections, hooks and extra flags there, so it does not edit the
-renderer or the task runner. Name the file after the pack, for example
-`lib/job-hooks/budget.mjs`. Do not import `commands/index.mjs` or
-`src/lib/commands.ts` from these files.
+A command that needs the packs loads the files listed in `EXTENSIONS`
+(`src/lib/extensions.ts`) with `loadPacks` (`src/core/legacy.ts`): those in
+`src/lib/report-sections/` and then those in `src/lib/job-hooks/`, in
+file-name order. The bundle needs static imports, so a new pack file gets a
+line there; `tests/extensions.test.ts` checks the list against the folders. A
+pack registers its sections, hooks and extra flags there, so it does not edit
+the renderer or the task runner. Name the file after the pack, for example
+`src/lib/job-hooks/budget.ts`. Do not import `src/lib/commands.ts` or
+`src/core/` from these files.
 
 ### Flags on an existing subcommand
 
 `extendOptions(command, { valueOptions, booleanOptions, listOptions, validate })`
-from `lib/args.mjs` adds flags to a subcommand without editing its schema.
+from `src/lib/args.ts` adds flags to a subcommand without editing its schema.
 `validate(options, positional, workspace)` runs after parsing and workspace
 resolution; throw `usageError` to reject.
 
-```js
-// lib/job-hooks/budget.mjs
-import { extendOptions } from "../args.mjs";
-import { usageError } from "../errors.mjs";
+```ts
+// src/lib/job-hooks/budget.ts
+import { extendOptions } from "../args.ts";
+import { usageError } from "../errors.ts";
 
 extendOptions("task", {
   valueOptions: ["max-cost"],
@@ -137,12 +127,12 @@ flags in both modes as `ctx.options.flags`.
 `run` is `task --wait` and shares the `task` options: extend `task`, not `run`.
 Its `--max-wait` is at most 590 seconds, so the call ends inside the Bash
 600-second limit. `run` and `task --background` start the worker with
-`spawnOrphan` (`lib/process.mjs`): a short-lived launcher starts it detached and
+`spawnOrphan` (`src/lib/process.ts`): a short-lived launcher starts it detached and
 exits, so killing the caller's process tree does not stop the job.
 `commandContext(argv, schema, command)` takes the subcommand whose extensions
 apply.
 
-## lib/config.mjs
+## src/lib/config.ts
 
 Global settings live in `<plugin data dir>/config.json`. Workspace overrides
 live in the workspace state (`state.settings`). `getConfig(workspace)` merges
@@ -193,7 +183,7 @@ API:
   `"config"` or `"agent default"`. The `gate` command reads only `gate.model`
   (`"config gate.model"`), then `commandModels.gate`, then the agent's model.
 
-`lib/model-routing.mjs` (`src/lib/model-routing.ts`) builds on it:
+`src/lib/model-routing.ts` builds on it:
 `routeModel(explicit, workspace, command)` returns `{ model, routing }` for a
 job record, and `routingTable(workspace)` (`src/core/model-routing-table.ts`, on
 the `Settings` service)
@@ -213,17 +203,13 @@ lists the stored values of each scope.
 
 ## Audit log and cost (src/lib/audit.ts, src/lib/cost.ts)
 
-JavaScript imports them through the shims `scripts/lib/audit.mjs`
-(`appendAudit`, `readAudit`, `recordAudit`, `startOfDay`) and
-`scripts/lib/cost.mjs` (`sessionUsage`).
-
 - `recordAudit(workspace, jobId)` appends a finished job to
   `<state root>/audit.jsonl` once (the job gets `auditedAt`); it never throws.
   `runTrackedJob`, `cancel` and auto-heal call it. `appendAudit(workspace,
   record)` appends a job-shaped record with no job (the stop review gate, type
   `gate`).
 - `recordOutcome(workspace, jobId, { client, sessionId, response?, before,
-  request, directory?, sinceMs? })` (lib/tracked-jobs.mjs) stores model, agent,
+  request, directory?, sinceMs? })` (src/lib/tracked-jobs.ts) stores model, agent,
   usage and `filesChanged` of every finished run, also failed ones (no
   `response`). `recordJobOutcome(workspace, job, client, response?)` does the
   same from a stored job record (cancel, auto-heal). Without `response` it
@@ -247,19 +233,19 @@ JavaScript imports them through the shims `scripts/lib/audit.mjs`
   requests run at once. Responses are decoded leniently: a field of the wrong
   type counts as missing, a model that is not a model reference is `unknown`,
   and only a response that is not an object (a list for projects) fails.
-- `lib/session-diff.mjs`: `jobChanges({ directory, before, client, sessionId,
+- `src/lib/session-diff.ts`: `jobChanges({ directory, before, client, sessionId,
   sinceMs, messages? })` returns `{ files, stat, lines, source }` (`source` is `git`,
   `session` or `tools`); `job.filesChanged` has this shape.
-- `src/lib/limits.ts` (shim `scripts/lib/limits.mjs` exports `dailyBudget`):
+- `src/lib/limits.ts`:
   `parseDuration`, `resolveLimits(flags, config)`, `limitBreaches`,
   `dailyBudget(workspace)` (`{ dailyUSD, spentUSD, reason }`; task, review and
   the stop gate check it). Measure changes with `jobChanges` directly.
   Watchdog stop reasons start with `budget:`, `size:` or `timeout:`
-  (`watchdogStopKind` and `statusLabel` in lib/job-control.mjs); limits passed
+  (`watchdogStopKind` and `statusLabel` in src/lib/job-control.ts); limits passed
   after the last check are saved as `job.limitWarnings`. `limits.timeoutMs` and
-  `--timeout` are at most `MAX_TIMEOUT_MS` (24 days, lib/config.mjs).
+  `--timeout` are at most `MAX_TIMEOUT_MS` (24 days, src/lib/config.ts).
 
-## Usage (src/lib/usage.ts, shim scripts/lib/usage.mjs)
+## Usage (src/lib/usage.ts)
 
 - `usageForSession(client, sessionID, sinceMs = 0)` returns
 
@@ -277,7 +263,7 @@ JavaScript imports them through the shims `scripts/lib/audit.mjs`
 Every finished task and review saves this in `job.usage` (`null` when the
 server cannot be read). A resumed task counts only its own run.
 
-## lib/worktree.mjs
+## src/lib/worktree.ts
 
 Worktrees live in the plugin data dir (`<state root>/worktrees/<jobId>`), never
 in the repository. `worktree` below is `{ path, branch, base }`.
@@ -321,7 +307,7 @@ edit rules, `job.editViolations`. Snapshot trees and commits are pinned under
 the hash names the workspace's state folder, so linked worktrees of one
 repository never sweep each other's refs) so `git gc` keeps them; the refs are
 dropped on undo, discard, `prune`, or when the job leaves the state.
-`retainJobsWhen(predicate)` (lib/state.mjs) keeps jobs with a pending worktree
+`retainJobsWhen(predicate)` (src/lib/state.ts) keeps jobs with a pending worktree
 out of pruning, and `pinnedJobIds` also keeps the jobs they descend from (a
 fanout or best-of parent). `requireFinishedJob` refuses `apply`, `discard` and
 `undo` while another active job shares the worktree. `applyPatch(repo, change,
@@ -333,7 +319,7 @@ job before the run starts. A request with `worktreeBefore` counts changed files
 from that snapshot instead of taking a new one (an `--escalate` retry counts
 from its first attempt).
 
-## lib/render.mjs: report sections
+## src/lib/render.ts: report sections
 
 `renderResult(job, resultData)` joins the registered sections in ascending
 `order`, separated by one blank line. A section that returns `null` or `""` is
@@ -350,13 +336,13 @@ left out.
 | `changed-files` | 300 | `### Changed Files` |
 
 A section may also have `summary(job, resultData) -> string|null`. A summary
-report (`--summary` or `reportMode: "summary"`, `lib/report-summary.mjs`) prints
+report (`--summary` or `reportMode: "summary"`, `src/lib/report-summary.ts`) prints
 the `header` section with a `Full Report` line, then the `summary` of each
 section that has one, then an excerpt of the `output` section; `render` is not
 used there. The summary shows no job field by itself: a pack that adds a field
 (usage, stop reason, verify, worktree, title) gives its section a `summary`,
 usually one `- **Name**: value` line. The full report is written to
-`jobReportPath(workspace, jobId)` (`lib/state.mjs`, next to `jobLogPath` and
+`jobReportPath(workspace, jobId)` (`src/lib/state.ts`, next to `jobLogPath` and
 `jobDataPath`); code that deletes a job's files deletes it too. A task keeps the
 mode from its saved `request.flags`; `--summary` or `--full` on a later
 `result` or `wait-and-result` call wins.
@@ -370,7 +356,7 @@ block, before the output excerpt when its order is below 200, else after it. Rea
 job record (`job.usage`, `job.verify`, ...). `reportMode: "summary"` belongs to
 a section or a wrapper in the pack's own module; do not edit the base sections.
 
-## lib/job-hooks.mjs: task lifecycle hooks
+## src/lib/job-hooks.ts: task lifecycle hooks
 
 `registerJobHook({ id, onBeforePrompt?, onProgress?, onAfterRun? })` adds a
 hook, or replaces the hook with the same `id`. Hooks run in registration order
@@ -403,7 +389,7 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 | `job` | the job record when the run started (`ctx.update` keeps it current) |
 | `workspace` | the workspace that owns the job state |
 | `directory` | where OpenCode works: `job.worktree.path`, or the workspace |
-| `client` | the connected client from `lib/opencode-server.mjs` |
+| `client` | the connected client from `src/lib/opencode-server.ts` |
 | `sessionId` | the OpenCode session |
 | `options` | the task request: `taskText`, `agentName`, `isWrite`, `model`, `resumeSessionId`, `flags` |
 | `prompt` | the text that will be sent |
@@ -419,7 +405,7 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 A hook that throws fails the job with that error. Hooks for side effects that
 must never fail a job (notify, audit) must catch their own errors.
 
-`onJobFinished(listener)` in `lib/tracked-jobs.mjs` calls `listener(job,
+`onJobFinished(listener)` in `src/lib/tracked-jobs.ts` calls `listener(job,
 workspace)` with the stored record each time `runTrackedJob` ends a job, task
 or review: completed, failed at any step (also before the session exists, for
 example when the server is down), or cancelled. Listener errors are ignored.
@@ -435,36 +421,38 @@ may notify, audit or record the failure) sets `result.ok = false` and
 Shared helpers for jobs that start other jobs (fanout, best-of, queue, and any
 later flow):
 
-- `lib/task-launch.mjs`: `launchTask(workspace, job, { background, wait })`
+- `src/lib/task-launch.ts`: `launchTask(workspace, job, { background, wait })`
   starts a recorded task (foreground escalation chain, detached worker, or
   worker plus a blocking wait); `startTaskWorker(workspace, jobId)` starts the
   detached `task-worker` of a task job; `spawnJobProcess(workspace, jobId,
   subcommand)` runs `<subcommand> --job-id <id> --cwd <workspace>` outside the
   caller's process tree, marks the job queued and resolves to its pid.
-- `lib/job-wait.mjs`: `jobPoller(workspace)` reads a job and reconciles a dead
-  worker (heals a finished session; fails a job whose worker died before it had
-  a session); `runJobs(workspace, ids, { start, concurrency, onSettled, shouldStop })`
-  starts pending jobs (`start` may be async) and waits for all of them, without
-  letting a slow `onSettled` hold up the others; `awaitJobReport(workspace, id,
-  { startedAt, deadline })` waits for a job (following escalation retries) and
+- `src/core/job-wait.ts`: `jobPoller(workspace)` reads a job and reconciles a
+  dead worker (heals a finished session; fails a job whose worker died before it
+  had a session); `runJobs(workspace, ids, { start, concurrency, onSettled,
+  shouldStop })` starts pending jobs and waits for all of them, without letting
+  a slow `onSettled` hold up the others; `awaitJobReport(workspace, id, {
+  startedAt, deadline })` waits for a job (following escalation retries) and
   prints its report or a "still running" JSON line (exit 2), as
-  `wait-and-result` and `run` do; `parseMaxWait(value, fallback, limit?)`.
-- `lib/verify.mjs`: `runVerifyCommand(cmd, { cwd, signal, timeoutMs })` runs a
+  `wait-and-result` and `run` do. `src/lib/job-wait.ts` has `parseMaxWait(value,
+  fallback, limit?)` and a promise-based `awaitJobReport`.
+- `src/lib/verify.ts`: `runVerifyCommand(cmd, { cwd, signal, timeoutMs })` runs a
   command line through `sh -c` and kills its whole process tree on timeout;
   fanout and best-of use it for `--setup`.
-- `lib/job-cancel.mjs`: `cancelJob(workspace, job, reason?)` marks the job
+- `src/core/job-cancel.ts`: `cancel(workspace, job, reason?)` marks the job
   cancelled, interrupts the session, records its usage, end snapshot and audit
   line, stops the worker's process tree, follows a late escalation retry and
-  cancels the active jobs whose `parentJobId` is this job, recursively; `cancelChildJobs(workspace, parentId)` cancels only
-  the children (for a parent that already stopped).
-- `lib/job-control.mjs`: `activeChildJobs(workspace, parentId)`;
+  cancels the active jobs whose `parentJobId` is this job, recursively;
+  `cancelChildren(workspace, parentId)` cancels only the children (for a parent
+  that already stopped).
+- `src/lib/job-control.ts`: `activeChildJobs(workspace, parentId)`;
   `latestTaskSession` (used by `--resume-last`) skips jobs a fanout, best-of or
   queue parent started (`isFlowChild`), also their retries; follow-ups and
   resumed tasks count.
-- `lib/job-wait.mjs` `runJobs` settles an `--escalate` child when the last
+- `runJobs` settles an `--escalate` child when the last
   attempt of its chain does, and parent entries follow that attempt.
-- `cancel` stops a worker only when its pid still runs `opencode-companion.mjs`
-  (`isScriptProcess` in lib/process.mjs).
+- `cancel` stops a worker only when its pid still runs the companion entry
+  point, bundled or source (`isScriptProcess` in `src/lib/process.ts`).
 - `src/core/parallel.ts` (with `src/lib/parallel.ts` and `src/lib/queue.ts`):
   child creation in worktrees (each child's own
   `--verify` hook checks it), diff inspection, conflict-safe sequential apply, and the parent snapshot
@@ -480,7 +468,7 @@ later flow):
 ## Job record fields
 
 `createJobRecord` starts every new job with these fields
-(`JOB_FIELD_DEFAULTS` in `lib/state.mjs`). Readers must accept `null`, and older
+(`JOB_FIELD_DEFAULTS` in `src/lib/state.ts`). Readers must accept `null`, and older
 records without the fields.
 
 | field | type | written by |
@@ -495,7 +483,7 @@ records without the fields.
 | `parentJobId` | string or null | `followup`, `fanout`, `best-of`, escalation |
 | `recipe` | string or null | `--recipe` |
 | `files` | list of paths | `--file` |
-| `routing` | `{ profile, source, from?, root?, escalation?, chain? }` or absent; `chain: { attempts, usage }` on the last attempt of an escalated task | `lib/model-routing.mjs` (task, review, `--escalate`) |
+| `routing` | `{ profile, source, from?, root?, escalation?, chain? }` or absent; `chain: { attempts, usage }` on the last attempt of an escalated task | `src/lib/model-routing.ts` (task, review, `--escalate`) |
 
 A job paused on such an item has status `waiting-input` (an active status);
 `result`, `wait-and-result` and `printJobReport` exit with `EXIT.WAITING` (5)
@@ -555,10 +543,10 @@ Slash commands (`commands/*.md`): `cost`, `undo`, `followup`, `models`,
 
 ## Testing notes
 
-- `lib/opencode-server.mjs` reads `OPENCODE_COMPLETION_POLL_MS` and
+- `src/lib/opencode-server.ts` reads `OPENCODE_COMPLETION_POLL_MS` and
   `OPENCODE_PROMPT_TIMEOUT_MS` when it loads. A test that runs `runTask` in
   process must set them before it imports the fixture or any lib module (see
-  `tests/job-hooks.test.mjs`); otherwise each poll waits 5 s.
+  `tests/job-hooks.test.ts`); otherwise each poll waits 5 s.
 - `cli(t, baseUrl)` runs the real dispatcher in a fresh data dir, with the
   extension folders loaded.
 - Live smoke tests go only in throwaway folders, with tiny prompts:

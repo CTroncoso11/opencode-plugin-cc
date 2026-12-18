@@ -1,11 +1,10 @@
 # Effect architecture
 
-The companion moves from plain JavaScript to TypeScript and
-[Effect](https://effect.website) 4.1.0, the version `@opencode/client` already
-depends on. This document is the target design and the plan to get there. The
-`setup`, `status`, `answer` and the task path (`task`, `task-worker`,
-`task-resume-candidate`, `cancel`, the task runner and job cancel) already run
-on it (`plugins/opencode/src/core/`); the other subcommands are still JavaScript.
+The companion is TypeScript on [Effect](https://effect.website) 4.1.0, the
+version `@opencode/client` already depends on. Every subcommand is an Effect
+program in `plugins/opencode/src/core/`. The hooks and the start of every
+subcommand load only `plugins/opencode/src/lib/`, promise-based modules with no
+Effect at run time. This document is the design.
 
 Read [build.md](build.md) first: it explains the bundles, the strict
 TypeScript settings and the lint rules this design relies on.
@@ -21,25 +20,32 @@ TypeScript settings and the lint rules this design relies on.
   tests swap in test Layers and drive time with `TestClock`.
 - **Fast cold starts.** Every companion call is a new process. Effect is
   bundled, tree-shaken and loaded only by the subcommands that use it.
-- **Mechanical migration.** A JavaScript module moves behind a service
-  interface first (the live Layer wraps it), then its body moves to
-  TypeScript behind the same interface. Command code does not change twice.
+- **One interface per side effect.** A service interface says what the
+  commands need; its live Layer may wrap a promise-based module of `src/lib`
+  that the hooks share. Command code does not depend on how it is done.
 
 ## Layout
 
 ```
+plugins/opencode/src/
+  opencode-companion.ts, *-hook.ts   entry points; bundled into dist/<name>.mjs
 plugins/opencode/src/lib/
-  *.ts                 migrated modules in plain TypeScript, shared with JavaScript; no Effect at run time
+  *.ts                 promise-based modules, no Effect at run time; shared by the hooks and the core
+  commands.ts          subcommand names; runCommand loads core/main.ts lazily
   errors.ts            exit codes and CompanionError
   jobs.ts              pure job helpers (match, sort, enrich, phase, duration, title, watchdog kind)
+  job-hooks/, report-sections/   the extension packs, listed in extensions.ts
 plugins/opencode/src/core/
-  main.ts              subcommand table and runCoreCommand(name, argv), called by the companion
+  main.ts              CORE_COMMANDS and runCoreCommand(name, argv)
   runtime.ts           runs a program: Layers, logging, signals, exit code
-  errors.ts            tagged errors, exit code mapping, fromLegacy, outcomeOf
+  errors.ts            tagged errors, exit code mapping, fromLegacy, outcomeOf, attempt
+  legacy.ts            calls into src/lib: legacy, legacyPromise, loadPacks, extendedCommandInput
   cli.ts               commandInput(): parse argv with a spec from domain/flags.ts, resolve workspace
-  layers.ts            CompanionLive: the live Layer of every service
+  task-runner.ts       one task run: trackedJob, prompt, hooks, watchdogs
+  job-wait.ts          job poller, runJobs, awaitJobReport
+  parallel.ts          fanout, best-of and queue coordination
   time.ts, fs.ts       Clock-based time helpers; atomic JSON writes with Schedule retries
-  domain/*.ts          Schemas and types shared by every group (see migration-guide.md)
+  domain/*.ts          Schemas and types shared by every module (see migration-guide.md)
   services/*.ts        one Context service per file: tag, interface, live Layer
   commands/*.ts        one Effect program per subcommand plus its `layer`
 tests/core/
@@ -51,26 +57,27 @@ tests/core/
 ## Services
 
 A service is a class made with `Context.Service<Self, Shape>()("opencode/Name")`.
-Its live Layer is exported next to it as `<Name>Live`; `layers.ts` merges them.
+Its live Layer is exported next to it as `<Name>Live`.
 Command programs get a service with `yield* Name`; the command module exports
 `layer`, the merge of only the live Layers it uses, which `main.ts` provides.
 
-| Service | Responsibility | Live Layer today | Target |
-| --- | --- | --- | --- |
-| `CompanionConfig` | Values read once from the environment (Claude session ID, setup retry delay) | environment | - |
-| `Settings` | v3 settings: global, then per workspace, with defaults | on `src/lib/config.ts` | - |
-| `Process` | `which`, `run`, `isAlive`, `spawnOrphan`, `scoped` child | native on `src/lib/process.ts` | - |
-| `Git` | `root`, `snapshot`, `diff`, `changes` | on `src/lib/git.ts` | native |
-| `Workspace` | Resolve `--cwd` to the git root | on `Git` | - |
-| `FileLock` | Scoped cross-process lock | native (`Schedule` retries, `LockTimeoutError`) | - |
-| `StateStore` | Read and update `state.json`, job logs | native; `modify` under `FileLock` with an atomic write | - |
-| `JobHealer` | Reconcile jobs that finished on the server while their worker died | wraps the v3 `healJobs` (`auto-heal.mjs`) | native on `OpenCode` + `StateStore` + `Git` |
-| `OpenCode` | The V2 service: probe, version, providers, last activity, background jobs, client | promise client, decodes with Schema | sessions, prompts, completion (events with polling fallback), permissions, diff |
-| `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` | native |
-| `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | on `src/lib/worktree.ts` | native on `Git` |
-| `Notifier` | Desktop notifications; `NotifierSilent` when off | on `src/lib/notify.ts` | native on `Process` |
-| `AuditLog` | Audit lines of finished jobs, decoded with Schema | native on `src/lib/audit.ts` | - |
-| `Clock`, `Console`, `Random` | Effect built-ins | default services | `TestClock`, `TestConsole` in tests |
+| Service | Responsibility | Live Layer |
+| --- | --- | --- |
+| `CompanionConfig` | Values read once from the environment (Claude session ID, setup retry delay) | environment |
+| `Settings` | v3 settings: global, then per workspace, with defaults | on `src/lib/config.ts` |
+| `Process` | `which`, `run`, `isAlive`, `runsScript`, `killTree`, `spawnOrphan`, `scoped` child | native on `src/lib/process.ts` |
+| `Git` | `root`, `snapshot`, `diff`, `changes` | on `src/lib/git.ts` |
+| `Workspace` | Resolve `--cwd` to the git root | on `Git` |
+| `FileLock` | Scoped cross-process lock | native (`Schedule` retries, `LockTimeoutError`) |
+| `StateStore` | Read and update `state.json`, job logs | native; `modify` under `FileLock` with an atomic write |
+| `JobHealer` | Reconcile jobs that finished on the server while their worker died | on `src/lib/auto-heal.ts` |
+| `JobPruner` | Remove old job records and files, sweep snapshot pins | plans with `src/lib/prune.ts`, writes through `StateStore.modify` |
+| `OpenCode` | The V2 service: probe, version, providers, models, last activity, background jobs, sessions, prompts, server commands | promise client, decodes with Schema |
+| `Inbox` | Questions and permissions a session waits on, and their answers | on `OpenCode` and `StateStore` |
+| `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` |
+| `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | on `src/lib/worktree.ts` |
+| `AuditLog` | Audit lines of finished jobs, decoded with Schema | native on `src/lib/audit.ts` |
+| `Clock`, `Console`, `Random` | Effect built-ins | default services; `TestClock`, `TestConsole` in tests |
 
 Rules:
 
@@ -84,21 +91,13 @@ Rules:
 - Time comes from `Clock` (`Clock.currentTimeMillis`, `Effect.sleep`), never
   from `Date.now()`, so `TestClock` controls it.
 
-### Planned interfaces
+### Sessions
 
-Still to come, with the task runtime: the session methods of `OpenCode`.
-
-```ts
-class OpenCode extends Context.Service<OpenCode, {
-  // ...the methods of today, plus:
-  // Scoped: the release aborts the session unless the program succeeded.
-  readonly session: (input: SessionInput) => Effect.Effect<Session, OpenCodeError, Scope.Scope>;
-  readonly prompt: (session: Session, text: string, options: PromptOptions) => Effect.Effect<Admitted, OpenCodeError>;
-  // Emits until the session is idle; ends with the terminal result.
-  readonly completion: (session: Session, since: number) => Effect.Effect<SessionResult, OpenCodeError | PermissionNeededError>;
-  readonly events: (session: Session) => Stream.Stream<SessionEvent, OpenCodeError>;
-}>()("opencode/OpenCode") {}
-```
+`OpenCode.createSession` makes a session, `OpenCode.prompt` admits a prompt
+and waits until the session settles (server events, with polling as the
+fallback; `src/lib/session-events.ts`), and
+`OpenCode.command` runs a server command such as `/review`. Interruption of
+either interrupts the session on the server.
 
 ### Why the promise client, not the Effect client
 
@@ -122,28 +121,31 @@ Expected failures are `Data.TaggedError` classes in `src/core/errors.ts`.
 with a `satisfies Record<CompanionFailure["_tag"], ExitCode>` table, so adding
 a tag without an exit code does not compile.
 
-| Exit | Meaning | Tags (now) | Tags (planned) |
-| ---: | --- | --- | --- |
-| 0 | ok | - | - |
-| 1 | failed | `CommandFailedError`, `OpenCodeError`, `StateError` | `GitError`, `LockTimeoutError`, `BudgetExceededError`, `TimeoutExceededError`, `SizeExceededError`, `WorktreeConflictError`, `VerifyFailedError`, `PermissionNeededError` |
-| 2 | job still running | `JobRunningError` | - |
-| 3 | usage error | `UsageError` | - |
-| 4 | job not found or ambiguous | `NotFoundError` | - |
+| Exit | Meaning | Tags |
+| ---: | --- | --- |
+| 0 | ok | - |
+| 1 | failed | `CommandFailedError`, `OpenCodeError`, `StateError`, `GitError`, `LockTimeoutError`, `BudgetExceededError`, `TimeoutExceededError`, `SizeExceededError`, `WorktreeConflictError`, `VerifyFailedError`, `PermissionNeededError` |
+| 2 | job still running | `JobRunningError` |
+| 3 | usage error | `UsageError` |
+| 4 | job not found or ambiguous | `NotFoundError` |
+| 5 | job waiting for input | `JobWaitingError` |
 
 - A command that reports on its own (for example `status <ref> --json`, which
   prints `{ "error": "not_found" }`) succeeds with the exit code as its value:
   `Effect<ExitCode, CompanionFailure, R>`.
 - A bug is a defect (`Effect.die`, or an exception thrown in `Effect.sync`).
   It exits 1 with its message; it is never caught by `catchTag`.
-- `fromLegacy(error)` turns a `CompanionError` thrown by JavaScript into the
-  tag of the same exit code. The wrappers of JavaScript functions that throw
-  `CompanionError` use it (`Workspace`, and `parseArgs` in `cli.ts`). The other
-  wrappers map every thrown error to their own tag: `StateStore` to
-  `StateError`, `OpenCode` to `OpenCodeError`, `JobHealer` to
-  `CommandFailedError`.
+- `fromLegacy(error)` turns a `CompanionError` thrown by a promise-based
+  module into the tag of the same exit code; `legacy` and `legacyPromise`
+  (`src/core/legacy.ts`) use it. Services map every thrown error to their own
+  tag: `StateStore` to `StateError` (`stateError`), `Worktree` to `GitError`
+  (`gitError`), `OpenCode` to `OpenCodeError`, `JobHealer` to
+  `CommandFailedError` (`commandFailed`).
+- `legacyErrorOf(cause)` goes the other way: a promise-based caller that runs a
+  core program gets the `CompanionError` of the failure's exit code.
 - `outcomeOf(exit)` turns the program's `Exit` into `{ exitCode, message }`.
   `runtime.ts` prints the message as `opencode-companion <cmd>: <one line>`,
-  the format the JavaScript companion uses.
+  the format of v3.
 
 ## Runtime
 
@@ -154,21 +156,16 @@ a tag without an exit code does not compile.
 2. Forks the program with `Effect.runFork`.
 3. Turns `SIGINT` and `SIGTERM` into fiber interruption, so finalizers run.
    Then it raises the same signal again, so the process ends by the signal as
-   a JavaScript subcommand does (exit status 130 or 143 in a POSIX shell, no
+   a plain Node process does (exit status 130 or 143 in a POSIX shell, no
    stderr line). A second Ctrl-C during the finalizers ends the process at once.
 4. Maps the `Exit` to an exit code and the stderr line.
 
-The companion keeps its dispatch table (`src/lib/commands.ts`) and sends the
-ported subcommands to `runCoreCommand` through a dynamic
-`import("../core/main.ts")`; only those subcommands load the Effect chunk, and
-the dispatcher does not load the extension packs for them (a ported command
-that needs them loads them itself). Porting another subcommand replaces its
-line with `core("<name>")` and adds it to `COMMANDS` in `main.ts`:
-
-```ts
-// src/lib/commands.ts
-  status: () => core("status"),
-```
+The companion checks the name against `COMMANDS` (`src/lib/commands.ts`) and
+calls `runCoreCommand` through a dynamic `import("../core/main.ts")`, so
+`--help` and a bad name never load the Effect chunk. The dispatcher does not
+load the extension packs; a command that needs them loads them itself
+(`loadPacks`). A new subcommand is one entry in `CORE_COMMANDS`
+(`src/core/main.ts`) and one name in `COMMANDS`.
 
 ### Task runs
 
@@ -181,14 +178,14 @@ interrupts the session before the effect ends. A hook's `ctx.abort(reason)`
 completes a `Deferred` that races the prompt (`Effect.raceFirst`), so a
 watchdog interrupts the run; the failure is `BudgetExceededError`,
 `SizeExceededError` or `TimeoutExceededError` by the stop reason's prefix.
-JavaScript callers (`runRoutedTask`) use `runTask` from `src/lib/task-runner.ts`,
-which loads the Effect chunk on the first run and passes the run signal of
-the calling command, so SIGINT and SIGTERM reach a task started deep inside
-JavaScript.
+Promise-based callers (`runRoutedTask`) use `runTask` from
+`src/lib/task-runner.ts`, which loads the core task runner on the first run
+and passes the run signal of the calling command, so SIGINT and SIGTERM reach a
+task started deep inside `src/lib`.
 
-v3 packs extend a command's options with `extendOptions`. A ported command
-defines its options with `defineOptions` (one Schema per command), so a pack
-option on a ported command becomes a field there.
+v3 packs extend a command's options with `extendOptions`. A command defines its
+own options with `defineOptions` (one Schema per command) and reads the pack
+options with `extendedCommandInput`.
 
 ## Interruption model (watchdogs)
 
@@ -220,10 +217,9 @@ const watched = (job: Job) =>
   write the job record (`status: "failed"` with the watchdog's message).
 - Work that must finish once started (the state write that records the
   outcome) runs in `Effect.uninterruptible`.
-- A wrapped JavaScript call is not interruptible: `Effect.tryPromise` passes an
-  `AbortSignal`, but the old functions ignore it. When `opencode-server.mjs`
-  migrates, every request takes the signal, so interruption cancels the
-  HTTP request too.
+- A promise-based call learns about interruption through an `AbortSignal`:
+  `legacyPromise` passes it on as the run signal (`src/lib/run-signal.ts`),
+  and waits until the call has settled, so its own cleanup runs first.
 - `cancel` from another process stays a state change (`status: "cancelled"`)
   plus `session.interrupt`; the worker notices it on its next poll or event and
   interrupts itself.
@@ -302,8 +298,8 @@ stream error (connection lost) does not fail the job; the polling side wins.
 | Boundary | Schema | Policy |
 | --- | --- | --- |
 | argv | `defineOptions({ json: Flag, model: Value })` | `parseArgs` checks names; Schema types the values; failure is `UsageError` |
-| `state.json` | `StoredJob`, `WorkspaceConfig` in `domain/job.ts` | lenient, as the JavaScript commands read it: a field that does not decode is left out (it shows as `null`), a record without a string `id` is left out, a missing file is empty. `filesChanged` keeps its extra keys (`StructWithRest`), so `status --json` passes it through |
-| writes to `state.json` | planned: `Schema.StructWithRest(StoredJob, [Schema.Record(Schema.String, Schema.Unknown)])` | unknown keys (written by a newer or older companion) are kept |
+| `state.json` | `StoredJob`, `WorkspaceConfig` in `domain/job.ts` | lenient, as v3 reads it: a field that does not decode is left out (it shows as `null`), a record without a string `id` is left out, a missing file is empty. `filesChanged` keeps its extra keys (`StructWithRest`), so `status --json` passes it through |
+| writes to `state.json` | `JobRecord` is a `Schema.StructWithRest` with a `Record(String, Unknown)` rest | unknown keys (written by a newer or older companion) are kept |
 | HTTP results | small Structs per call (`ProviderList`) | only the fields the command uses |
 | v3 settings | one Struct per setting group, with defaults | invalid user settings are a `UsageError` that names the key |
 | hook input | Struct of the Claude Code hook payload | invalid input: the hook does nothing and exits 0 |
@@ -323,8 +319,7 @@ interfaces with a fixed key order: they are the public contract
   `OPENCODE_COMPANION_LOG_LEVEL` to `Debug` or `Trace` to see more.
 - Command output: `Console.log` (stdout) and `Console.error` (stderr), so
   `TestConsole` captures it.
-- Job logs (`jobs/<id>.log`) stay plain files written by the worker; when the
-  worker migrates, a `Logger` that appends to the job log replaces `appendLine`.
+- Job logs (`jobs/<id>.log`) are plain files written by the worker.
 
 ## Testing
 
@@ -332,8 +327,8 @@ interfaces with a fixed key order: they are the public contract
 | --- | --- | --- |
 | Unit | Command programs with test Layers: in-memory `StateStore`, scripted `OpenCode`, `Process`, `Workspace`; `TestConsole` captures output; `TestClock` drives time (elapsed times, probe and breadcrumb timeouts, concurrency) | `tests/core/*.test.ts` |
 | Pure | Domain functions, error mapping, `outcomeOf`, state decoding | `tests/core/domain.test.ts` |
-| Layer | A live Layer against real files written by the JavaScript code | `tests/core/state-store.test.ts` |
-| Contract | The bundled CLI against `tests/v2-fixture.mjs`, a fake V2 HTTP server: the same tests cover the JavaScript and the Effect subcommands, so output stays identical | `tests/cli.test.mjs` |
+| Layer | A live Layer against real files in the v3 format | `tests/core/state-store.test.ts` |
+| Contract | The bundled CLI against `tests/v2-fixture.mjs`, a fake V2 HTTP server: the tests that covered the v3 JavaScript subcommands, so output stays identical | `tests/cli.test.ts` and the other process tests |
 | Live smoke | `setup`, a tiny read-only task, `status` against the local service | `tests/core/live-smoke.test.ts`, opt-in |
 
 `tests/core/fakes.ts` gives `makeWorld(world)` (test Layers and a recorder of
@@ -355,9 +350,10 @@ OPENCODE_LIVE_SMOKE_DIR=D:/Development/Tools/ocwt/scratch/effect-core npm test  
 ## Build and start-up cost
 
 - `scripts/build.ts` bundles with `splitting: true`. Code behind a dynamic
-  `import()` goes into `dist/chunks/`, loaded only when it runs. The Effect
-  chunk (`main-*.mjs`, about 100 KiB) is loaded by `setup` and `status` only;
-  the other subcommands and the hooks do not read it.
+  `import()` goes into `dist/chunks/`, loaded only when it runs. Each
+  subcommand loads `main-*.mjs` and the chunk of its own command module; the
+  hooks, `--help` and a bad subcommand do not read them. The Stop hook loads
+  the review chunk (`stop-gate`) only when a stop needs a review.
 - Named imports from `effect` (`import { Effect, Schema } from "effect"`); the
   bundle keeps only what is used.
 - Before the dynamic import, the companion calls `module.enableCompileCache()`
@@ -370,9 +366,10 @@ OPENCODE_LIVE_SMOKE_DIR=D:/Development/Tools/ocwt/scratch/effect-core npm test  
 
 ### Benchmark
 
-`node scripts/bench-startup.mjs 40 --baseline feat/ts-infra` builds the
+The first slice (`setup` and `status` on Effect):
+`node scripts/bench-startup.mjs 40 --baseline feat/ts-infra` built the
 JavaScript version (the toolchain branch, before this slice) into `.bench/` and
-times both bundles, alternating, 40 cold processes each. `status --json` runs
+timed both bundles, alternating, 40 cold processes each. `status --json` runs
 in an empty workspace (state read, `git rev-parse`, heal check, output);
 `setup --json` runs with OpenCode installed and the local service running.
 Windows 11, Node 24.24.0, Bun 1.4.3. Other jobs were running on the machine,
@@ -410,9 +407,9 @@ cache), Effect bundle against JavaScript bundle:
 Measures taken:
 
 1. Bundled and tree-shaken, never loaded from `node_modules` (about 400 ms).
-2. Lazy `import()` plus code splitting: subcommands that stay JavaScript do
-   not compile or evaluate Effect (the Stop hook and the JavaScript commands
-   show no change).
+2. Lazy `import()` plus code splitting: the hooks do not compile or evaluate
+   Effect (the Stop hook shows no change), and each subcommand loads only the
+   chunk of its own command module.
 3. Node compile cache for the Effect chunk: removes most of the compile cost
    on every call after the first.
 4. `setup` runs `opencode --version` and the service probe at the same time,
@@ -423,57 +420,29 @@ Measures taken:
 Not done, on purpose: dropping Schema from the slice would save about 3 ms but
 lose typed decoding at every boundary.
 
-## Migration order
+## History
 
-After v3 lands, migrate leaves first. Each step is one pull request with
-`npm run check` and `npm run bench -- --baseline <previous ref>` green.
+The migration went leaves first, one area per branch (cost and limits, model
+routing, efficiency, review, runtime, safety, verify and plan flows, parallel
+flows, UX, interactive), each kept within 20 ms of the `feat/v3-ts` start-up
+baseline ([build.md](build.md#baseline-featv3-ts)). The JavaScript sources and
+their re-export shims are gone; [migration-guide.md](migration-guide.md) is
+now the guide for changes.
 
-| Step | JavaScript modules (v3 names) | Becomes |
-| ---: | --- | --- |
-| 1 | `errors`, `fs`, `file-lock`, `process`, `workspace` (done); `git` | native `Process`, `Workspace`, `FileLock`, atomic JSON write (done); native `Git` |
-| 2 | `args`, `cli` (done) | `src/lib/args.ts`, `domain/options.ts` + `domain/flags.ts`, `cli.ts` `commandInput` |
-| 3 | `config` (done) | `src/lib/config.ts`, `Settings`, `domain/config.ts` |
-| 4 | `state` (done); `tracked-jobs`, `job-control` | native `StateStore` with `modify` (done), `domain/job.ts` |
-| 5 | `render` (done); `report-sections`, `report-summary` | `src/lib/render.ts`; the packs keep registering sections |
-| 6 | `opencode-server` (done); `auto-heal`, `usage`, `cost` | `OpenCode` (sessions, completion with events + polling), `JobHealer`, usage decoding |
-| 7 | `worktree`, `job-hooks/*`, `limits`, `verify`, `audit`, notifications | `Worktree`, watchdog fibers, `Schedule` retries, `AuditLog`, `Notifier` Layers |
-| 8 | subcommands: `result`, `cancel`, `heal`, `config`, `doctor`, `wait-and-result`, `task-resume-candidate`, `review`, `task`, `task-worker`, then the v3 subcommands | `src/core/commands/<name>.ts` |
-| 9 | entry points and hooks | `src/opencode-companion.ts`, `src/stop-review-gate-hook.ts`, `src/session-lifecycle-hook.ts`; the dynamic import goes away when every subcommand is Effect |
+### Shared helpers
 
-### Checklist for one module
+Pure helpers that both sides need live once in `src/lib/` with no Effect
+import: `src/lib/jobs.ts` (`isActiveJob`, `sortNewestFirst`,
+`matchJobReference`, `enrichJob`, `inferPhase`, `formatDuration`) is used by
+`src/lib/job-control.ts` and by `domain/job.ts`. The hooks load it without
+Effect.
 
-- [ ] Write the service interface first (what the commands need), in
-      `src/core/services/<Name>.ts`, with tagged errors in its error channel.
-- [ ] Live Layer: wrap the JavaScript module if it is not migrated yet; decode
-      its results with Schema; map thrown `CompanionError`s with `fromLegacy`.
-- [ ] Move the body to TypeScript behind the same interface; leave
-      `scripts/lib/<name>.mjs` as a re-export until nothing imports it.
-- [ ] Time through `Clock`, waits through `Effect.sleep`/`Schedule`, files and
-      processes through services. No `Date.now()`, no `setTimeout`.
-- [ ] Resources through `acquireRelease`; pass the `AbortSignal` of
-      `Effect.tryPromise` to every request.
-- [ ] Test Layer in `tests/core/fakes.ts`; unit tests with `TestClock`; the
-      contract tests in `tests/cli.test.mjs` still pass unchanged.
-- [ ] No `any` (lint has `no-explicit-any` and the `no-unsafe-*` rules, which
-      also catch an untyped value from JavaScript or `JSON.parse`).
-- [ ] Output byte-identical to the JavaScript version unless the change says otherwise.
-- [ ] `npm run check`, `npm run test:bun`, and the start-up benchmark against
-      the previous commit: no more than 20 ms added to any command.
-- [ ] Delete the JavaScript twins listed below once their last caller moved.
+Two job lookups have a promise-based side that reads files directly, because
+promise-based modules (`isolation`, `parallel`) and several commands through
+`legacy()` use it. Both sides share the messages of `jobReferenceMiss` in
+`src/lib/jobs.ts`:
 
-### Shared helpers and twins
-
-Pure helpers that both sides need live once in `src/lib/` as TypeScript with
-no Effect import, and the JavaScript modules re-export them: `src/lib/jobs.ts`
-(`isActiveJob`, `sortNewestFirst`, `matchJobReference`, `enrichJob`,
-`inferPhase`, `formatDuration`) is used by `job-control.mjs` and by
-`domain/job.ts`. The JavaScript subcommands and hooks load it without Effect.
-
-Two helpers still have a twin that reads files directly. Both sides share the
-messages of `jobReferenceMiss` in `src/lib/jobs.ts`. Delete the plain side when
-its last caller is migrated:
-
-| Effect | Plain TypeScript |
+| Effect | Promise-based |
 | --- | --- |
 | `locateJob` in `src/core/job-lookup.ts` (on `StateStore`) | `locateJob` in `src/lib/job-control.ts` |
-| `requireJob` in `src/core/job-lookup.ts` (`NotFoundError`; used by `answer`) | `requireJob` in `src/lib/cli.ts` (the JavaScript subcommands, and `cancel` and `task` through `legacy()`) |
+| `requireJob` in `src/core/job-lookup.ts` (`NotFoundError`; used by `answer`) | `requireJob` in `src/lib/cli.ts` |
