@@ -49,7 +49,7 @@ function explicitEndpoint(): Endpoint | undefined {
   };
 }
 
-const isV2 = (version: string): boolean => version.startsWith("2.");
+const isV2 = (version: string | null | undefined): boolean => typeof version === "string" && version.startsWith("2.");
 
 const endpointHeaders = (endpoint: Endpoint): Record<string, string> =>
   Service.headers(endpoint.auth ? { url: endpoint.url, auth: endpoint.auth } : { url: endpoint.url }) ?? {};
@@ -83,7 +83,7 @@ export async function ensureServer(): Promise<Endpoint> {
   const endpoint = explicitEndpoint() ?? await Service.ensure({ version: isV2, ...(command ? { command } : {}) });
   const info = await createClient(endpoint.url, { headers: endpointHeaders(endpoint) }).health();
   if (!isV2(info.version)) {
-    throw new Error(`OpenCode V2 is required (server reports ${info.version}).`);
+    throw new Error(`OpenCode V2 is required (server reports ${info.version ?? "no version"}).`);
   }
   return endpoint;
 }

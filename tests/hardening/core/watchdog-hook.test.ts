@@ -79,7 +79,8 @@ test("the timeout is checked on every progress poll and aborts exactly once", as
   await runJobHooks("onBeforePrompt", ctx);
   await runJobHooks("onProgress", ctx, PROGRESS);
   assert.equal(aborts.length, 0);
-  await sleep(1_100);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(1_100);
   await assert.rejects(runJobHooks("onProgress", ctx, PROGRESS), JobAbortError);
   await assert.rejects(runJobHooks("onProgress", ctx, PROGRESS), JobAbortError);
   assert.equal(aborts.length, 1);
@@ -161,4 +162,38 @@ test("hook registration validates its input and runs hooks in order", async (t) 
   assert.equal(result.error?.message, "hook says no");
   assert.equal(unregisterJobHook("hard-core-a"), true);
   assert.equal(unregisterJobHook("hard-core-a"), false);
+});
+
+test("an abort that lands while the run finishes still fails the after-run step, and every hook sees the result", async (t) => {
+  const { ctx, aborts, workspace } = harness(t, {});
+  const seen: string[] = [];
+  registerJobHook({ id: "hard-core-after-1", onAfterRun: (_ctx, result) => void seen.push(`one:${result.ok}`) });
+  registerJobHook({ id: "hard-core-after-2", onAfterRun: () => {
+    throw new Error("hook failed");
+  } });
+  registerJobHook({ id: "hard-core-after-3", onAfterRun: (_ctx, result) => void seen.push(`three:${result.ok}`) });
+  t.after(() => {
+    for (const id of ["hard-core-after-1", "hard-core-after-2", "hard-core-after-3"]) unregisterJobHook(id);
+  });
+  ctx.abort("timeout: first");
+  ctx.abort("budget: second");
+  const result: RunResult = { ok: true, text: "finished first" };
+  await assert.rejects(runAfterRunHooks(ctx, result), (error: unknown) => error instanceof JobAbortError && error.stopReason === "timeout: first");
+  assert.deepEqual(seen, ["one:true", "three:false"]);
+  assert.equal(result.ok, false);
+  assert.equal(result.error?.message, "hook failed");
+  assert.equal(aborts.length, 1, "the second abort is ignored");
+  assert.equal(ctx.stopReason, "timeout: first");
+  assert.equal(findJob(workspace, ctx.job.id)?.["stopReason"], "timeout: first");
+});
+
+test("a hook that throws before the prompt stops the run with its own error and no abort", async (t) => {
+  const { ctx, aborts } = harness(t, {});
+  registerJobHook({ id: "hard-core-throws", onBeforePrompt: () => {
+    throw new Error("hook exploded");
+  } });
+  t.after(() => void unregisterJobHook("hard-core-throws"));
+  await assert.rejects(runJobHooks("onBeforePrompt", ctx), /hook exploded/);
+  assert.deepEqual(aborts, []);
+  assert.equal(ctx.signal.aborted, false);
 });

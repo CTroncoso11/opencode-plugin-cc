@@ -66,6 +66,14 @@ test("a V1 server is reported but not accepted", async (t) => {
   await assert.rejects(connect(), /OpenCode V2 is required/);
 });
 
+test("an endpoint that answers health without a version has none, and is not accepted", async (t) => {
+  const { baseUrl } = await serveV2(t, { version: null });
+  useEndpoint(t, baseUrl);
+  assert.equal(await serverVersion(), null);
+  assert.equal(await isServerRunning(), false);
+  await assert.rejects(ensureServer(), /OpenCode V2 is required/);
+});
+
 test("an endpoint that does not answer has no version", async (t) => {
   withEnv(t, { OPENCODE_SERVER_URL: "http://127.0.0.1:1", OPENCODE_SERVER_PASSWORD: undefined });
   assert.equal(await serverVersion(), null);
@@ -180,8 +188,10 @@ test("waiting reports progress, honours the timeout and stops on abort", async (
   assert.equal(stalled.calls.filter((c) => c.path.endsWith("/interrupt")).length, 1);
 
   const stop = new AbortController();
-  const waiting = client.waitForSession(sessionID, Number.MAX_SAFE_INTEGER, { signal: stop.signal });
-  setTimeout(() => stop.abort(new Error("caller stopped")), 100);
+  const waiting = client.waitForSession(sessionID, Number.MAX_SAFE_INTEGER, {
+    signal: stop.signal,
+    onProgress: () => stop.abort(new Error("caller stopped")),
+  });
   await assert.rejects(waiting, /caller stopped/);
   assert.ok(calls.some((c) => c.path.endsWith("/interrupt")));
 });
@@ -189,8 +199,11 @@ test("waiting reports progress, honours the timeout and stops on abort", async (
 test("relayed input keeps waiting instead of failing on a permission request", async (t) => {
   const { client, sessionID, calls } = await serveV2(t, { permission: true });
   const stop = new AbortController();
-  const waiting = client.waitForSession(sessionID, Number.MAX_SAFE_INTEGER, { relayInput: true, signal: stop.signal });
-  setTimeout(() => stop.abort(new Error("enough")), 150);
+  const waiting = client.waitForSession(sessionID, Number.MAX_SAFE_INTEGER, {
+    relayInput: true,
+    signal: stop.signal,
+    onProgress: () => stop.abort(new Error("enough")),
+  });
   await assert.rejects(waiting, /enough/);
   assert.equal(calls.some((c) => c.path.endsWith("/permission") && c.method === "GET"), false);
 });

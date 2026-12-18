@@ -2,6 +2,7 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { parseArgs, readPrompt, workspaceOption, extendOptions, commandSchema } from "../plugins/opencode/src/lib/args.ts";
 import { commandContext, setCommandName } from "../plugins/opencode/src/lib/cli.ts";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
@@ -112,5 +113,28 @@ describe("extendOptions", () => {
     await assert.rejects(commandContext(["--max-cost", "-1"], schema), /must be positive/);
     setCommandName("other");
     await assert.rejects(commandContext(["--max-cost", "1"], schema), /Unknown option --max-cost/);
+  });
+});
+
+describe("standard input prompts", () => {
+  const script = [
+    `import { readPrompt } from ${JSON.stringify(new URL("../plugins/opencode/src/lib/args.ts", import.meta.url).href)};`,
+    `const options = { "prompt-file": "-" };`,
+    `const first = readPrompt(options, []);`,
+    `const second = readPrompt(options, []);`,
+    `process.stdout.write(JSON.stringify([first, second]));`,
+  ].join("\n");
+  const readWith = (input: string) => spawnSync(process.execPath, ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script], { input, encoding: "utf8" });
+
+  it("reads --prompt-file - from standard input once and strips the byte order mark", () => {
+    const result = readWith("\uFEFF  hello from stdin \n");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), ["hello from stdin", "hello from stdin"]);
+  });
+
+  it("reads an empty standard input as an empty prompt", () => {
+    const result = readWith("");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), ["", ""]);
   });
 });

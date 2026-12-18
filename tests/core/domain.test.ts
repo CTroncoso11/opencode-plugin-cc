@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, Exit } from "effect";
 import {
-  decodeWorkspaceState, formatDuration, inferPhase, matchJobReference,
+  breadcrumbOf, decodeWorkspaceState, formatDuration, inferPhase, matchJobReference,
 } from "../../plugins/opencode/src/core/domain/job.ts";
 import {
   CommandFailedError, exitCodeOf, fromLegacy, JobRunningError, JobWaitingError, legacyErrorOf, LockTimeoutError, NotFoundError, OpenCodeError,
@@ -130,4 +130,13 @@ test("a stored usage total is read leniently, so a partial one still adds up", (
   assert.equal(total?.cacheHitRatio, 0.6);
   assert.equal(usageOrNull("not usage"), null);
   assert.equal(usageOrNull(null), null);
+});
+
+test("the breadcrumb of a running job shows its tool or text with the age, and nothing without activity", () => {
+  assert.equal(breadcrumbOf({ kind: "tool", tool: "bash", command: "npm test", ageSec: 4 }), "running \u2014 bash: npm test (4s ago)");
+  assert.equal(breadcrumbOf({ kind: "tool", tool: "read", command: "", ageSec: null }), "running \u2014 read");
+  assert.equal(breadcrumbOf({ kind: "text", text: "thinking", ageSec: 12 }), 'running \u2014 "thinking" (12s ago)');
+  assert.equal(breadcrumbOf({ kind: "text", text: "thinking", ageSec: null }), 'running \u2014 "thinking"');
+  assert.equal(breadcrumbOf({ kind: "none", ageSec: 3 }), undefined);
+  assert.equal(breadcrumbOf({ kind: "none", ageSec: null }), undefined);
 });

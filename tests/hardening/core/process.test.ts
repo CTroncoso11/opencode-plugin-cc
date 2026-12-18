@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { Effect, Exit, Fiber, Option } from "effect";
@@ -37,6 +38,15 @@ test("executables resolve on PATH like a shell would, per platform", () => {
   assert.equal(resolveExecutable("tool.ps1", { ...windows, exists: exists("C:\\a\\tool.ps1") }), "C:\\a\\tool.ps1");
   assert.equal(resolveExecutable("C:\\x\\tool", { ...windows, exists: exists("C:\\x\\tool.com") }), "C:\\x\\tool.com");
   assert.equal(resolveExecutable("C:\\x\\missing", { ...windows, exists: exists() }), null);
+});
+
+test("a real file path resolves on a posix platform only when it can be executed", (t) => {
+  const dir = tempDir(t);
+  const file = path.join(dir, "tool.sh").replaceAll("\\", "/");
+  fs.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
+  assert.equal(resolveExecutable(file, { platform: "linux" }), file);
+  assert.equal(resolveExecutable(`${dir.replaceAll("\\", "/")}/missing.sh`, { platform: "linux" }), null);
+  assert.equal(resolveExecutable(dir.replaceAll("\\", "/"), { platform: "linux" }), null, "a folder is not an executable");
 });
 
 test("cmd.exe arguments are escaped twice and multi-line arguments are refused", () => {
@@ -99,12 +109,25 @@ test("runCommand reports a signal-killed child as a failure", async (t) => {
   assert.equal(result.exitCode, 1);
 });
 
+test("runCommand reports a spawn that throws synchronously as a failed command", async () => {
+  const result = await runCommand(NODE, ["bad\0argument"]);
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /null bytes|ERR_INVALID_ARG_VALUE/);
+});
+
 test("spawnDetached writes the child's output to a log file and the child outlives the call", async (t) => {
   const dir = tempDir(t);
   const log = path.join(dir, "out.log");
   const child = spawnDetached(NODE, ["-e", "console.log('from child')"], { logFile: log, cwd: dir });
   assert.ok(child.pid);
   await until(() => fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("from child"));
+  const survivor = spawnDetached(NODE, sleeper);
+  const survivorPid = survivor.pid;
+  assert.ok(survivorPid);
+  t.after(() => killProcessTree(survivorPid));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(isProcessAlive(survivorPid), true, "the detached child keeps running after spawnDetached returns");
   const plain = spawnDetached(NODE, ["-e", ""]);
   assert.ok(plain.pid);
 });
@@ -117,7 +140,7 @@ test("spawnOrphan returns a live pid, and a bad command rejects", async () => {
     killProcessTree(pid);
   }
   await until(() => !isProcessAlive(pid));
-  await assert.rejects(spawnOrphan(path.resolve("no-such-command-here.exe"), []), /ENOENT|not found|launcher/i);
+  await assert.rejects(spawnOrphan(path.resolve("no-such-command-here.exe"), []), /spawn .*no-such-command-here\.exe ENOENT/);
 });
 
 test("process liveness and command lines are read for real processes", async () => {
@@ -156,6 +179,23 @@ test("killProcessTree stops a process and ignores a missing one", async () => {
   const pid = await spawnOrphan(NODE, sleeper);
   killProcessTree(pid);
   await until(() => !isProcessAlive(pid));
+});
+
+test("killProcessTree swallows a missing process group and an already dead process", async (t) => {
+  if (process.platform === "win32") return t.skip("process groups are a posix concept");
+  const child = spawnDetached(NODE, ["-e", ""]);
+  const pid = child.pid;
+  assert.ok(pid);
+  await new Promise((resolve) => child.once("exit", resolve));
+  assert.doesNotThrow(() => killProcessTree(pid));
+  assert.doesNotThrow(() => killProcessTree(pid, "SIGKILL"));
+  const plain = spawn(NODE, sleeper, { stdio: "ignore" });
+  const plainPid = plain.pid;
+  assert.ok(plainPid);
+  const exited = new Promise((resolve) => plain.once("exit", resolve));
+  killProcessTree(plainPid);
+  await exited;
+  assert.equal(isProcessAlive(plainPid), false, "a process that leads no group still gets the signal");
 });
 
 test("the service command needs a native binary", (t) => {

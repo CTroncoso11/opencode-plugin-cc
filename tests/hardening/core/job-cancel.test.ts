@@ -1,7 +1,7 @@
 import "./fast-env.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { Effect, Fiber, Layer } from "effect";
+import { Duration, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { cancel, cancelChildren, WORKER_EXIT_WAIT } from "../../../plugins/opencode/src/core/job-cancel.ts";
 import { AuditLogLive } from "../../../plugins/opencode/src/core/services/AuditLog.ts";
@@ -15,6 +15,7 @@ import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.
 import { serveV2 } from "../../v2-fixture.mjs";
 import { isolatedData, tempDir, withEnv } from "./harness.ts";
 
+const CLOCK_STEP_MS = 50;
 const unused = () => Effect.die("not used in this test");
 
 interface ProcessWorld {
@@ -44,11 +45,16 @@ async function setup(t: TestContext, world: ProcessWorld = {}) {
   withEnv(t, { OPENCODE_SERVER_URL: server.baseUrl, OPENCODE_SERVER_PASSWORD: "fixture" });
   const killed: number[] = [];
   const layer = Layer.mergeAll(AuditLogLive, OpenCodeLive, StateStoreWithLock, processes(world, killed));
-  const run = <A>(effect: Effect.Effect<A, unknown, Layer.Success<typeof layer>>, drive: Effect.Effect<void> = Effect.void) =>
+  const run = <A>(effect: Effect.Effect<A, unknown, Layer.Success<typeof layer>>, advance?: Duration.Input) =>
     Effect.runPromise(Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(effect);
-      yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 200)));
-      yield* drive;
+      if (advance !== undefined) {
+        const total = Duration.toMillis(Duration.fromInputUnsafe(advance));
+        for (let elapsed = 0; elapsed < total && fiber.pollUnsafe() === undefined; elapsed += CLOCK_STEP_MS) {
+          yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+          yield* TestClock.adjust(`${Math.min(CLOCK_STEP_MS, total - elapsed)} millis`);
+        }
+      }
       return yield* Fiber.join(fiber);
     }).pipe(Effect.provide(Layer.mergeAll(layer, TestClock.layer()))));
   return { workspace, server, killed, run };
@@ -91,7 +97,7 @@ test("an unreachable server never blocks the cancel", async (t) => {
 test("the worker's process tree is killed when it runs the companion", async (t) => {
   const { workspace, killed, run } = await setup(t);
   const job = createJobRecord(workspace, "task", { status: "running", pid: 4321 });
-  await run(cancel(workspace, stored(workspace, job.id)), TestClock.adjust("500 millis"));
+  await run(cancel(workspace, stored(workspace, job.id)), "500 millis");
   assert.deepEqual(killed, [4321]);
 });
 
@@ -109,7 +115,7 @@ test("a pid that is not a companion, or is our own, is left alone", async (t) =>
 test("a worker that outlives the kill is waited for only for a bounded time", async (t) => {
   const { workspace, killed, run } = await setup(t, { aliveAfterKill: true });
   const job = createJobRecord(workspace, "task", { status: "running", pid: 4321 });
-  const finished = await run(cancel(workspace, stored(workspace, job.id)), TestClock.adjust(WORKER_EXIT_WAIT));
+  const finished = await run(cancel(workspace, stored(workspace, job.id)), WORKER_EXIT_WAIT);
   assert.deepEqual(finished, [job.id]);
   assert.deepEqual(killed, [4321]);
 });
@@ -127,7 +133,7 @@ test("a retry the worker started while stopping is cancelled with its chain", as
   const retry = createJobRecord(workspace, "task", { status: "pending" });
   retryId = retry.id;
   const first = createJobRecord(workspace, "task", { status: "running", pid: 99, routing: { escalation: { to: retry.id } } });
-  const ids = await run(cancel(workspace, stored(workspace, first.id)), TestClock.adjust("500 millis"));
+  const ids = await run(cancel(workspace, stored(workspace, first.id)), "500 millis");
   assert.deepEqual(ids, [first.id, retry.id]);
   assert.equal(stored(workspace, retry.id).status, "cancelled");
 });

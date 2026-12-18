@@ -249,7 +249,10 @@ test("recordJobOutcome stores what a run used and never throws", async (t) => {
   await recordJobOutcome("/w", null, client);
   await recordJobOutcome("/w", { id: "x" }, client);
   const dead = (await serveV2(t)).client;
+  const usageBefore = findJob("/w", job.id)?.["usage"];
   await recordJobOutcome("/w", { id: job.id, opencodeSessionId: "ses_unknown" }, { ...dead, readSessionResult: () => Promise.reject(new Error("down")) });
+  assert.deepEqual(findJob("/w", job.id)?.["usage"], usageBefore, "a failed usage lookup keeps what the job already recorded");
+  assert.equal(findJob("/w", job.id)?.model, "vendor/m");
 });
 
 test("--wait and --background cannot be mixed, and --max-wait needs --wait", () => {

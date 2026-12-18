@@ -126,12 +126,12 @@ test("withFileLock gives up after the acquire timeout and names the holder", (t)
 test("withFileLock waits for another process to release the lock and then runs", async (t) => {
   const lock = lockIn(t);
   tryAcquireLock(lock);
-  const releaser = spawn(process.execPath, ["-e", `setTimeout(() => require("node:fs").rmSync(${JSON.stringify(lock)}), 200)`], { stdio: "ignore" });
+  const releaser = spawn(process.execPath, ["-e", `setTimeout(() => require("node:fs").rmSync(${JSON.stringify(lock)}), 200); console.log("armed")`], { stdio: ["ignore", "pipe", "ignore"] });
   t.after(() => releaser.kill());
-  await new Promise<void>((resolve) => setTimeout(resolve, 50));
-  const started = Date.now();
+  await new Promise<void>((resolve) => releaser.stdout.once("data", () => resolve()));
+  const exited = new Promise<number | null>((resolve) => releaser.once("exit", resolve));
   assert.equal(withFileLock(lock, () => "ran"), "ran");
-  assert.ok(Date.now() - started >= 50);
+  assert.equal(await exited, 0, "the other process released the lock before this one ran");
 });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>): Promise<A> =>

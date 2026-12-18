@@ -108,7 +108,16 @@ test("interrupting a waiting prompt interrupts the OpenCode session", async (t) 
     const service = yield* OpenCode;
     const client = yield* service.client("/workspace");
     const fiber = yield* Effect.forkChild(service.prompt(client, sessionID, "go", {}));
-    yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 400)));
+    yield* Effect.promise(async () => {
+      const waitingForPrompt = () => {
+        const sent = calls.findIndex((call) => call.method === "POST" && call.path === `/api/session/${sessionID}/prompt`);
+        return sent === -1 || calls.length === sent + 1;
+      };
+      for (let tries = 0; waitingForPrompt(); tries++) {
+        assert.ok(tries < 4_000, "the prompt was sent and polled");
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      }
+    });
     yield* Fiber.interrupt(fiber);
   }).pipe(Effect.provide(OpenCodeLive)));
   assert.ok(calls.some((call) => call.path.endsWith("/interrupt")));

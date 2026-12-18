@@ -45,7 +45,7 @@ export interface V2Options {
   readonly onPrompt?: (text: string, request: { readonly directory: string | undefined }) => unknown;
   readonly events?: boolean;
   readonly jobs?: ReadonlyArray<object> | null;
-  readonly version?: string;
+  readonly version?: string | null;
   readonly providers?: ReadonlyArray<string> | null;
   readonly providerFailures?: number;
   readonly messages?: ReadonlyArray<object> | null;
