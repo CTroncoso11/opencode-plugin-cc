@@ -48,11 +48,13 @@ const toolName = (part: JsonRecord): unknown => part["name"] ?? part["tool"];
 export function patchLines(patch: unknown): number {
   let inHunk = false;
   let count = 0;
-  for (const line of String(patch).split(/\r?\n/)) {
-    if (/^(Index: |diff |=+$|\*\*\* )/.test(line)) inHunk = false;
+  const lines = String(patch).split(/\r?\n/);
+  lines.forEach((line, index) => {
+    const oldHeader = line.startsWith("--- ") && lines[index + 1]?.startsWith("+++ ");
+    if (/^(Index: |diff |=+$|\*\*\* )/.test(line) || oldHeader) inHunk = false;
     else if (line.startsWith("@@")) inHunk = true;
     else if (inHunk && /^[+-]/.test(line)) count++;
-  }
+  });
   return count;
 }
 

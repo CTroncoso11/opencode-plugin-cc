@@ -45,6 +45,6 @@ function statusMatches(job: FilterableJob, statuses: ReadonlyArray<string>): boo
 export function filterJobs<J extends FilterableJob>(jobs: ReadonlyArray<J>, { status, title }: JobFilters = {}): J[] {
   const needle = title ? String(title).toLowerCase() : null;
   return jobs.filter((job) =>
-    (!status || statusMatches(job, status)) &&
+    (!status?.length || statusMatches(job, status)) &&
     (!needle || (jobTitle(job) ?? "").toLowerCase().includes(needle)));
 }

@@ -1,7 +1,7 @@
 // Best-effort desktop notifications: a Windows toast through Windows
 // PowerShell, osascript on macOS, notify-send elsewhere.
 
-import { spawnDetached } from "./process.ts";
+import { spawnDetached, type DetachedOptions } from "./process.ts";
 
 const TITLE_ENV = "OPENCODE_NOTIFY_TITLE";
 const BODY_ENV = "OPENCODE_NOTIFY_BODY";
@@ -44,11 +44,21 @@ export function notificationCommand(platform: string, title: string, body: strin
   return { command: "notify-send", args: ["--app-name=OpenCode", "--", title, text] };
 }
 
+/** What sendNotification uses; tests replace it. */
+export interface NotificationDeps {
+  readonly platform?: string;
+  readonly spawn?: (command: string, args: string[], options: DetachedOptions) => { once(event: "error", listener: () => void): unknown };
+}
+
 /** Show a notification without waiting for it. Never throws; whether a notifier process was started. */
-export function sendNotification(title: string, body: string): boolean {
+export function sendNotification(
+  title: string,
+  body: string,
+  { platform = process.platform, spawn = spawnDetached }: NotificationDeps = {},
+): boolean {
   try {
-    const { command, args, env } = notificationCommand(process.platform, title, body);
-    const child = spawnDetached(command, args, env ? { env } : {});
+    const { command, args, env } = notificationCommand(platform, title, body);
+    const child = spawn(command, args, env ? { env } : {});
     child.once("error", () => {});
     return true;
   } catch {
