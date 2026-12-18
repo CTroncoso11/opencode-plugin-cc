@@ -11,5 +11,15 @@
   "dependencies": {
     "@opencode/client": "2.6.3",
     "effect": "4.1.0"
-  }
+  },
+  "sideEffects": [
+    "src/opencode-companion.ts",
+    "src/stop-review-gate-hook.ts",
+    "src/session-lifecycle-hook.ts",
+    "src/cross-review-hook.ts",
+    "src/lib/orphan-launcher.ts",
+    "src/lib/render.ts",
+    "src/lib/job-hooks/*.ts",
+    "src/lib/report-sections/*.ts"
+  ]
 }

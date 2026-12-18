@@ -3,6 +3,7 @@
   "version": "3.0.0",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "Use OpenCode from Claude Code to review code or delegate tasks.",
   "license": "Apache-2.0",
   "engines": {
