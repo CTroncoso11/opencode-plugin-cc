@@ -149,6 +149,7 @@ test("process liveness and command lines are read for real processes", async () 
   assert.equal(isScriptProcess(2 ** 22 - 1, "x"), false);
   const pid = await spawnOrphan(NODE, ["-e", `/* hard-core-marker */ setTimeout(() => {}, ${SLEEP_MS})`]);
   try {
+    await waitFor("the command line of the new process", () => processCommandLine(pid) !== null);
     const line = processCommandLine(pid);
     assert.ok(line?.includes("hard-core-marker"), String(line));
     assert.equal(isScriptProcess(pid, "hard-core-marker"), true);

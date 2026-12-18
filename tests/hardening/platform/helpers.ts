@@ -8,6 +8,7 @@ import type { TestContext } from "node:test";
 import { sleepSync } from "../../../plugins/opencode/src/lib/fs.ts";
 import { isRecord, type JsonRecord } from "../../../plugins/opencode/src/lib/json.ts";
 import { resolveExecutable, runCommand, type CommandResult, type Env } from "../../../plugins/opencode/src/lib/process.ts";
+import { waitFor } from "../../support.ts";
 
 export const FIXTURES = path.join(import.meta.dirname, "fixtures");
 export const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
@@ -100,13 +101,7 @@ export function startScript(t: TestContext, runtime: RuntimeName, script: string
 }
 
 /** Wait until `check` holds, polling in real time. */
-export async function eventually(check: () => boolean, timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error("the condition did not hold in time");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
+export const eventually = (check: () => boolean, timeoutMs = 10_000): Promise<void> => waitFor("the condition", check, timeoutMs);
 
 /** A PATH with every entry that holds one of `names` removed. */
 export function pathWithout(...names: ReadonlyArray<string>): string {
