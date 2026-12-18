@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
-import { cli, serveV2 } from "./v2-fixture.mjs";
+import { cli, serveV2, type RecordedCall } from "./v2-fixture.mjs";
+import { callWhere, field, jsonField, keysOf, records } from "./support.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 
 const TRICKY_PROMPT = [
@@ -18,8 +19,15 @@ const JOB_VIEW_KEYS = [
   "logFile", "progressPreview", "breadcrumb", "progress", "backgroundJobs", "inbox",
 ];
 
-function sessionCalls(calls, suffix) {
+function sessionCalls(calls: ReadonlyArray<RecordedCall>, suffix: string): RecordedCall[] {
   return calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith(suffix));
+}
+
+/** The job ID a `task --background` call printed. */
+function startedId(stdout: string): string {
+  const id = /background: (\S+)/.exec(stdout)?.[1];
+  assert.ok(id, stdout);
+  return id;
 }
 
 test("foreground and detached CLI tasks honor --model and report the model and agent", async (t) => {
@@ -38,7 +46,7 @@ test("foreground and detached CLI tasks honor --model and report the model and a
   const background = await run("task", "--background", "--model", "vendor/requested#high", "Reply with the final output");
   assert.equal(background.exitCode, 0, background.stderr);
   assert.equal(background.stderr, "");
-  const jobID = background.stdout.match(/background: (\S+)/)[1];
+  const jobID = startedId(background.stdout);
   const result = await run("wait-and-result", jobID, "--max-wait", "10");
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stdout, /Final V2 output/);
@@ -51,7 +59,7 @@ test("foreground and detached CLI tasks honor --model and report the model and a
   const prompts = sessionCalls(calls, "/prompt");
   assert.equal(prompts.length, 2);
   for (const call of prompts) {
-    assert.equal(call.body.text, "Reply with the final output");
+    assert.equal(field(call.body, "text"), "Reply with the final output");
   }
 });
 
@@ -65,7 +73,7 @@ test("a background task run from source passes the type-stripping flag to its wo
     cwd: run.dataDir, env: run.env,
   });
   assert.equal(started.exitCode, 0, started.stderr);
-  const jobID = started.stdout.match(/background: (\S+)/)[1];
+  const jobID = startedId(started.stdout);
   const result = await run("wait-and-result", jobID, "--max-wait", "10");
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stdout, /Final V2 output/);
@@ -79,7 +87,7 @@ test("multi-line prompts with shell characters arrive intact from --prompt-file,
 
   const background = await run("task", "--background", "--prompt-file", promptFile);
   assert.equal(background.exitCode, 0, background.stderr);
-  const jobID = background.stdout.match(/background: (\S+)/)[1];
+  const jobID = startedId(background.stdout);
   assert.equal((await run("wait-and-result", jobID, "--max-wait", "10")).exitCode, 0);
 
   const stdin = await run.exec({ input: TRICKY_PROMPT }, "task", "--prompt-file", "-");
@@ -87,7 +95,7 @@ test("multi-line prompts with shell characters arrive intact from --prompt-file,
   const argv = await run("task", "--", TRICKY_PROMPT);
   assert.equal(argv.exitCode, 0, argv.stderr);
 
-  const prompts = sessionCalls(calls, "/prompt").map((c) => c.body.text);
+  const prompts = sessionCalls(calls, "/prompt").map((c) => field(c.body, "text"));
   assert.deepEqual(prompts, [TRICKY_PROMPT, TRICKY_PROMPT, TRICKY_PROMPT]);
 
   const both = await run("task", "--prompt-file", promptFile, "extra words");
@@ -113,7 +121,7 @@ test("--cwd picks the workspace and status/result/wait find a job by ID from any
   const started = await run("task", "--background", "--cwd", repo, "Write a file");
   assert.equal(started.exitCode, 0, started.stderr);
   assert.match(started.stdout, new RegExp(`Workspace: ${repo.replace(/\\/g, "\\\\")}`));
-  const jobID = started.stdout.match(/background: (\S+)/)[1];
+  const jobID = startedId(started.stdout);
 
   const waited = await run.exec({ cwd: elsewhere }, "wait-and-result", jobID, "--max-wait", "10");
   assert.equal(waited.exitCode, 0, waited.stderr);
@@ -123,14 +131,14 @@ test("--cwd picks the workspace and status/result/wait find a job by ID from any
 
   const status = await run.exec({ cwd: elsewhere }, "status", jobID, "--json");
   assert.equal(status.exitCode, 0, status.stderr);
-  const parsed = JSON.parse(status.stdout);
-  assert.equal(parsed.schemaVersion, 2);
-  assert.equal(parsed.workspaceRoot, repo);
-  assert.deepEqual(Object.keys(parsed.job), JOB_VIEW_KEYS);
-  assert.equal(parsed.job.status, "completed");
-  assert.equal(parsed.job.workspace, repo);
-  assert.deepEqual(parsed.job.filesChanged.files, ["made-by-opencode.txt"]);
-  assert.equal(JSON.stringify(parsed).includes("Write a file"), false, "the prompt stays out of status");
+  const parsed: unknown = JSON.parse(status.stdout);
+  assert.equal(field(parsed, "schemaVersion"), 2);
+  assert.equal(field(parsed, "workspaceRoot"), repo);
+  assert.deepEqual(keysOf(field(parsed, "job")), JOB_VIEW_KEYS);
+  assert.equal(field(parsed, "job", "status"), "completed");
+  assert.equal(field(parsed, "job", "workspace"), repo);
+  assert.deepEqual(field(parsed, "job", "filesChanged", "files"), ["made-by-opencode.txt"]);
+  assert.equal(status.stdout.includes("Write a file"), false, "the prompt stays out of status");
 
   const result = await run.exec({ cwd: elsewhere }, "result", jobID.slice(0, -2));
   assert.equal(result.exitCode, 0, result.stderr);
@@ -138,7 +146,7 @@ test("--cwd picks the workspace and status/result/wait find a job by ID from any
 
   for (const flag of [["--workspace", repo], [`--cwd=${repo}`]]) {
     const listed = await run.exec({ cwd: elsewhere }, "status", "--json", "--all", ...flag);
-    assert.equal(JSON.parse(listed.stdout).recent[0].id, jobID);
+    assert.equal(records(jsonField(listed.stdout, "recent"))[0]?.["id"], jobID);
   }
   const bad = await run("status", "--cwd", path.join(elsewhere, "missing"));
   assert.equal(bad.exitCode, 3);
@@ -151,13 +159,13 @@ test("default model comes from OPENCODE_PLUGIN_MODEL, then config; bad models fa
   const envTask = await envRun("task", "Hello");
   assert.equal(envTask.exitCode, 0, envTask.stderr);
   assert.match(envTask.stdout, /- \*\*Model\*\*: env\/model/);
-  assert.deepEqual(sessionCalls(fromEnv.calls, "/model")[0].body, { model: { providerID: "env", id: "model" } });
+  assert.deepEqual(sessionCalls(fromEnv.calls, "/model")[0]?.body, { model: { providerID: "env", id: "model" } });
 
   const saved = await serveV2(t);
   const run = cli(t, saved.baseUrl, { OPENCODE_PLUGIN_MODEL: "" });
   const set = await run("config", "--set-model", "saved/model", "--json");
   assert.equal(set.exitCode, 0, set.stderr);
-  assert.deepEqual(JSON.parse(set.stdout).defaultModel, { value: "saved/model", source: "config" });
+  assert.deepEqual(jsonField(set.stdout, "defaultModel"), { value: "saved/model", source: "config" });
   assert.match((await run("task", "Hello")).stdout, /- \*\*Model\*\*: saved\/model/);
   assert.match((await run("task", "--model", "vendor/requested", "Hello")).stdout, /- \*\*Model\*\*: vendor\/requested/);
 
@@ -166,8 +174,8 @@ test("default model comes from OPENCODE_PLUGIN_MODEL, then config; bad models fa
   assert.equal(unknown.stderr.trim().split("\n").length, 1);
   assert.match(unknown.stderr, /Unknown model "vendor\/typo"\. Provider "vendor" has no model "typo"/);
   assert.equal((await run("config", "--set-model", "nope")).exitCode, 3);
-  const jobs = JSON.parse((await run("status", "--json", "--all")).stdout);
-  assert.equal(jobs.recent.length, 2, "the rejected task left no job behind");
+  const recent = records(jsonField((await run("status", "--json", "--all")).stdout, "recent"));
+  assert.equal(recent.length, 2, "the rejected task left no job behind");
 
   await run("config", "--unset-model");
   assert.match((await run("task", "--agent", "plan", "Hello")).stdout, /- \*\*Model\*\*: cfg\/agent-model/);
@@ -183,14 +191,14 @@ test("exit codes: usage 3, not found 4, still running 2, and cancel stops the jo
   assert.equal((await run("wait-and-result", "task-missing")).exitCode, 4);
   const missing = await run("status", "task-missing", "--json");
   assert.equal(missing.exitCode, 4);
-  assert.equal(JSON.parse(missing.stdout).error, "not_found");
+  assert.equal(jsonField(missing.stdout, "error"), "not_found");
   assert.equal((await run("wait-and-result", "x", "--max-wait", "0")).exitCode, 3);
 
   const started = await run("task", "--background", "Never finishes");
-  const jobID = started.stdout.match(/background: (\S+)/)[1];
+  const jobID = startedId(started.stdout);
   const waited = await run("wait-and-result", jobID, "--max-wait", "1");
   assert.equal(waited.exitCode, 2, waited.stderr);
-  assert.equal(JSON.parse(waited.stdout).status, "running");
+  assert.equal(jsonField(waited.stdout, "status"), "running");
   assert.equal((await run("result", jobID)).exitCode, 2);
 
   const cancelled = await run("cancel", jobID);
@@ -209,27 +217,27 @@ test("review runs OpenCode's built-in /review command instead of a pasted diff",
   assert.match(working.stdout, /Target: working tree changes/);
   assert.match(working.stdout, /Final V2 output/);
   assert.match(working.stdout, /- \*\*Agent\*\*: plan/);
-  const command = dirty.calls.find((c) => c.path.endsWith("/command"));
-  assert.equal(command.body.name, "review");
-  assert.equal(command.body.text, "");
-  assert.equal(command.body.delivery ?? "steer", "steer", "Immediate reviews must not be queued behind the Plan reminder");
+  const command = callWhere(dirty.calls, (c) => c.path.endsWith("/command")).body;
+  assert.equal(field(command, "name"), "review");
+  assert.equal(field(command, "text"), "");
+  assert.equal(field(command, "delivery") ?? "steer", "steer", "Immediate reviews must not be queued behind the Plan reminder");
   assert.equal(dirty.calls.filter((c) => c.path.endsWith("/prompt")).length, 0);
-  const permissions = dirty.calls.find((c) => c.method === "PATCH").body.permissions;
-  assert.ok(permissions.some((p) => p.action === "edit" && p.effect === "deny"));
-  assert.ok(permissions.some((p) => p.action === "question" && p.effect === "deny"));
-  assert.equal(permissions.some((p) => p.action === "shell" && p.effect === "deny"), false);
-  assert.equal(dirty.calls.find((c) => c.path.endsWith("/agent")).body.agent, "plan");
+  const permissions = records(field(callWhere(dirty.calls, (c) => c.method === "PATCH").body, "permissions"));
+  assert.ok(permissions.some((p) => p["action"] === "edit" && p["effect"] === "deny"));
+  assert.ok(permissions.some((p) => p["action"] === "question" && p["effect"] === "deny"));
+  assert.equal(permissions.some((p) => p["action"] === "shell" && p["effect"] === "deny"), false);
+  assert.equal(field(callWhere(dirty.calls, (c) => c.path.endsWith("/agent")).body, "agent"), "plan");
 
   const branched = await serveV2(t, { status: [] });
   const branch = await cli(t, branched.baseUrl)("review", "--scope", "branch");
   assert.equal(branch.exitCode, 0, branch.stderr);
   assert.match(branch.stdout, /Target: branch diff against main/);
-  assert.equal(branched.calls.find((c) => c.path.endsWith("/command")).body.text, "main");
+  assert.equal(field(callWhere(branched.calls, (c) => c.path.endsWith("/command")).body, "text"), "main");
 
   const explicit = await serveV2(t);
   const named = await cli(t, explicit.baseUrl)("review", "--base", "develop");
   assert.equal(named.exitCode, 0, named.stderr);
-  assert.equal(explicit.calls.find((c) => c.path.endsWith("/command")).body.text, "develop");
+  assert.equal(field(callWhere(explicit.calls, (c) => c.path.endsWith("/command")).body, "text"), "develop");
   assert.equal(explicit.calls.some((c) => c.path.startsWith("/api/vcs")), false);
 
   const rejected = await serveV2(t);
@@ -260,7 +268,10 @@ test("parallel background tasks in one and in several workspaces all finish, wit
   const run = cli(t, baseUrl);
   const shared = createTmpDir("opencode-shared");
   const other = createTmpDir("opencode-other");
-  t.after(() => { cleanupTmpDir(shared); cleanupTmpDir(other); });
+  t.after(() => {
+    cleanupTmpDir(shared);
+    cleanupTmpDir(other);
+  });
   const targets = [shared, shared, shared, shared, shared, other, other, other];
 
   const [started, reads] = await Promise.all([
@@ -269,11 +280,11 @@ test("parallel background tasks in one and in several workspaces all finish, wit
   ]);
   for (const read of reads) {
     assert.equal(read.exitCode, 0, read.stderr);
-    assert.ok(Array.isArray(JSON.parse(read.stdout).running));
+    assert.ok(Array.isArray(jsonField(read.stdout, "running")));
   }
   const ids = started.map((out) => {
     assert.equal(out.exitCode, 0, out.stderr);
-    return out.stdout.match(/background: (\S+)/)[1];
+    return startedId(out.stdout);
   });
   assert.equal(new Set(ids).size, targets.length, "every task got its own ID");
 
@@ -283,11 +294,11 @@ test("parallel background tasks in one and in several workspaces all finish, wit
     assert.match(out.stdout, new RegExp(`## Job: ${ids[i]}`));
   });
   for (const [i, id] of ids.entries()) {
-    const one = JSON.parse((await run("status", id, "--json")).stdout);
-    assert.equal(one.job.status, "completed", `${id} is recorded as completed`);
-    assert.equal(one.workspaceRoot, path.resolve(targets[i]), `${id} stays in its own workspace`);
+    const one = (await run("status", id, "--json")).stdout;
+    assert.equal(jsonField(one, "job", "status"), "completed", `${id} is recorded as completed`);
+    assert.equal(jsonField(one, "workspaceRoot"), path.resolve(targets[i] ?? ""), `${id} stays in its own workspace`);
   }
-  const prompts = sessionCalls(calls, "/prompt").map((call) => call.body.text).sort();
+  const prompts = sessionCalls(calls, "/prompt").map((call) => String(field(call.body, "text"))).sort();
   assert.deepEqual(prompts, targets.map((_, i) => `Parallel job ${i}`).sort(), "each prompt reached OpenCode once");
 });
 
@@ -296,7 +307,7 @@ test("--resume-job continues one named task's session and refuses unsafe targets
   const run = cli(t, baseUrl);
   const first = await run("task", "First");
   assert.equal(first.exitCode, 0, first.stderr);
-  const firstId = first.stdout.match(/## Job: (\S+)/)[1];
+  const firstId = /## Job: (\S+)/.exec(first.stdout)?.[1] ?? "";
   const created = calls.filter((c) => c.path === "/api/session" && c.method === "POST").length;
 
   const resumed = await run("task", "--resume-job", firstId, "Follow up");
