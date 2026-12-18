@@ -194,10 +194,10 @@ test("an old record with a partial routing and verify still decodes", async () =
   assert.deepEqual(view.verify, { cmd: "t", state: "passed", passed: true, attempts: 0, retries: 0 });
 });
 
-test("the contract doc and the result-handling skill document every key of the schema", () => {
+test("the contract doc and the result-handling status reference document every key of the schema", () => {
   const docs = [
     fs.readFileSync(new URL("../../docs/v3-contract.md", import.meta.url), "utf8"),
-    fs.readFileSync(new URL("../../plugins/opencode/skills/opencode-result-handling/SKILL.md", import.meta.url), "utf8"),
+    fs.readFileSync(new URL("../../plugins/opencode/skills/opencode-result-handling/reference/status-json.md", import.meta.url), "utf8"),
   ];
   for (const text of docs) for (const key of JOB_VIEW_KEYS) assert.ok(text.includes(`\`${key}\``), `${key} is not documented`);
 });
