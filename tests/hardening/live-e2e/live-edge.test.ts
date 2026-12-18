@@ -66,10 +66,15 @@ describe("live E2E: two jobs at once", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS *
     ]);
     const ids = [jobId(expectCode(a, 0)), jobId(expectCode(b, 0))];
     assert.notEqual(ids[0], ids[1]);
+    let isolated = 0;
     for (const id of ids) {
       const done = await sb.run(["wait-and-result", id, "--max-wait", "300"]);
       assert.equal(done.code, 0, done.stdout + done.stderr);
+      if (!/### Isolated Worktree/.test(done.stdout)) continue;
+      isolated += 1;
+      expectCode(await sb.run(["apply", id]), 0);
     }
+    assert.ok(isolated <= 1, "--isolation auto keeps the first writer in place and moves only the other one");
     assert.equal(repoFileExists(sb, "one.txt"), true);
     assert.equal(repoFileExists(sb, "two.txt"), true);
     const status = expectCode(await sb.run(["status", "--status", "finished"]), 0);
