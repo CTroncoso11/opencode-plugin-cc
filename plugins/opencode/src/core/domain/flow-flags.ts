@@ -12,7 +12,7 @@ export const FanoutSplitOptions = defineOptions({
   ...MODEL_AND_LIMITS, "planner-model": Value, "max-tasks": Value, verify: Value, apply: Flag, background: Flag, "dry-run": Flag, "prompt-file": Value, title: Value, json: Flag,
 });
 export const JudgeOptions = defineOptions({
-  weights: Value, rubric: Value, "rubric-model": Value, "no-rubric": Flag, pick: Flag, json: Flag,
+  weights: Value, "max-cost": Value, "max-steps": Value, timeout: Value, rubric: Value, "rubric-model": Value, "no-rubric": Flag, pick: Flag, json: Flag,
 });
 
 export type FlowFlags = OptionsOf<typeof FlowOptions>;

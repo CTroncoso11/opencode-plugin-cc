@@ -10,13 +10,13 @@ import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { FanoutOptions } from "../domain/flags.ts";
 import type { OptionsOf } from "../domain/options.ts";
 import type { ChildSpec } from "../domain/parallel.ts";
+import { MAX_PARALLEL_TASKS } from "../domain/split.ts";
 import { UsageError } from "../errors.ts";
 import { extendedCommandInput, legacy, loadPacks, type ExtendedInput } from "../legacy.ts";
 import {
   applyEntries, checkModels, coordinateParent, followUpParent, parentLayer, resolveBase, saveEntries, startParent, type ParentPlan,
 } from "../parallel.ts";
 
-const MAX_TASKS = 16;
 const ACTIONS: ReadonlySet<string> = new Set(["apply", "discard", "diff"]);
 
 export interface TaskInput {
@@ -78,10 +78,10 @@ export function readTasks(options: Readonly<Record<string, unknown>>): TaskInput
   return checkTasks(tasks);
 }
 
-/** A fanout's task list: 1 to MAX_TASKS tasks, each with a prompt. */
+/** A fanout's task list: 1 to MAX_PARALLEL_TASKS tasks, each with a prompt. */
 export function checkTasks(tasks: TaskInput[]): TaskInput[] {
   if (tasks.length === 0) throw usageError("No tasks. Pass --task <text> (repeatable), --prompt-file <path> or --tasks-file <path>.");
-  if (tasks.length > MAX_TASKS) throw usageError(`At most ${MAX_TASKS} tasks per fanout; got ${tasks.length}.`);
+  if (tasks.length > MAX_PARALLEL_TASKS) throw usageError(`At most ${MAX_PARALLEL_TASKS} tasks per fanout; got ${tasks.length}.`);
   for (const [index, task] of tasks.entries()) {
     if (!task.prompt) throw usageError(`Task ${index + 1} has no prompt.`);
   }

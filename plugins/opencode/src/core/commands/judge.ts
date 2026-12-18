@@ -3,11 +3,12 @@ import { EXIT, type ExitCode } from "../../lib/errors.ts";
 import { findJob } from "../../lib/job-control.ts";
 import { recordField, stringField } from "../../lib/json.ts";
 import { commandInput } from "../cli.ts";
-import { DEFAULT_RUBRIC, parseRubricScores, parseWeights, rankCandidates, type Candidate, type Ranked, type Weights } from "../domain/judge.ts";
+import { CRITERIA, DEFAULT_RUBRIC, parseRubricScores, parseWeights, rankCandidates, type Candidate, type Ranked, type Weights } from "../domain/judge.ts";
 import { JudgeOptions } from "../domain/flow-flags.ts";
 import { rubricPrompt } from "../domain/flow-prompts.ts";
 import type { ParallelEntry } from "../domain/parallel.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
+import { limitFlags } from "../flow-options.ts";
 import { runTask } from "../flow-task.ts";
 import { loadPacks } from "../legacy.ts";
 import { pickCandidate } from "./best-of.ts";
@@ -32,7 +33,7 @@ const asCandidate = (entry: ParallelEntry, rubric: ReadonlyMap<number, { readonl
 });
 
 /** Ask a model to score every candidate's patch; null when it fails or answers badly. */
-const rubricScores = (context: FollowUp, candidates: ReadonlyArray<ParallelEntry>, rubric: string, model: string | undefined) =>
+const rubricScores = (context: FollowUp, candidates: ReadonlyArray<ParallelEntry>, rubric: string, model: string | undefined, limits: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const worktrees = yield* Worktree;
     const patches = yield* Effect.forEach(candidates, (entry) =>
@@ -43,9 +44,9 @@ const rubricScores = (context: FollowUp, candidates: ReadonlyArray<ParallelEntry
       }));
     const first = candidates[0];
     const task = first ? taskOf(context.workspace, first) : context.job.title ?? "";
-    const outcome = yield* runTask({ cwd: context.workspace, prompt: rubricPrompt(task, rubric, patches), agent: "plan", model, title: "judge rubric" });
+    const outcome = yield* runTask({ cwd: context.workspace, prompt: rubricPrompt(task, rubric, patches), agent: "plan", model, title: "judge rubric", flags: limits });
     return outcome.ok ? parseRubricScores(outcome.text) : null;
-  }).pipe(Effect.orElseSucceed(() => null));
+  });
 
 const cell = (value: number | undefined): string => (value === undefined ? "-" : value.toFixed(2));
 
@@ -55,7 +56,8 @@ export function describeRanking(ranked: ReadonlyArray<Ranked>, weights: Weights)
     const tests = item.testsPassed === null ? "no verify" : item.testsPassed ? "pass" : "FAIL";
     return `${index + 1}. candidate ${item.n} (${item.label}): ${item.total.toFixed(2)}  tests ${tests}, ${item.lines} lines changed, rubric ${item.rubric === null ? "-" : `${item.rubric}/10`}`;
   });
-  const used = Object.keys(ranked[0]?.scores ?? {}).map((name) => `${name} ${cell(weights[name as keyof Weights])}`).join(", ");
+  const scores = ranked[0]?.scores ?? {};
+  const used = CRITERIA.filter((name) => name in scores).map((name) => `${name} ${cell(weights[name])}`).join(", ");
   return [...rows, `Weights: ${used}`].join("\n");
 }
 
@@ -71,8 +73,12 @@ export const judge = (argv: ReadonlyArray<string>) =>
     if (candidates.length === 0) return yield* new UsageError({ message: `Job ${context.job.id} has no completed candidate with changes to judge.` });
 
     const useRubric = !options["no-rubric"] && weights.rubric > 0;
-    const rubric = useRubric ? yield* rubricScores(context, candidates, options.rubric ?? DEFAULT_RUBRIC, options["rubric-model"]) : null;
-    if (useRubric && !rubric) yield* Console.error("judge: the rubric model gave no usable scores, so the rubric is left out.");
+    const rubric = useRubric
+      ? yield* rubricScores(context, candidates, options.rubric ?? DEFAULT_RUBRIC, options["rubric-model"], limitFlags(options)).pipe(
+        Effect.catch((error: CompanionFailure) => Console.error(`judge: the rubric job failed (${error._tag}: ${error.message}).`).pipe(Effect.as(null))),
+      )
+      : null;
+    if (useRubric && !rubric) yield* Console.error("judge: the rubric is left out; the rubric model gave no usable scores.");
     const ranked = rankCandidates(candidates.map((entry) => asCandidate(entry, rubric)), weights);
     const [best] = ranked;
     if (!best) return EXIT.FAILED;

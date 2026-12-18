@@ -32,6 +32,7 @@ export interface FlowReport {
 interface Progress {
   plan: string | null;
   buildJobId: string | null;
+  verified: string | null;
   applied: boolean;
 }
 
@@ -64,6 +65,7 @@ const runStep = (flow: FlowFile, step: FlowStep, workspace: string, progress: Pr
           flags: ["--isolate", ...verify, ...limits],
         });
         progress.buildJobId = outcome.jobId;
+        if (outcome.ok && flow.verify) progress.verified = flow.verify;
         return outcome.ok ? passed("built in an isolated worktree", outcome.jobId) : failed(`the build job failed (exit ${outcome.exitCode})`, outcome.jobId);
       }
       case "verify": {
@@ -71,6 +73,7 @@ const runStep = (flow: FlowFile, step: FlowStep, workspace: string, progress: Pr
         const change = yield* host.change(workspace, jobId);
         if (!change) return failed("the build left no worktree to check", jobId);
         const command = step.command ?? flow.verify ?? "";
+        if (command === progress.verified) return passed(`\`${command}\` already passed in the build`, jobId);
         const run = yield* host.verify(command, change.path);
         return run.passed ? passed(`\`${command}\` passed`, jobId) : failed(`\`${command}\` failed: ${lastLine(run.output)}`, jobId);
       }
@@ -98,7 +101,7 @@ const runStep = (flow: FlowFile, step: FlowStep, workspace: string, progress: Pr
 /** Run the steps in order; after a failed step the others are reported as skipped. */
 export const runFlow = (flow: FlowFile, workspace: string): Effect.Effect<FlowReport, CompanionFailure, FlowHost> =>
   Effect.gen(function* () {
-    const progress: Progress = { plan: null, buildJobId: null, applied: false };
+    const progress: Progress = { plan: null, buildJobId: null, verified: null, applied: false };
     const steps: StepOutcome[] = [];
     let stopped = false;
     for (const step of flow.steps) {
@@ -109,7 +112,7 @@ export const runFlow = (flow: FlowFile, workspace: string): Effect.Effect<FlowRe
       }
       const startedAt = yield* Clock.currentTimeMillis;
       const result = yield* runStep(flow, step, workspace, progress).pipe(
-        Effect.catch((error: CompanionFailure) => Effect.succeed(failed(error.message))),
+        Effect.catch((error: CompanionFailure) => Effect.succeed(failed(`${error._tag}: ${error.message}`))),
       );
       steps.push({ step: step.step, model, durationMs: (yield* Clock.currentTimeMillis) - startedAt, ...result });
       stopped = result.status === "failed";

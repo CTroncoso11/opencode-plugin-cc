@@ -1,6 +1,8 @@
 import { Effect, Option, Schema } from "effect";
 import { UsageError } from "../errors.ts";
 
+export const MAX_PARALLEL_TASKS = 16;
+
 export const SplitTask = Schema.Struct({
   title: Schema.optional(Schema.String),
   prompt: Schema.String.pipe(Schema.check(Schema.isMinLength(1))),
@@ -32,7 +34,10 @@ export function jsonBlock(text: string): unknown {
 /** A path as one spelling: forward slashes, no "./", a trailing "/" kept for folders. */
 export const normalizePath = (file: string): string => file.trim().replaceAll("\\", "/").replace(/^(?:\.\/)+/, "").replace(/\/{2,}/g, "/");
 
-const covers = (outer: string, inner: string): boolean => outer === inner || (outer.endsWith("/") && inner.startsWith(outer));
+const covers = (outer: string, inner: string): boolean => outer === inner || inner.startsWith(outer.endsWith("/") ? outer : `${outer}/`);
+
+/** A path that leaves the repository: absolute, a drive path, or with a ".." step. */
+export const escapesRepository = (file: string): boolean => /^(?:\/|[A-Za-z]:)/.test(file) || file.split("/").includes("..");
 
 /** The files, or folders, two tasks both claim. */
 export function overlappingFiles(tasks: ReadonlyArray<SplitTask>): string[] {
@@ -54,6 +59,8 @@ export const parseSplitPlan = (text: string, maxTasks: number): Effect.Effect<Sp
     if (plan.value.tasks.length > maxTasks) {
       return yield* new UsageError({ message: `The plan has ${plan.value.tasks.length} tasks; at most ${maxTasks}.` });
     }
+    const outside = plan.value.tasks.flatMap((task) => task.files.map(normalizePath)).filter(escapesRepository);
+    if (outside.length > 0) return yield* new UsageError({ message: `These paths are outside the repository: ${outside.join(", ")}.` });
     const shared = overlappingFiles(plan.value.tasks);
     if (shared.length > 0) return yield* new UsageError({ message: `These files are in more than one task: ${shared.join(", ")}.` });
     return plan.value;

@@ -1,6 +1,7 @@
 import { Console, Effect, Layer } from "effect";
 import { EXIT, type ExitCode } from "../../lib/errors.ts";
 import { commandInput } from "../cli.ts";
+import { nonTestPaths } from "../domain/tdd.ts";
 import { greenPrompt, redPrompt } from "../domain/flow-prompts.ts";
 import { TddOptions } from "../domain/flow-flags.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
@@ -49,6 +50,8 @@ export const tdd = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compan
     if (!red.ok) return yield* redFailed(`the test-writing job failed (exit ${red.exitCode})`);
     const written = yield* host.change(workspace, red.jobId);
     if (!written?.patch) return yield* redFailed("OpenCode wrote no tests");
+    const production = nonTestPaths(written.patch);
+    if (production.length > 0) return yield* redFailed(`the red phase changed files that are not tests: ${production.join(", ")}`);
     const before = yield* host.verify(verify, written.path);
     if (before.passed) return yield* redFailed("the tests pass before any code exists, so they do not test the new behavior");
 

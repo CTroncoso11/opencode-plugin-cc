@@ -115,7 +115,7 @@ const FLOW = [
   "name: demo", "task: Add a login form", "verify: npm test", "model: p/base", "steps:",
   "  - step: plan", "    budget: { cost: 0.25, steps: 20 }",
   "  - step: implement", "    model: p/big", "    retries: 3", "    budget: { cost: 1.5, timeout: 600 }",
-  "  - step: verify", "  - step: review", "    model: q/other", "    prompt: Look at security.", "  - step: apply", "    keep: true",
+  "  - step: verify", "    command: npm run verify", "  - step: review", "    model: q/other", "    prompt: Look at security.", "  - step: apply", "    keep: true",
 ].join("\n");
 
 const flowFile = (dir: string, text = FLOW): string => {
@@ -134,7 +134,7 @@ describe("flow run", () => {
     assert.match(out.stdout, /^Flow demo: passed/);
     assert.match(out.stdout, /1\. plan \(p\/base\): ok/);
     assert.match(out.stdout, /2\. implement \(p\/big\): ok.*\[task-2\]/);
-    assert.match(out.stdout, /3\. verify \(p\/base\): ok.*`npm test` passed/);
+    assert.match(out.stdout, /3\. verify \(p\/base\): ok.*`npm run verify` passed/);
     assert.match(out.stdout, /5\. apply \(p\/base\): ok/);
     assert.doesNotMatch(out.stdout, /apply task-2 or discard/);
 
@@ -147,7 +147,7 @@ describe("flow run", () => {
     assert.match(build?.input ?? "", /Plan to follow:\n1\. edit a\.ts/);
     assert.ok(review?.args.join(" ").includes("--agent plan --model q/other"));
     assert.match(review?.input ?? "", /Review focus:\nLook at security\.[\s\S]*diff --git a\/a\.ts/);
-    assert.deepEqual(host.verified, ["npm test @ /work/wt"]);
+    assert.deepEqual(host.verified, ["npm run verify @ /work/wt"]);
     assert.deepEqual(host.calls.at(-1), { subcommand: "apply", args: ["task-2", "--keep"], input: undefined });
   });
 
@@ -167,6 +167,14 @@ describe("flow run", () => {
     assert.match(text.stdout, /apply task-2 or discard task-2/);
   });
 
+  it("does not run the verify command again when the build already passed it", async (t) => {
+    const dir = useDirs(t);
+    const host = makeHost({ tasks: [{}, {}, { text: "VERDICT: PASS" }] });
+    const out = await runCommand(flow, ["run", flowFile(dir, FLOW.replace("    command: npm run verify\n", ""))], host);
+    assert.match(out.stdout, /3\. verify.*`npm test` already passed in the build/);
+    assert.deepEqual(host.verified, []);
+  });
+
   it("fails the flow when the build, the verify command or the apply fails", async (t) => {
     const dir = useDirs(t);
     const build = await runCommand(flow, ["run", flowFile(dir)], makeHost({ tasks: [{}, { ok: false }] }));
@@ -174,7 +182,7 @@ describe("flow run", () => {
     assert.match(build.stdout, /3\. verify.*skipped/);
 
     const verify = await runCommand(flow, ["run", flowFile(dir)], makeHost({ verifies: [verifyRun(false, "FAIL a.test.ts\nexpected 1")] }));
-    assert.match(verify.stdout, /3\. verify.*FAILED.*`npm test` failed: expected 1/);
+    assert.match(verify.stdout, /3\. verify.*FAILED.*`npm run verify` failed: expected 1/);
 
     const gone = await runCommand(flow, ["run", flowFile(dir)], makeHost({ change: null }));
     assert.match(gone.stdout, /3\. verify.*the build left no worktree to check/);
@@ -209,7 +217,7 @@ describe("flow run", () => {
     const host = makeHost({});
     const dry = await runCommand(flow, ["run", flowFile(dir), "--dry-run"], host);
     assert.equal(dry.code, EXIT.OK);
-    assert.match(dry.stdout, /Flow demo: 5 steps[\s\S]*2\. implement \(model p\/big, --max-cost 1\.5 --timeout 600\)[\s\S]*3\. verify \(model p\/base\)/);
+    assert.match(dry.stdout, /Flow demo: 5 steps[\s\S]*2\. implement \(model p\/big, --max-cost 1\.5 --timeout 600\)[\s\S]*3\. verify \(model p\/base, command npm run verify\)/);
     const json = await runCommand(flow, ["validate", flowFile(dir), "--json"], host);
     assert.equal((JSON.parse(json.stdout) as { steps: unknown[] }).steps.length, 5);
     assert.equal(host.calls.length, 0);
@@ -223,9 +231,11 @@ describe("flow run", () => {
 
 describe("tdd", () => {
   const VERIFY = ["--verify", "npm test"];
+  const TEST_CHANGE: JobChange = { ...CHANGE, patch: "diff --git a/tests/a.test.ts b/tests/a.test.ts\n+x" };
+  const tddHost = (script: Script) => makeHost({ change: TEST_CHANGE, ...script });
 
   it("needs the tests to fail first, then the code to pass them in the same session", async () => {
-    const host = makeHost({ tasks: [{}, {}], verifies: [verifyRun(false, "1 failing: login()"), verifyRun(true)] });
+    const host = tddHost({ tasks: [{}, {}], verifies: [verifyRun(false, "1 failing: login()"), verifyRun(true)] });
     const out = await runCommand(tdd, [...VERIFY, "--test-model", "t/m", "--model", "c/m", "--max-cost", "1", "Add login"], host);
     assert.equal(out.code, EXIT.OK, out.failure ?? out.stderr);
     assert.match(out.stdout, /^TDD passed: tests failed first and pass now/);
@@ -240,40 +250,49 @@ describe("tdd", () => {
   });
 
   it("applies with --apply and reports the result as JSON", async () => {
-    const host = makeHost({ tasks: [{}, {}], verifies: [verifyRun(false), verifyRun(true)] });
+    const host = tddHost({ tasks: [{}, {}], verifies: [verifyRun(false), verifyRun(true)] });
     const out = await runCommand(tdd, [...VERIFY, "--apply", "--json", "--verify-retries", "4", "x"], host);
     assert.deepEqual(JSON.parse(out.stdout), { ok: true, phase: "done", jobId: "task-2", applied: true, message: "tests failed first and pass now; applied" });
     assert.ok(host.tasks()[1]?.args.includes("4"));
 
-    const bad = makeHost({ tasks: [{}, {}], verifies: [verifyRun(false), verifyRun(true)], apply: result(EXIT.FAILED, "", "conflict in a.ts") });
+    const bad = tddHost({ tasks: [{}, {}], verifies: [verifyRun(false), verifyRun(true)], apply: result(EXIT.FAILED, "", "conflict in a.ts") });
     const refused = await runCommand(tdd, [...VERIFY, "--apply", "x"], bad);
     assert.equal(refused.code, EXIT.FAILED);
     assert.match(refused.stdout, /failed in the green phase: apply failed: conflict in a\.ts/);
   });
 
   it("fails in the red phase when the tests pass at once, are missing or the job fails", async () => {
-    const passing = makeHost({ tasks: [{}], verifies: [verifyRun(true)] });
+    const passing = tddHost({ tasks: [{}], verifies: [verifyRun(true)] });
     const pass = await runCommand(tdd, [...VERIFY, "x"], passing);
     assert.equal(pass.code, EXIT.FAILED);
     assert.match(pass.stdout, /failed in the red phase: the tests pass before any code exists/);
     assert.equal(passing.tasks().length, 1, "no green phase");
 
-    const none = await runCommand(tdd, [...VERIFY, "x"], makeHost({ tasks: [{}], change: null }));
+    const none = await runCommand(tdd, [...VERIFY, "x"], tddHost({ tasks: [{}], change: null }));
     assert.match(none.stdout, /red phase: OpenCode wrote no tests/);
-    const failedJob = await runCommand(tdd, [...VERIFY, "x"], makeHost({ tasks: [{ ok: false }] }));
+    const failedJob = await runCommand(tdd, [...VERIFY, "x"], tddHost({ tasks: [{ ok: false }] }));
     assert.match(failedJob.stdout, /red phase: the test-writing job failed \(exit 1\)/);
   });
 
   it("fails in the green phase when the code job fails or the tests still fail", async () => {
-    const jobFails = await runCommand(tdd, [...VERIFY, "x"], makeHost({ tasks: [{}, { ok: false }], verifies: [verifyRun(false)] }));
+    const jobFails = await runCommand(tdd, [...VERIFY, "x"], tddHost({ tasks: [{}, { ok: false }], verifies: [verifyRun(false)] }));
     assert.match(jobFails.stdout, /green phase: the code job failed/);
-    const stillFailing = await runCommand(tdd, [...VERIFY, "x"], makeHost({ tasks: [{}, {}], verifies: [verifyRun(false), verifyRun(false)] }));
+    const stillFailing = await runCommand(tdd, [...VERIFY, "x"], tddHost({ tasks: [{}, {}], verifies: [verifyRun(false), verifyRun(false)] }));
     assert.equal(stillFailing.code, EXIT.FAILED);
     assert.match(stillFailing.stdout, /green phase: the tests still fail after the code/);
   });
 
+  it("fails in the red phase when OpenCode changed production code", async () => {
+    const stub: JobChange = { ...CHANGE, patch: "diff --git a/tests/a.test.ts b/tests/a.test.ts\n+x\ndiff --git a/src/a.ts b/src/a.ts\n+y" };
+    const host = tddHost({ tasks: [{}], change: stub, verifies: [verifyRun(false)] });
+    const out = await runCommand(tdd, [...VERIFY, "x"], host);
+    assert.equal(out.code, EXIT.FAILED);
+    assert.match(out.stdout, /red phase: the red phase changed files that are not tests: src\/a\.ts/);
+    assert.equal(host.tasks().length, 1, "no green phase");
+  });
+
   it("checks its arguments", async () => {
-    const host = makeHost({});
+    const host = tddHost({});
     assert.match((await runCommand(tdd, ["x"], host)).failure ?? "", /tdd needs --verify/);
     assert.match((await runCommand(tdd, [...VERIFY], host)).failure ?? "", /No task text/);
     assert.match((await runCommand(tdd, [...VERIFY, "--verify-retries", "0", "x"], host)).failure ?? "", /--verify-retries must be a whole number/);

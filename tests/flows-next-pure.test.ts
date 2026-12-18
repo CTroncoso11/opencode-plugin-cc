@@ -9,6 +9,7 @@ import { fanoutTasks } from "../plugins/opencode/src/core/commands/fanout-split.
 import { describePlan } from "../plugins/opencode/src/core/commands/flow.ts";
 import { describeRanking, judgeable } from "../plugins/opencode/src/core/commands/judge.ts";
 import { DEFAULT_WEIGHTS, parseRubricScores, parseWeights, rankCandidates, type Candidate } from "../plugins/opencode/src/core/domain/judge.ts";
+import { nonTestPaths } from "../plugins/opencode/src/core/domain/tdd.ts";
 import { jsonBlock, normalizePath, overlappingFiles, parseSplitPlan } from "../plugins/opencode/src/core/domain/split.ts";
 import { implementPrompt, reviewPrompt, scopedPrompt } from "../plugins/opencode/src/core/domain/flow-prompts.ts";
 import type { ParallelEntry } from "../plugins/opencode/src/core/domain/parallel.ts";
@@ -119,6 +120,14 @@ describe("split plans", () => {
     assert.deepEqual(overlappingFiles([task(["src/"]), task(["src/deep/a.ts"])]), ["src/deep/a.ts"]);
     assert.deepEqual(overlappingFiles([task(["src/a.ts"]), task(["src/"])]), ["src/a.ts"]);
     assert.deepEqual(overlappingFiles([task(["a"]), task(["b"]), task(["a"])]), ["a"]);
+    assert.deepEqual(overlappingFiles([task(["src"]), task(["src/a.ts"])]), ["src/a.ts"]);
+    assert.deepEqual(overlappingFiles([task(["src"]), task(["srcs/a.ts"])]), []);
+  });
+
+  it("refuses paths outside the repository", async () => {
+    for (const file of ["../a.ts", "src/../../a.ts", "/etc/a", "C:/a.ts"]) {
+      assert.match(await failureMessage(parseSplitPlan(JSON.stringify({ tasks: [{ prompt: "x", files: [file] }] }), 4)), /outside the repository/);
+    }
   });
 
   it("reads JSON from a fence or from the text around it", () => {
@@ -141,6 +150,13 @@ describe("split plans", () => {
 });
 
 const cand = (n: number, fields: Partial<Candidate> = {}): Candidate => ({ n, label: `m${n}`, testsPassed: null, lines: 10, rubric: null, ...fields });
+
+describe("tdd red phase", () => {
+  it("names the changed files that are not tests", () => {
+    const patch = ["a/tests/x.test.ts", "a/src/x.ts", "a/src/y.spec.ts", "a/pkg/test_z.py"].map((file) => `diff --git ${file} b/${file.slice(2)}\n+x`).join("\n");
+    assert.deepEqual(nonTestPaths(patch), ["src/x.ts"]);
+  });
+});
 
 describe("judge scoring", () => {
   it("parses weights over the defaults and refuses bad ones", async () => {
@@ -168,6 +184,14 @@ describe("judge scoring", () => {
     assert.equal(ranked[0]?.scores.tests, 1);
     assert.ok((ranked[0]?.total ?? 0) <= 1);
     assert.match(describeRanking(ranked, DEFAULT_WEIGHTS), /1\. candidate 3 \(m3\)[\s\S]*tests FAIL[\s\S]*Weights: tests 5\.00, size 2\.00, rubric 3\.00/);
+  });
+
+  it("ranks a failing candidate below a passing one whatever its rubric", () => {
+    const ranked = rankCandidates([
+      cand(1, { testsPassed: false, lines: 1, rubric: 10 }),
+      cand(2, { testsPassed: true, lines: 100, rubric: 0 }),
+    ], DEFAULT_WEIGHTS);
+    assert.deepEqual(ranked.map((item) => item.n), [2, 1]);
   });
 
   it("drops a criterion no candidate has a value for, and breaks ties by size then number", () => {

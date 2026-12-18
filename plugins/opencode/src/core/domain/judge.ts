@@ -58,7 +58,8 @@ export function parseRubricScores(text: string): ReadonlyMap<number, { readonly 
 /**
  * Rank candidates. A criterion counts only when it has a weight and some
  * candidate has a value for it; a candidate without a value scores 0 there.
- * Ties go to the smaller diff, then the lower number.
+ * A candidate whose tests failed ranks below every other; ties go to the
+ * smaller diff, then the lower number.
  */
 export function rankCandidates(candidates: ReadonlyArray<Candidate>, weights: Weights): Ranked[] {
   const lines = candidates.map((candidate) => candidate.lines);
@@ -79,5 +80,5 @@ export function rankCandidates(candidates: ReadonlyArray<Candidate>, weights: We
     };
     const total = totalWeight === 0 ? 0 : active.reduce((sum, criterion) => sum + weights[criterion] * scores[criterion], 0) / totalWeight;
     return { ...candidate, scores: Object.fromEntries(active.map((criterion) => [criterion, scores[criterion]])), total };
-  }).sort((a, b) => b.total - a.total || a.lines - b.lines || a.n - b.n);
+  }).sort((a, b) => Number(a.testsPassed === false) - Number(b.testsPassed === false) || b.total - a.total || a.lines - b.lines || a.n - b.n);
 }

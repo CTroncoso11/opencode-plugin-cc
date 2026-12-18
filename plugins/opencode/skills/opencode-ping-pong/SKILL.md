@@ -33,13 +33,13 @@ Wait with the loop of the `opencode:opencode-runtime` skill: `wait-and-result <j
 
 ## Each round: check and review
 
-1. Verify: run the verify command yourself in the worktree. Find it with `git -C "<repo>" worktree list --porcelain` (the entry on `refs/heads/opencode/<job-id>`). Or read `verify` in the build report.
+1. Verify: run the verify command yourself in the worktree. Find it with `git -C "<repo>" worktree list --porcelain` (the entry on `refs/heads/opencode/<job-id>`). Run it as `sh -c 'cd "<worktree>" && <cmd>'`: the command allows only `sh` and `git`, so a bare `npm test` or `cd` would stop to ask the user. Or read `verify` in the build report.
 2. Diff: `git -C "<worktree>" status --short` and `git -C "<worktree>" diff <base>`, where `<base>` is `git -C "<repo>" merge-base HEAD opencode/<job-id>`. Read new untracked files too.
 3. Review as Claude, against the plan and the acceptance criteria. Look for bugs, missing requirements, broken edge cases, unrelated changes. Ignore style.
 4. Decide:
    - Pass: verify passed and nothing blocks. Stop the loop.
    - Fail and rounds are left: write `<scratchpad>/pp-fix-<n+1>.md` with only the blocking findings (file, line, what is wrong, what to do) and the failing verify output. Do not restate the whole plan. Do not fix them yourself. Next round.
-   - Fail on the last round, or the same finding comes back twice in a row: stop; do not spend more rounds.
+   - Fail on the last round, or the same finding comes back twice in a row: stop (keep `<scratchpad>/pp-findings.md` with one `file: problem` line per finding of each round, and compare the new round with the last one); do not spend more rounds.
 
 ## Final report
 
