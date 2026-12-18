@@ -55,13 +55,14 @@ A file in the repository, `.opencode/team.json` (or the path in
   to the team's value: there the team wins. A path may be a whole key
   (`approvalRules`) or a dotted path (`budgets.weeklyUSD`). Lists and values
   replace; objects merge key by key.
-- A team file may set only: `defaultModel`, `escalate`, `budgets`, `limits`,
-  `protectedPaths`, `gate`, `reportMode`, `crossReview`, `estimate`, `routing`,
-  `verify`, `stall`, `checkpoints`, `approvalRules`. Other keys (notifications,
-  billing, pricing, recipes, profiles) are ignored and reported: a cloned
-  repository must not change them.
-- A broken file (bad JSON, wrong types) is ignored and reported by
-  `policy show`. A value of the wrong type reads as the default.
+- A team file may set only: `budgets`, `limits`, `protectedPaths`,
+  `reportMode`, `estimate`, `verify`, `stall`, `checkpoints`, `approvalRules`.
+  Other keys (notifications, billing, pricing, recipes, profiles, and every
+  setting that picks a model or provider: `defaultModel`, `routing`,
+  `crossReview`, `escalate`, `gate`) are ignored and reported: a cloned
+  repository must not change them or redirect code to other models.
+- A broken file (bad JSON, wrong types) is ignored, reported by
+  `policy show` and warned once on stderr. A value of the wrong type reads as the default.
 - `getConfig(workspace)` applies it, so every command, hook and the API see the
   merged settings. Without a workspace there is no team layer.
 - `policy show` lists the file, the enforced paths, the paths where the user's

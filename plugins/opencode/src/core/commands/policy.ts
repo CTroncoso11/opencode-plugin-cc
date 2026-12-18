@@ -69,7 +69,8 @@ const check = (workspace: string, files: ReadonlyArray<string>, asJson: boolean)
     });
     if (asJson) yield* json({ results });
     else {
-      yield* Effect.forEach(results, (result) => Console.log(`${result.path}: ${result.decision}${result.rule ? "" : " (no rule)"}`), { discard: true });
+      yield* Effect.forEach(results, (result) => Console.log(`${result.path}: ${result.decision}${result.rule ? "" : " (no rule: the session default applies)"}`), { discard: true });
+      yield* Console.log("Rules cover the edit permission only; shell edits (sed -i, redirects) are not checked.");
     }
     return EXIT.OK;
   });

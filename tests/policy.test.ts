@@ -204,6 +204,21 @@ describe("team file", () => {
     assert.deepEqual(getConfig(workspace).notifications, getConfig().notifications);
   });
 
+  it("does not let a team file choose models or providers", () => {
+    writeTeam({ settings: { defaultModel: "x/y", routing: {}, crossReview: {}, escalate: {}, gate: {}, budgets: { weeklyUSD: 7 } }, enforce: ["defaultModel", "constructor"] });
+    const layer = readTeamLayer(workspace);
+    assert.deepEqual(layer?.settings, { budgets: { weeklyUSD: 7 } });
+    assert.deepEqual(layer?.enforce, []);
+    assert.equal(layer?.problems.length, 7);
+  });
+
+  it("rereads the file when it changes", () => {
+    writeTeam({ settings: { reportMode: "summary" } });
+    assert.equal(getConfig(workspace).reportMode, "summary");
+    writeTeam({ settings: { reportMode: "full", budgets: { weeklyUSD: 1 } } });
+    assert.equal(getConfig(workspace).budgets.weeklyUSD, 1);
+  });
+
   it("reads a broken file as no settings with a problem", () => {
     for (const text of ["{", "[]", "{\"settings\":[]}", "{\"enforce\":\"x\"}"]) {
       writeTeam(text);
@@ -277,7 +292,7 @@ describe("policy command and approval hook", () => {
     assert.equal(records(jsonField((await run.exec({ cwd: repo }, "policy", "show", "--json")).stdout, "approvalRules")).length, 3);
 
     const checked = await run.exec({ cwd: repo }, "policy", "check", "migrations/1.sql", "infra/a.tf", "src/a.ts");
-    assert.equal(checked.stdout.trim(), "migrations/1.sql: ask\ninfra/a.tf: deny\nsrc/a.ts: allow (no rule)");
+    assert.equal(checked.stdout.trim(), "migrations/1.sql: ask\ninfra/a.tf: deny\nsrc/a.ts: allow (no rule: the session default applies)\nRules cover the edit permission only; shell edits (sed -i, redirects) are not checked.");
     assert.equal((await run.exec({ cwd: repo }, "policy", "check")).exitCode, 3);
     assert.equal((await run.exec({ cwd: repo }, "policy", "nope")).exitCode, 3);
 

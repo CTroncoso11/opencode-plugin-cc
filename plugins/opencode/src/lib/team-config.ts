@@ -3,6 +3,10 @@
 // override it, except for the paths it lists in `enforce`: there the team wins.
 // Only the settings a team may set are read; the rest (webhooks, billing keys,
 // prices) stays with the user, as a cloned repository must not change them.
+// Settings that choose which model or provider receives the code (defaultModel,
+// routing, crossReview, escalate, gate) are not allowed either: that is data egress.
+// parseTeamFile checks the shape by hand: importing the Schema here would add
+// Effect to the cold start of every hook, as getConfig reads this file.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -12,8 +16,7 @@ import { isRecord, isStringArray, type JsonRecord } from "./json.ts";
 export const DEFAULT_TEAM_FILE = ".opencode/team.json";
 
 export const TEAM_SETTING_KEYS: ReadonlyArray<string> = [
-  "defaultModel", "escalate", "budgets", "limits", "protectedPaths", "gate", "reportMode", "crossReview",
-  "estimate", "routing", "verify", "stall", "checkpoints", "approvalRules",
+  "budgets", "limits", "protectedPaths", "reportMode", "estimate", "verify", "stall", "checkpoints", "approvalRules",
 ];
 
 export interface TeamLayer {
@@ -29,7 +32,7 @@ export const teamFilePath = (workspace: string, configFile?: string): string =>
 
 
 function valueAt(source: JsonRecord, parts: ReadonlyArray<string>): unknown {
-  return parts.reduce<unknown>((current, part) => (isRecord(current) ? current[part] : undefined), source);
+  return parts.reduce<unknown>((current, part) => (isRecord(current) && Object.hasOwn(current, part) ? current[part] : undefined), source);
 }
 
 /** A copy of `target` with the value at `parts` replaced. */
@@ -60,12 +63,26 @@ function parseTeamFile(text: string): TeamFile | string {
  */
 export function readTeamLayer(workspace: string, configFile?: string): TeamLayer | null {
   const file = teamFilePath(workspace, configFile);
+  let stamp: string;
   let text: string;
   try {
+    const stat = fs.statSync(file, { bigint: true });
+    stamp = `${stat.mtimeNs}:${stat.size}`;
+    const cached = layerCache.get(file);
+    if (cached?.stamp === stamp) return cached.layer;
     text = fs.readFileSync(file, "utf8");
   } catch {
+    layerCache.delete(file);
     return null;
   }
+  const layer = buildLayer(file, text);
+  layerCache.set(file, { stamp, layer });
+  return layer;
+}
+
+const layerCache = new Map<string, { readonly stamp: string; readonly layer: TeamLayer }>();
+
+function buildLayer(file: string, text: string): TeamLayer {
   const parsed = parseTeamFile(text);
   if (typeof parsed === "string") return { file, settings: {}, enforce: [], problems: [`${file} ${parsed}`] };
   const problems: string[] = [];

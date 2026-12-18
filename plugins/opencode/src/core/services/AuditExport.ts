@@ -10,7 +10,7 @@ import { messageOf, StateError, UsageError } from "../errors.ts";
 /** Signed exports of the audit log: read the lines, sign them in a hash chain, check a bundle offline. */
 export class AuditExport extends Context.Service<AuditExport, {
   /** The raw audit lines of a workspace (or of every workspace), oldest first. */
-  readonly entries: (filter: AuditFilter) => Effect.Effect<ReadonlyArray<JsonRecord>>;
+  readonly entries: (filter: AuditFilter) => Effect.Effect<ReadonlyArray<JsonRecord>, StateError>;
   /** Chain and sign lines; the key is `keyFile`, else the plugin's own key (made on first use). */
   readonly sign: (entries: ReadonlyArray<JsonRecord>, meta: BundleMeta, keyFile?: string) => Effect.Effect<AuditBundle, UsageError | StateError>;
   /** Check a bundle; with `publicKeyFile` it must be signed by that key. */
@@ -22,10 +22,16 @@ export class AuditExport extends Context.Service<AuditExport, {
 const readText = (file: string) =>
   Effect.try({ try: () => fs.readFileSync(file, "utf8"), catch: (error) => new UsageError({ message: `Cannot read ${file}: ${messageOf(error)}` }) });
 
+const byTime = (a: JsonRecord, b: JsonRecord): number =>
+  Date.parse(String(a["ts"])) - Date.parse(String(b["ts"])) || JSON.stringify(a).localeCompare(JSON.stringify(b));
+
 const decodeBundle = Schema.decodeUnknownEffect(AuditBundle);
 
 export const AuditExportLive = Layer.succeed(AuditExport, {
-  entries: (filter) => Effect.sync(() => readAudit(filter).toSorted((a, b) => Date.parse(a.ts) - Date.parse(b.ts))),
+  entries: (filter) => Effect.try({
+    try: () => readAudit(filter).toSorted(byTime),
+    catch: (error) => new StateError({ message: `Cannot read the audit log: ${messageOf(error)}`, cause: error }),
+  }),
   sign: (entries, meta, keyFile) => Effect.try({
     try: () => signBundle(entries, meta, loadSigningKey(keyFile)),
     catch: (error) => (keyFile ? new UsageError({ message: messageOf(error) }) : new StateError({ message: `Cannot use the audit signing key: ${messageOf(error)}`, cause: error })),

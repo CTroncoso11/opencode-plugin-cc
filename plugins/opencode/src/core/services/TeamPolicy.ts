@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect";
-import { getScopeConfig, invalidSettings } from "../../lib/config.ts";
+import { getScopeConfig, invalidSettings, teamConfigFile } from "../../lib/config.ts";
 import { recordOf } from "../../lib/json.ts";
 import { overriddenByTeam, readTeamLayer, teamFilePath } from "../../lib/team-config.ts";
 import type { TeamState } from "../domain/policy.ts";
@@ -13,8 +13,7 @@ export const TeamPolicyLive = Layer.succeed(TeamPolicy, {
   load: (workspace) => Effect.sync(() => {
     const global = recordOf(getScopeConfig("global"));
     const own = recordOf(getScopeConfig(workspace));
-    const configFile = recordOf(own["team"])["configFile"] ?? recordOf(global["team"])["configFile"];
-    const configured = typeof configFile === "string" ? configFile : undefined;
+    const configured = teamConfigFile({ ...global, ...own });
     const layer = readTeamLayer(workspace, configured);
     if (!layer) return { file: teamFilePath(workspace, configured), found: false, settings: {}, enforce: [], overridden: [], problems: [] };
     return {
