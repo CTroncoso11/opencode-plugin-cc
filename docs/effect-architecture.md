@@ -42,6 +42,7 @@ plugins/opencode/src/core/
   legacy.ts            calls into src/lib: legacy, legacyPromise, loadPacks, extendedCommandInput
   cli.ts               commandInput(): parse argv with a spec from domain/flags.ts, resolve workspace
   task-runner.ts       one task run: trackedJob, prompt, hooks, watchdogs
+  budget-watch.ts      daily and per-job budget enforced during a run (review and task)
   job-wait.ts          job poller, runJobs, awaitJobReport
   parallel.ts          fanout, best-of and queue coordination
   time.ts, fs.ts       Clock-based time helpers; atomic JSON writes with Schedule retries
@@ -124,11 +125,12 @@ a tag without an exit code does not compile.
 | Exit | Meaning | Tags |
 | ---: | --- | --- |
 | 0 | ok | - |
-| 1 | failed | `CommandFailedError`, `OpenCodeError`, `StateError`, `GitError`, `LockTimeoutError`, `BudgetExceededError`, `TimeoutExceededError`, `SizeExceededError`, `WorktreeConflictError`, `VerifyFailedError`, `PermissionNeededError` |
+| 1 | failed | `CommandFailedError`, `OpenCodeError`, `StateError`, `GitError`, `LockTimeoutError`, `TimeoutExceededError`, `SizeExceededError`, `WorktreeConflictError`, `VerifyFailedError`, `PermissionNeededError` |
 | 2 | job still running | `JobRunningError` |
 | 3 | usage error | `UsageError` |
 | 4 | job not found or ambiguous | `NotFoundError` |
 | 5 | job waiting for input | `JobWaitingError` |
+| 6 | stopped by the budget | `BudgetExceededError` |
 
 - A command that reports on its own (for example `status <ref> --json`, which
   prints `{ "error": "not_found" }`) succeeds with the exit code as its value:
@@ -166,6 +168,22 @@ calls `runCoreCommand` through a dynamic `import("../core/main.ts")`, so
 load the extension packs; a command that needs them loads them itself
 (`loadPacks`). A new subcommand is one entry in `CORE_COMMANDS`
 (`src/core/main.ts`) and one name in `COMMANDS`.
+
+### Budget during a run
+
+`withBudgetWatch` (`src/core/budget-watch.ts`) races a prompt or a server
+command against a fiber that reads the session's usage (`OpenCode.sessionUsage`)
+whenever the event stream (`OpenCode.sessionActivity`) shows activity, and on a
+`Stream.tick` every `OPENCODE_WATCHDOG_INTERVAL_MS` (10 s) when the stream is
+down or silent. `limitBreaches` and `dailyBudget` (`src/lib/limits.ts`)
+decide: the per-job cost and steps, and today's audited spend plus the running
+cost against `budgets.dailyUSD`. On a breach the fiber aborts the session,
+keeps the text the session wrote (the job's data file), stores `stopReason`
+and the usage, and fails with `BudgetExceededError`; the race interrupts the
+run. The job ends `failed` with a `budget:` stop reason (shown as
+"failed (stopped: budget)") and `printJobReport` exits 6. A session that
+cannot be aborted is logged and the run still ends. When today's spend has
+already reached the budget, the run does not start.
 
 ### Task runs
 

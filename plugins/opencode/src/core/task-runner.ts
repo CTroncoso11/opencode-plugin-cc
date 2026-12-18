@@ -1,8 +1,8 @@
 // Runs one task job to the end, for a foreground task and for the detached
 // worker. An admitted prompt is a scoped resource: when the run fails or is
 // interrupted (Ctrl-C, SIGTERM, a hook's abort), its release interrupts the
-// OpenCode session. A hook's abort (budget, size and timeout watchdogs)
-// interrupts the prompt by winning a race against it.
+// OpenCode session. A hook's abort (size and timeout watchdogs) and the budget watch
+// interrupt the prompt by winning a race against it.
 
 import { Cause, Clock, Deferred, Effect, Layer, Option, Schema } from "effect";
 import { messageOf } from "../lib/errors.ts";
@@ -15,6 +15,7 @@ import {
   announceFinished, cancelledBeforeFinish, completeJobIn, failTrackedJob, recordOutcome, startTrackedJob, summaryOf,
   type JobLog, type RunOutcome, type TrackedResult,
 } from "../lib/tracked-jobs.ts";
+import { planBudget, withBudgetWatch } from "./budget-watch.ts";
 import { JobRequest } from "./domain/job.ts";
 import {
   attempt, attemptPromise, BudgetExceededError, CommandFailedError, commandFailed, defectsAsFailures, legacyErrorOf, legacyErrorOfFailure, SizeExceededError, TimeoutExceededError, type CompanionFailure,
@@ -122,7 +123,7 @@ const sessionOf = (client: CompanionClient, jobId: string, request: TaskRequest,
   });
 
 /** Send the prompt; a hook's abort interrupts it, and the admitted prompt's release interrupts the session. */
-const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.Deferred<never, CompanionFailure>, log: JobLog) =>
+const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.Deferred<never, CompanionFailure>, log: JobLog, sinceMs: number) =>
   Effect.gen(function* () {
     yield* Effect.tryPromise({ try: () => runJobHooks("onBeforePrompt", ctx), catch: (error) => commandFailed(markBeforePrompt(error)) });
     yield* attempt(() => log.report("investigating", "Sending task to OpenCode..."));
@@ -138,7 +139,9 @@ const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.D
       timeoutMs: ctx.timeoutMs,
       onProgress: watched ? (snapshot) => runJobHooks("onProgress", ctx, snapshot) : undefined,
     });
-    return yield* prompt.pipe(Effect.raceFirst(Deferred.await(aborted)));
+    const plan = yield* planBudget(ctx.workspace, ctx.options.flags ?? {});
+    const budgeted = withBudgetWatch({ workspace: ctx.workspace, jobId: ctx.job.id, client, sessionId: ctx.sessionId, plan, sinceMs, log: ctx.log }, prompt);
+    return yield* budgeted.pipe(Effect.raceFirst(Deferred.await(aborted)));
   }).pipe(Effect.mapError(classify));
 
 /** The body of a task job: connect, snapshot, session, hooks, prompt, outcome. */
@@ -169,7 +172,7 @@ const taskBody = (workspace: string, jobId: string, request: TaskRequest, log: J
       }),
     };
 
-    const response = yield* promptRun(ctx, client, aborted, log).pipe(
+    const response = yield* promptRun(ctx, client, aborted, log, sinceMs).pipe(
       Effect.tapError((failure) => recordFailure(workspace, jobId, started, failure)),
     );
     yield* attempt(() => log.report("finalizing", "Collecting results..."));

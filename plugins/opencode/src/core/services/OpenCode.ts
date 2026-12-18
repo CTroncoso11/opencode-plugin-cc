@@ -1,13 +1,16 @@
-import { Context, Effect, Exit, Layer, Option, Schema } from "effect";
+import { Context, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
 import { fetchBackgroundJobs } from "../../lib/progress.ts";
 import { getSessionLastActivity } from "../../lib/auto-heal.ts";
 import { errorText } from "../../lib/errors.ts";
+import { eventSessionId, WAKE_TYPES } from "../../lib/session-events.ts";
+import { sessionMessages, usageForSession } from "../../lib/usage.ts";
 import {
-  connect, discoverServer, formatModel, isServerRunning, listModelsSettled, MODEL_TYPES, serverVersion, validateModel,
+  connect, discoverServer, extractResponseText, formatModel, isServerRunning, listModelsSettled, MODEL_TYPES, serverVersion, validateModel,
   type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage,
 } from "../../lib/opencode-server.ts";
 import { lenientDecoder } from "../domain/decode.ts";
 import { Activity } from "../domain/job.ts";
+import type { Usage } from "../domain/usage.ts";
 import { ModelEntryFields, type ModelCatalog, type ModelEntry } from "../domain/models.ts";
 import { BackgroundJob } from "../domain/progress.ts";
 import { fromLegacy, OpenCodeError, type CompanionFailure } from "../errors.ts";
@@ -54,6 +57,14 @@ export class OpenCode extends Context.Service<OpenCode, {
    * session is idle. An interruption interrupts the session before the effect ends.
    */
   readonly command: (client: CompanionClient, sessionId: string, name: string, text: string, options: PromptOptions) => Effect.Effect<SessionMessage, OpenCodeError>;
+  /** What the session has used since `sinceMs` (0: the whole session). */
+  readonly sessionUsage: (client: CompanionClient, sessionId: string, sinceMs: number) => Effect.Effect<Usage, OpenCodeError>;
+  /** One value per event that shows the session did something; ends or fails when the event stream drops, and is empty without a stream. */
+  readonly sessionActivity: (client: CompanionClient, sessionId: string) => Stream.Stream<void, OpenCodeError>;
+  /** Interrupt a session on the server. */
+  readonly abortSession: (client: CompanionClient, sessionId: string) => Effect.Effect<void, OpenCodeError>;
+  /** The text of the last assistant message since `sinceMs`; empty when there is none or it cannot be read. */
+  readonly partialOutput: (client: CompanionClient, sessionId: string, sinceMs: number) => Effect.Effect<string>;
 }>()("opencode/OpenCode") {}
 
 export interface SessionInput {
@@ -102,6 +113,15 @@ const command = (client: CompanionClient, sessionId: string, name: string, text:
 
 const client = (directory: string, options: { readonly start?: boolean } = {}) =>
   Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });
+
+const sessionActivity = (connected: CompanionClient, sessionId: string): Stream.Stream<void, OpenCodeError> => {
+  const subscribe = connected.subscribeEvents?.bind(connected);
+  if (!subscribe) return Stream.empty;
+  return Stream.fromAsyncIterable(subscribe({ types: [...WAKE_TYPES] }), toOpenCodeError).pipe(
+    Stream.filter((event) => eventSessionId(event) === sessionId),
+    Stream.map(() => undefined),
+  );
+};
 
 const models = (directory: string, { all }: { readonly all: boolean }) =>
   Effect.gen(function* () {
@@ -158,4 +178,13 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
     request(() => connected.createSession({ title, readOnly, allowShell, allowSubagent })).pipe(Effect.map((session) => session.id)),
   prompt,
   command,
+  sessionUsage: (connected, sessionId, sinceMs) => request(() => usageForSession(connected, sessionId, sinceMs)),
+  sessionActivity,
+  abortSession: (connected, sessionId) => request(() => connected.abortSession(sessionId).then(() => undefined)),
+  partialOutput: (connected, sessionId, sinceMs) =>
+    Effect.promise(async () => {
+      const messages = await sessionMessages(connected, sessionId, sinceMs).catch(() => []);
+      const last = messages.findLast((message) => message.type === "assistant");
+      return last && "content" in last ? extractResponseText(last) : "";
+    }),
 });

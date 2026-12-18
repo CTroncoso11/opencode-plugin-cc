@@ -166,3 +166,6 @@ export function describeLimits(limits: Limits | null | undefined): string | null
   ].filter((part) => typeof part === "string");
   return parts.length > 0 ? parts.join(" · ") : null;
 }
+
+/** How often a running session's usage is read when no event wakes the watch; OPENCODE_WATCHDOG_INTERVAL_MS overrides it. */
+export const watchIntervalMs = (): number => Number(process.env["OPENCODE_WATCHDOG_INTERVAL_MS"] ?? 10_000);

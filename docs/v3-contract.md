@@ -75,7 +75,7 @@ when its subcommand runs.
   prints one line: `opencode-companion <name>: <message>`.
 - `commandName()` (`src/lib/cli.ts`) returns the running subcommand's name.
 - `printJobReport(workspace, jobId)` prints the standard report and returns
-  the exit code (0 completed, 5 waiting for input, 1 failed or cancelled).
+  the exit code (0 completed, 5 waiting for input, 6 stopped by the budget, 1 failed or cancelled).
 - `schema.listOptions` are repeatable: `--file a --file b` gives
   `options.file = ["a", "b"]`. `schema.validators` is an optional list of
   `(options, positional, workspace) => void` functions that may throw

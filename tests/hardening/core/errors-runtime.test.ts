@@ -26,7 +26,7 @@ const failures: ReadonlyArray<readonly [CompanionFailure, number]> = [
   [new StateError({ message: "s" }), EXIT.FAILED],
   [new GitError({ message: "g" }), EXIT.FAILED],
   [new LockTimeoutError({ message: "l", path: "/p" }), EXIT.FAILED],
-  [new BudgetExceededError({ message: "b" }), EXIT.FAILED],
+  [new BudgetExceededError({ message: "b" }), EXIT.BUDGET],
   [new SizeExceededError({ message: "z" }), EXIT.FAILED],
   [new TimeoutExceededError({ message: "t" }), EXIT.FAILED],
   [new WorktreeConflictError({ message: "x", conflicts: ["a"] }), EXIT.FAILED],

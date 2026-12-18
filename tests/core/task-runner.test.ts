@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { afterEach, test, type TestContext } from "node:test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -11,7 +12,8 @@ import { cancel } from "../../plugins/opencode/src/core/job-cancel.ts";
 import { findJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import { listJobHooks, registerJobHook, unregisterJobHook, type JobContext } from "../../plugins/opencode/src/lib/job-hooks.ts";
 import { createJobRecord } from "../../plugins/opencode/src/lib/tracked-jobs.ts";
-import { upsertJob } from "../../plugins/opencode/src/lib/state.ts";
+import { jobDataPath, upsertJob } from "../../plugins/opencode/src/lib/state.ts";
+import { emptyUsage } from "../../plugins/opencode/src/lib/usage.ts";
 
 afterEach(() => {
   for (const hook of listJobHooks()) unregisterJobHook(hook.id);
@@ -108,4 +110,29 @@ test("cancel leaves a pid alone that no longer runs the companion", async (t) =>
   const cancelled = await Effect.runPromise(cancel(workspace, stored).pipe(Effect.provide(layer)));
   assert.deepEqual(cancelled, [job.id]);
   assert.deepEqual(recorder.killed, []);
+});
+
+test("a task that crosses --max-cost mid-run is aborted, fails with a budget stop reason and is audited", async (t) => {
+  const spent = { ...emptyUsage(), costUSD: 0.9, steps: 2 };
+  const { workspace, job, started, state, layer, recorder } = await setup(t, { usages: [emptyUsage(), spent], partialOutput: "half done" });
+  const request = { ...REQUEST, flags: { "max-cost": "0.5" } };
+
+  const exit = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(Effect.exit(runTask(workspace, job.id, request)));
+    yield* Deferred.await(started);
+    for (let step = 0; step < 6 && fiber.pollUnsafe() === undefined; step++) yield* TestClock.adjust("10 seconds");
+    return yield* Fiber.join(fiber);
+  }).pipe(Effect.provide([layer, TestClock.layer()])));
+
+  assert.ok(Exit.isFailure(exit));
+  const failure = Cause.findErrorOption(exit.cause);
+  assert.equal(Option.isSome(failure) ? failure.value._tag : null, "BudgetExceededError");
+  assert.equal(state.interrupted, true);
+  assert.deepEqual(recorder.aborted, [recorder.prompts[0]?.sessionId]);
+  const stored = findJob(workspace, job.id);
+  assert.equal(stored?.status, "failed");
+  assert.match(String(stored?.errorMessage), /^budget: job cost \$0\.90 passed the limit of \$0\.50/);
+  assert.match(String(recorder.upserts.find((entry) => entry.job["stopReason"])?.job["stopReason"]), /^budget: job cost \$0\.90 passed the limit of \$0\.50/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(jobDataPath(workspace, job.id), "utf8")), { rendered: "half done", summary: "half done" });
+  assert.deepEqual(recorder.audited, [job.id]);
 });

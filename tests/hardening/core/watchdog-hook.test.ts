@@ -88,28 +88,6 @@ test("the timeout is checked on every progress poll and aborts exactly once", as
   assert.match(String(findJob(workspace, ctx.job.id)?.["stopReason"]), /^timeout:/);
 });
 
-test("a spent daily budget aborts before the prompt is sent", async (t) => {
-  const { ctx, aborts, workspace } = harness(t, {});
-  setConfigValue("global", "budgets.dailyUSD", 0.5);
-  appendAudit(workspace, { id: "task-old", completedAt: new Date().toISOString(), usage: { costUSD: 2, steps: 1 } });
-  await assert.rejects(runJobHooks("onBeforePrompt", ctx), JobAbortError);
-  assert.match(aborts[0]?.stopReason ?? "", /^budget: today's spend/);
-});
-
-test("usage over --max-steps aborts a running session", async (t) => {
-  const server = await serveV2(t, { active: true, messages: [0, 1, 2].map((n) => ({
-    id: `msg_${n}`, type: "assistant", time: { created: Date.now() }, cost: 0, tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
-    model: { providerID: "vendor", id: "requested" }, content: [{ type: "text", text: "step" }],
-  })) });
-  const { ctx, aborts, workspace } = harness(t, { "max-steps": "2" }, { baseUrl: server.baseUrl });
-  const client = createClient(server.baseUrl, { headers: server.headers, directory: "/workspace" });
-  const live = createJobContext({ job: ctx.job, workspace, client, sessionId: server.sessionID, options: ctx.options, onAbort: (error) => void aborts.push(error) });
-  await runJobHooks("onBeforePrompt", live);
-  await sleep(30);
-  await assert.rejects(runJobHooks("onProgress", live, PROGRESS), JobAbortError);
-  assert.match(aborts[0]?.stopReason ?? "", /^budget: 3 steps passed the limit of 2/);
-});
-
 test("after a run, passed limits are noted as warnings on the job, and a failed run is left alone", async (t) => {
   const { ctx, logs, workspace } = harness(t, { "max-files": "1", "max-cost": "0.01" });
   await runJobHooks("onBeforePrompt", ctx);

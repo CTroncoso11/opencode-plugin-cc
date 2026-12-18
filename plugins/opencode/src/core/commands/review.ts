@@ -3,7 +3,6 @@
 // --adversarial a second model challenges the first review.
 
 import { Effect, Layer, Option } from "effect";
-import { dailyBudget } from "../../lib/limits.ts";
 import { routeModel } from "../../lib/model-routing.ts";
 import { usageForSession } from "../../lib/usage.ts";
 import { readPrompt } from "../../lib/args.ts";
@@ -20,6 +19,7 @@ import {
 } from "../../lib/review.ts";
 import { upsertJobIn } from "../../lib/state.ts";
 import { createJobRecord, recordOutcome, type JobLog, type RunOutcome } from "../../lib/tracked-jobs.ts";
+import { planBudget, withBudgetWatch } from "../budget-watch.ts";
 import { ReviewOptions, type ReviewFlags } from "../domain/flags.ts";
 import type { AdversarialRecord, AdversarialResult, AdversaryChoice, ReviewRecord, ReviewTarget } from "../domain/review.ts";
 import { emptyUsage, usageOrNull } from "../domain/usage.ts";
@@ -172,11 +172,11 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
     }
     if (key && !settings.useCache) yield* run.saveReview({ cache: { hit: false, bypassed: true } });
 
-    const { reason } = yield* attempt(() => dailyBudget(workspace));
-    if (reason) {
-      yield* upsert({ stopReason: reason });
-      yield* note(`[stopped] ${reason}`);
-      return yield* new BudgetExceededError({ message: reason });
+    const plan = yield* planBudget(workspace, {});
+    if (plan.reason) {
+      yield* upsert({ stopReason: plan.reason });
+      yield* note(`[stopped] ${plan.reason}`);
+      return yield* new BudgetExceededError({ message: plan.reason });
     }
 
     const before = Option.getOrNull(yield* (yield* Git).snapshot(workspace));
@@ -188,7 +188,8 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
       ({ client: run.client, sessionId, response, before, request: { agentName: REVIEW_AGENT, model: modelName } });
 
     yield* report("reviewing", usesNativeReview(target, focus) ? "Running OpenCode /review..." : "Running the focused review...");
-    const response = yield* firstReview(run, sessionId, target).pipe(
+    const watched = { workspace, jobId, client: run.client, sessionId, plan, sinceMs: 0, log: log.log };
+    const response = yield* withBudgetWatch(watched, firstReview(run, sessionId, target)).pipe(
       Effect.onError(() => Effect.promise(() => recordOutcome(workspace, jobId, outcome(null)).catch(() => undefined))),
     );
     yield* report("finalizing", "Processing review output...");

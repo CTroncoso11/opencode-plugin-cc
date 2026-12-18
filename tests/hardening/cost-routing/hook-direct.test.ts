@@ -127,29 +127,6 @@ describe("the cost-limits hook called directly", () => {
     assert.deepEqual([aborts, logs], [[], []]);
   });
 
-  it("logs and skips a check that cannot read the session, then keeps watching", async (t) => {
-    dataDir(t);
-    useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: "0" });
-    const { ctx, aborts, logs, updates } = await context(t, { flags: { "max-cost": "0.1" }, failMessages: true });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onProgress?.(ctx, snapshot);
-    await hook().onProgress?.(ctx, snapshot);
-    assert.deepEqual(aborts, []);
-    assert.deepEqual(logs, ["[watchdog] check skipped: messages offline", "[watchdog] check skipped: messages offline"]);
-    assert.deepEqual(updates, [{ limits: { maxCostUSD: 0.1 } }]);
-  });
-
-  it("aborts with the first breached limit and saves the usage it saw", async (t) => {
-    dataDir(t);
-    useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: "0" });
-    const { ctx, aborts, updates } = await context(t, { flags: { "max-cost": "0.1", "max-steps": "1" }, cost: 0.5 });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onProgress?.(ctx, snapshot);
-    assert.deepEqual(aborts, ["budget: job cost $0.50 passed the limit of $0.10"]);
-    assert.equal(updates.length, 2);
-    assert.equal(updates.at(-1)?.usage?.costUSD, 0.5);
-  });
-
   it("aborts on the timeout before it reads any usage", async (t) => {
     dataDir(t);
     useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: "0" });
@@ -169,19 +146,6 @@ describe("the cost-limits hook called directly", () => {
     await hook().onBeforePrompt?.(ctx);
     await hook().onProgress?.(ctx, snapshot);
     assert.deepEqual([aborts, logs], [[], []]);
-  });
-
-  it("aborts before the prompt when today's spend already reached the daily budget", async (t) => {
-    dataDir(t);
-    setConfigValue(GLOBAL_SCOPE, "budgets.dailyUSD", 1);
-    const { ctx, aborts } = await context(t, { flags: { timeout: "1m" } });
-    upsertJob(ctx.workspace, { id: ctx.job.id, status: "completed", completedAt: new Date().toISOString(), usage: usage(2, 1) });
-    const { recordAudit } = await import("../../../plugins/opencode/src/lib/audit.ts");
-    recordAudit(ctx.workspace, ctx.job.id);
-    await hook().onBeforePrompt?.(ctx);
-    assert.equal(aborts.length, 1);
-    assert.match(aborts[0] ?? "", /already reached the daily budget of \$1\.00/);
-    assert.equal(ctx.timeoutMs, undefined);
   });
 
   it("does not look at a failed run, or at a run it did not see start", async (t) => {
@@ -233,21 +197,4 @@ describe("the cost-limits hook called directly", () => {
     assert.deepEqual(updates.at(-1), { limitWarnings: ["size: 2 files changed, more than the limit of 1", "size: 9 lines changed, more than the limit of 5"] });
   });
 
-  it("counts a resumed session only from the moment the run started", async (t) => {
-    dataDir(t);
-    useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: "0" });
-    const { ctx, aborts } = await context(t, { flags: { "max-cost": "0.1" }, resume: "ses_old", cost: 50, created: 1 });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onProgress?.(ctx, snapshot);
-    assert.deepEqual(aborts, []);
-  });
-
-  it("counts a new session whole", async (t) => {
-    dataDir(t);
-    useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: "0" });
-    const { ctx, aborts } = await context(t, { flags: { "max-cost": "0.1" }, cost: 50, created: 1 });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onProgress?.(ctx, snapshot);
-    assert.equal(aborts.length, 1);
-  });
 });

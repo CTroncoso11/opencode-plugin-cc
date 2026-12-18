@@ -3,11 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { createGitRepo, createTmpDir } from "../helpers.mjs";
 import { field, storedJobs, useDataDir } from "../support.ts";
 import { serveV2 } from "../v2-fixture.mjs";
 import { makeWorld, type World } from "./fakes.ts";
 import { review } from "../../plugins/opencode/src/core/commands/review.ts";
+import { GLOBAL_SCOPE, setConfigValue } from "../../plugins/opencode/src/lib/config.ts";
+import { EXIT } from "../../plugins/opencode/src/lib/errors.ts";
+import { emptyUsage } from "../../plugins/opencode/src/lib/usage.ts";
 import { StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
 
 const SERVER_ENV = ["OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME", "OPENCODE_SETTLE_TIMEOUT_MS"] as const;
@@ -112,4 +116,29 @@ test("a defect in the review body fails the job and still prints its report", as
   const [job] = storedJobs(repo);
   assert.equal(job?.["status"], "failed");
   assert.equal(job?.["errorMessage"], "review exploded");
+});
+
+test("a review that crosses its per-job budget mid-run is aborted, exits 6 and keeps its spend", async (t) => {
+  const started = Deferred.makeUnsafe<void>();
+  const command = () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+  const spent = { ...emptyUsage(), costUSD: 0.9, steps: 2 };
+  const { repo, layer, recorder } = await setup(t, {
+    command, usages: [emptyUsage(), spent], partialOutput: "- a finding so far",
+  });
+  setConfigValue(GLOBAL_SCOPE, "budgets.perJobUSD", 0.5);
+  fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
+
+  const code = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(runReview(["--cwd", repo, "--no-cache"]));
+    yield* Deferred.await(started);
+    for (let step = 0; step < 6 && fiber.pollUnsafe() === undefined; step++) yield* TestClock.adjust("10 seconds");
+    return yield* Fiber.join(fiber);
+  }).pipe(Effect.provide([layer, TestClock.layer()])));
+
+  assert.equal(code, EXIT.BUDGET);
+  const [job] = storedJobs(repo);
+  assert.equal(job?.["status"], "failed");
+  assert.match(String(job?.["stopReason"]), /^budget: job cost \$0\.90 passed the limit of \$0\.50/);
+  assert.deepEqual(recorder.aborted, ["session-1"]);
+  assert.deepEqual(recorder.audited, [job?.id]);
 });

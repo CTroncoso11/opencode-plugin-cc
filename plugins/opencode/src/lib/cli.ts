@@ -7,7 +7,7 @@ import { commandName, setCommandName } from "./command-name.ts";
 import { CompanionError, EXIT, oneLine, type ExitCode } from "./errors.ts";
 import { readJson } from "./fs.ts";
 import { enrichJob, findJob, locateJob, type StoredJob } from "./job-control.ts";
-import { jobReferenceMiss } from "./jobs.ts";
+import { jobReferenceMiss, watchdogStopKind } from "./jobs.ts";
 import { isRecord, stringField } from "./json.ts";
 import { connect, parseModel, validateAgent, validateModel, type ConnectedClient } from "./opencode-server.ts";
 import { jobDataPath } from "./state.ts";
@@ -50,7 +50,7 @@ export async function connectChecked(workspace: string, model: string | undefine
 
 /**
  * Print the terminal report for a finished job. Returns 0 when the job
- * completed, 5 when it waits for input, 1 when it failed or was cancelled.
+ * completed, 5 when it waits for input, 6 when the budget stopped it, 1 when it failed or was cancelled.
  */
 export function printJobReport(workspace: string, jobId: string): ExitCode {
   const job = findJob(workspace, jobId);
@@ -64,7 +64,7 @@ export function printJobReport(workspace: string, jobId: string): ExitCode {
     return EXIT.WAITING;
   }
   console.error(`opencode-companion ${commandName()}: job ${jobId} ${status}: ${oneLine(stringField(job, "errorMessage") ?? "no details")}`);
-  return EXIT.FAILED;
+  return status === "failed" && watchdogStopKind(job["stopReason"]) === "budget" ? EXIT.BUDGET : EXIT.FAILED;
 }
 
 export interface LocatedJob {
