@@ -9,8 +9,8 @@ It continues [armedi/opencode-plugin-cc](https://github.com/armedi/opencode-plug
 with safe prompt passing on Windows, `--cwd` and `--prompt-file`, job lookup by ID,
 model defaults and validation, a Bun-or-Node launcher and cross-platform tests.
 
-It targets **OpenCode V2** and is tested against **2.2.5** (client
-`@opencode/client` 2.2.6) on Windows (Git Bash), with simulated macOS and Linux
+It targets **OpenCode V2** and is tested against **2.6.3** (client
+`@opencode/client` 2.6.3) on Windows (Git Bash), with simulated macOS and Linux
 tests. V1 is not supported; use tasict's project for V1.
 
 > **Tribute:** Inspired by [codex-plugin-cc](https://github.com/openai/codex-plugin-cc)
@@ -20,6 +20,31 @@ tests. V1 is not supported; use tasict's project for V1.
 This is a **Claude Code plugin**, not a native OpenCode plugin. It uses the
 released `@opencode/client` V2 API to connect to OpenCode's background service.
 Do not add it to OpenCode's `plugins` configuration.
+
+## What's new in 3.0
+
+- **Cost control**: per-task limits (`--max-cost`, `--max-steps`,
+  `--max-files`, `--max-lines`, `--timeout`), a daily budget, a usage block in
+  every report and `/opencode:cost`.
+- **Model routing**: profiles, per-command models, `--escalate` to a stronger
+  model on failure, `/opencode:models` and `/opencode:config`.
+- **Less Claude context**: `--summary` reports, `run` (start and wait in one
+  call), and a status-bar line (`statusline`).
+- **Reviews**: `--focus`, `--scope staged`, `--adversarial`, a review cache and
+  a cheaper stop gate that skips unchanged trees.
+- **Safety**: `--isolate` in a git worktree with `apply`/`discard`, `undo`,
+  protected paths, and secret checks before a prompt is sent.
+- **UX**: `--title`, `--recipe`, `--file`, `--notify`, `followup`,
+  `status --all` and `prune`.
+- **Interactive jobs**: background jobs pass OpenCode questions and permission
+  requests to `/opencode:answer` (exit code 5 while they wait).
+- **Flows**: `--plan-first`/`approve`, `--verify` with retries,
+  `/opencode:ship-task`, cross-review, `sync-rules`, and parallel work with
+  `fanout`, `best-of` and `queue`.
+- **CI**: tests on Node 22 and 24, and a weekly check against the latest
+  OpenCode client.
+
+See [CHANGELOG.md](CHANGELOG.md) for every new flag and subcommand.
 
 ## Requirements
 
