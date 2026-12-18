@@ -50,6 +50,10 @@ const MCP_LAUNCHER = "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh";
 const MCP_TOOLS = ["task", "wait", "status", "result", "cancel", "changes", "review", "cost"];
 /** Source maps stay out of the release tree and zip; they ship as their own asset. */
 const isSourceMap = (/** @type {string} */ file) => file.endsWith(".map");
+const SOURCE_MAP_COMMENT = /^\/\/# sourceMappingURL=.*\r?\n?/gm;
+/** A bundle without its `//# sourceMappingURL=` comment: the maps are not in the release, so debuggers must not look for them. */
+const withoutMapComment = (/** @type {string} */ file, /** @type {Buffer} */ data) =>
+  /\.m?js$/.test(file) ? Buffer.from(data.toString("utf8").replace(SOURCE_MAP_COMMENT, "")) : data;
 const OUT_MARKER = ".opencode-release-dry-run";
 const BUILTINS = new Set(builtinModules);
 
@@ -131,7 +135,7 @@ function releaseEntries() {
   const dist = path.join(ROOT, PLUGIN_PREFIX, "dist");
   if (!fs.existsSync(dist)) throw new Error(`${dist} is missing. Run "npm run build" first.`);
   for (const name of listFiles(dist).filter((file) => !isSourceMap(file))) {
-    entries.push({ name: `${PLUGIN_PREFIX}dist/${name}`, mode: 0o644, data: fs.readFileSync(path.join(dist, name)) });
+    entries.push({ name: `${PLUGIN_PREFIX}dist/${name}`, mode: 0o644, data: withoutMapComment(name, fs.readFileSync(path.join(dist, name))) });
   }
   entries.push({ name: ".gitattributes", mode: 0o644, data: Buffer.from("* -text\n") });
   return entries.sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -145,7 +149,7 @@ function sourceMapEntries() {
   const dist = path.join(ROOT, PLUGIN_PREFIX, "dist");
   return listFiles(dist)
     .filter(isSourceMap)
-    .map((name) => ({ name: `dist/${name}`, mode: 0o644, data: fs.readFileSync(path.join(dist, name)) }));
+    .map((name) => ({ name: `${PLUGIN_PREFIX}dist/${name}`, mode: 0o644, data: fs.readFileSync(path.join(dist, name)) }));
 }
 
 /**

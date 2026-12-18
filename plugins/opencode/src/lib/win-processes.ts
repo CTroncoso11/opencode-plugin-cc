@@ -2,7 +2,7 @@
 // about half a second before its WMI query runs; the Windows Script Host
 // (cscript, JScript) runs the same WMI query in about half the time. When
 // cscript is missing or blocked by policy, PowerShell is the fallback.
-// Promise-based on purpose: lib/process.ts and the hooks call it.
+// Synchronous on purpose: lib/process.ts and the hooks call it.
 
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -49,14 +49,18 @@ const defaultRunner: QueryRunner = (command, args, timeoutMs) => {
 export function wshScriptPath(dir = os.tmpdir()): string | null {
   const hash = crypto.createHash("sha256").update(WSH_SCRIPT).digest("hex").slice(0, 12);
   const file = path.join(dir, `opencode-companion-wmi-${hash}.js`);
-  if (fs.existsSync(file)) return file;
+  try {
+    if (fs.readFileSync(file, "utf8") === WSH_SCRIPT) return file;
+  } catch {
+    // Missing or unreadable: written below.
+  }
   try {
     const temp = temporaryPath(file);
     fs.writeFileSync(temp, WSH_SCRIPT);
     fs.renameSync(temp, file);
     return file;
   } catch {
-    return fs.existsSync(file) ? file : null;
+    return null;
   }
 }
 

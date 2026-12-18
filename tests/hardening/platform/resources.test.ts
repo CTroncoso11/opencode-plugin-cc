@@ -16,7 +16,7 @@ import { SettingsLive } from "../../../plugins/opencode/src/core/services/Settin
 import { StateStoreWithLock } from "../../../plugins/opencode/src/core/services/StateStore.ts";
 import { WorkspaceOnGit } from "../../../plugins/opencode/src/core/services/Workspace.ts";
 import { stepEventStream } from "../../../plugins/opencode/src/core/step-events.ts";
-import { auditLogPath } from "../../../plugins/opencode/src/lib/audit.ts";
+import { appendAudit, auditLogPath } from "../../../plugins/opencode/src/lib/audit.ts";
 import { appendLogLine, logMaxBytes, rotatedLogPath, rotateLog } from "../../../plugins/opencode/src/lib/log-rotation.ts";
 import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
 import { jobLogPath, stateRoot, upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
@@ -40,6 +40,30 @@ test("a job log rotates at its cap into one .1 file and keeps appending", (t) =>
   assert.equal(rotateLog(path.join(dir, "missing.log"), 1), false);
   assert.equal(logMaxBytes({ OPENCODE_COMPANION_LOG_MAX_BYTES: "2048" }), 2048);
   assert.equal(logMaxBytes({ OPENCODE_COMPANION_LOG_MAX_BYTES: "-1" }), 8 * 1024 * 1024);
+});
+
+test("rotation skips while another process rotates, and the audit append runs under the audit lock", async (t) => {
+  const dir = createTmpDir("opencode-log-lock");
+  useDataDir(t, createTmpDir("opencode-audit-lock"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "task-1.log");
+  fs.writeFileSync(file, "x".repeat(200));
+  fs.writeFileSync(`${file}.rotate.lock`, String(process.pid));
+  assert.equal(rotateLog(file, 100), false);
+  assert.equal(fs.existsSync(rotatedLogPath(file)), false);
+  fs.rmSync(`${file}.rotate.lock`);
+  assert.equal(rotateLog(file, 100), true);
+  assert.equal(fs.existsSync(`${file}.rotate.lock`), false);
+
+  const workspace = createTmpDir("opencode-audit-lock-ws");
+  const lock = `${auditLogPath(workspace)}.lock`;
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, String(process.pid));
+  const stale = new Date(Date.now() - 60_000);
+  fs.utimesSync(lock, stale, stale);
+  assert.equal(appendAudit(workspace, { id: "late", status: "completed" }), true);
+  assert.equal(fs.existsSync(lock), false);
+  assert.match(fs.readFileSync(auditLogPath(workspace), "utf8"), /late/);
 });
 
 test("the audit log keeps the retention days, at least 92, and lines without a time", () => {
@@ -82,7 +106,7 @@ test("orphan cleanup after a kill: a lock of a dead holder and a worktree no job
   const now = Date.now() + ORPHAN_WORKTREE_GRACE_MS + 1_000;
   assert.deepEqual(await Effect.runPromise(orphanWorktrees(repo, Date.now())), []);
   assert.deepEqual(await Effect.runPromise(orphanWorktrees(repo, now)), [orphan.path]);
-  assert.equal(await Effect.runPromise(sweepStaleLocks(repo, true)), 0);
+  assert.equal(await Effect.runPromise(sweepStaleLocks(repo, true)), 1);
 
   const report = await Effect.runPromise(pruneResources(repo, { days: 0, dryRun: false, now }));
   assert.deepEqual(report, { auditRemoved: 0, orphanWorktrees: [orphan.path], staleLocks: 1 });

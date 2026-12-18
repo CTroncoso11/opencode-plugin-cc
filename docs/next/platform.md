@@ -81,7 +81,16 @@ folder. PowerShell stays the fallback when cscript is missing or blocked.
   - removes lock files of dead or hung holders.
   The report adds `auditRemoved`, `orphanWorktrees` and `staleLocks` per
   workspace when they are not zero or empty (`core/resources.ts`, called by `JobPrunerLive`). Workers that died
-  are settled by `heal` and by `status`, as before.
+  are settled by `heal` and by `status`, as before; `prune` does not look for
+  worker processes (a job with no record has no pid on record). The age of a
+  worktree is its folder mtime, set again when a pooled slot is claimed. A
+  dry run counts stale locks without removing them.
+- Log rotation takes a `<log>.rotate.lock`, so two processes never rotate at
+  once; lines written between the copy and the truncate can still be lost.
+  Audit appends and the audit prune share `audit.jsonl.lock`.
+- With `OPENCODE_COMPANION_WARM=1`, a missing daemon is started at most once a
+  minute (a marker in the temp folder, so the status line writes nothing to the
+  data folder).
 - Tests: 10k fake step events through the tracker with bounded state and heap;
   `statusline` exits with an empty event loop (no open handle), reads no
   server and writes nothing to the data folder.

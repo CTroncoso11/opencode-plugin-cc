@@ -44,6 +44,12 @@ function isStale(holder: LockHolder): boolean {
   return holder.ageMs > STALE_DEAD_HOLDER_MS && holder.pid !== null && !isProcessAlive(holder.pid);
 }
 
+/** Whether the lock file exists and its holder is dead or hung; nothing is changed. */
+export function isStaleLock(lockPath: string): boolean {
+  const holder = inspectLock(lockPath);
+  return holder !== null && isStale(holder);
+}
+
 /**
  * Remove a stale lock. Breakers take a second lock first and check the lock
  * again inside it, so a waiter that judged the old lock stale never removes

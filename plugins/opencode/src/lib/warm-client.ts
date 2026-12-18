@@ -25,6 +25,7 @@ const CONNECT_TIMEOUT_MS = 150;
 const REPLY_TIMEOUT_MS = 3_000;
 const STDIN_WAIT_MS = 300;
 const MAX_SOCKET_PATH = 100;
+export const DAEMON_START_BACKOFF_MS = 60_000;
 
 export const warmEnabled = (name: string, env: NodeJS.ProcessEnv = process.env): boolean =>
   env[WARM_ENV] === "1" && WARM_COMMANDS.includes(name);
@@ -162,6 +163,28 @@ export function startWarmDaemon(): void {
   spawnOrphan(process.execPath, entryArgs("opencode-companion.mjs", ["daemon", "serve"]), { cwd: os.homedir() }).catch(() => undefined);
 }
 
+/** The marker of the last start attempt, in the temp folder: a status line never writes to the data folder. */
+export function daemonStartMarker(root: string = dataRoot()): string {
+  const hash = crypto.createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 16);
+  return path.join(os.tmpdir(), `opencode-companion-warm-${hash}.start`);
+}
+
+/** Start the daemon unless an attempt was made within the backoff, so a daemon that cannot start is not respawned by every call; whether it started. */
+export function startWarmDaemonBackoff(marker = daemonStartMarker(), start: () => void = startWarmDaemon, now = Date.now()): boolean {
+  try {
+    if (now - fs.statSync(marker).mtimeMs < DAEMON_START_BACKOFF_MS) return false;
+  } catch {
+    // No marker: the daemon was never started from here.
+  }
+  try {
+    fs.writeFileSync(marker, String(now));
+  } catch {
+    return false;
+  }
+  start();
+  return true;
+}
+
 /** How a warm call ends: printed output with its exit code, or the cold path (with the input already read, if any). */
 export type WarmOutcome =
   | { readonly kind: "done"; readonly exitCode: ExitCode }
@@ -201,7 +224,7 @@ export async function warmOrCold(name: string, argv: ReadonlyArray<string>, cold
 export async function runWarm(name: string, argv: ReadonlyArray<string>, socket = warmSocketPath()): Promise<WarmOutcome> {
   const client = await connectWarm(socket);
   if (!client) {
-    startWarmDaemon();
+    startWarmDaemonBackoff();
     return { kind: "cold" };
   }
   const input = await readStdinJson();

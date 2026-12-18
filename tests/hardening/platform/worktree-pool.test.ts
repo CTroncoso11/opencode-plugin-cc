@@ -102,9 +102,12 @@ test("moveWorktree keeps git's admin entry in step and falls back to git for a f
   const to = path.join(repo, "..", `${path.basename(repo)}-to`);
   t.after(() => fs.rmSync(to, { recursive: true, force: true }));
   await git(repo, "worktree", "add", "-q", "--detach", from, "HEAD");
+  const old = new Date(Date.now() - 3_600_000);
+  fs.utimesSync(from, old, old);
   assert.equal(await moveWorktree(repo, from, to), true);
   assert.equal(await git(to, "status", "--porcelain"), "");
   assert.match(await git(repo, "worktree", "list", "--porcelain"), new RegExp(path.basename(to)));
+  assert.ok(Date.now() - fs.statSync(to).mtimeMs < 60_000);
   assert.equal(await moveWorktree(repo, path.join(repo, "nothing-here"), to), false);
   await git(repo, "worktree", "remove", "--force", to);
 });

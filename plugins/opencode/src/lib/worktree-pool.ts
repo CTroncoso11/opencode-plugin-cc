@@ -166,6 +166,16 @@ export async function clearPool(repo: string): Promise<number> {
 
 const toGitPath = (file: string): string => path.resolve(file).split(path.sep).join("/");
 
+/** Make the folder's mtime the move time: a claimed slot keeps its old creation time otherwise, and prune reads it as the age of the job's worktree. */
+function touchFolder(folder: string): void {
+  try {
+    const now = new Date();
+    fs.utimesSync(folder, now, now);
+  } catch {
+    // The old time only makes the worktree look older to prune.
+  }
+}
+
 /**
  * Move a worktree folder the way `git worktree move` does, without starting
  * git: rename the folder, then point its admin entry at the new place. A
@@ -182,6 +192,7 @@ export async function moveWorktree(repo: string, from: string, to: string): Prom
       fs.renameSync(to, from);
       throw error;
     }
+    touchFolder(to);
     return true;
   } catch {
     return fs.existsSync(from) && await git(repo, ["worktree", "move", from, to]);

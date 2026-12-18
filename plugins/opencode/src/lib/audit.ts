@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AuditEntry, AuditFilter } from "../core/domain/audit.ts";
 import type { TokenTotals } from "../core/domain/usage.ts";
+import { withFileLock } from "./file-lock.ts";
 import { appendLine } from "./fs.ts";
 import { isRecord, isStringArray, numberOrNull, stringOrNull, type JsonRecord } from "./json.ts";
 import { startOfDay } from "./local-day.ts";
@@ -62,7 +63,9 @@ export function auditEntry(job: Readonly<JsonRecord>): AuditEntry {
  */
 export function appendAudit(workspace: string, record: Readonly<JsonRecord>): boolean {
   try {
-    appendLine(auditLogPath(workspace), JSON.stringify(auditEntry({ id: null, workspace, ...record })));
+    const file = auditLogPath(workspace);
+    const line = JSON.stringify(auditEntry({ id: null, workspace, ...record }));
+    withFileLock(`${file}.lock`, () => appendLine(file, line));
     return true;
   } catch {
     return false;

@@ -1,12 +1,14 @@
 // Resource hygiene that runs with `prune`: the audit log keeps a bounded
 // history, and what a killed process leaves behind (job worktrees whose job
-// record is gone, lock files of dead holders) is removed.
+// record is gone, lock files of dead holders) is removed. Worker processes
+// are not found here: a worker whose job record is gone has no pid on record,
+// and the workers of recorded jobs are settled by heal and status.
 
 import fs from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { auditLogPath } from "../lib/audit.ts";
-import { releaseLock, tryAcquireLock } from "../lib/file-lock.ts";
+import { isStaleLock, releaseLock, tryAcquireLock } from "../lib/file-lock.ts";
 import { isRecord } from "../lib/json.ts";
 import { loadState, stateRoot } from "../lib/state.ts";
 import { discardJobWorktree } from "../lib/worktree.ts";
@@ -17,7 +19,7 @@ import { lockFile } from "./services/FileLock.ts";
 
 /** The audit log keeps at least this many days: monthly budgets and quarterly reports read it. */
 export const AUDIT_KEEP_DAYS = 92;
-/** A worktree folder younger than this may belong to a job whose record is not written yet. */
+/** A worktree folder claimed or created more recently than this may belong to a job whose record is not written yet. */
 export const ORPHAN_WORKTREE_GRACE_MS = 15 * 60_000;
 
 export interface ResourceReport {
@@ -107,15 +109,19 @@ const LOCK_FOLDERS = ["", "jobs", "pool"];
 /** Lock files of dead or hung holders in the workspace's state folder, removed unless it is a dry run; how many. */
 export const sweepStaleLocks = (workspace: string, dryRun: boolean): Effect.Effect<number> =>
   Effect.sync(() => {
-    if (dryRun) return 0;
     const root = stateRoot(workspace);
     let removed = 0;
     for (const folder of LOCK_FOLDERS) {
       for (const entry of listDir(path.join(root, folder))) {
         if (!entry.isFile() || !entry.name.endsWith(".lock")) continue;
-        const attempt = tryAcquireLock(path.join(root, folder, entry.name));
+        const lock = path.join(root, folder, entry.name);
+        if (dryRun) {
+          if (isStaleLock(lock)) removed += 1;
+          continue;
+        }
+        const attempt = tryAcquireLock(lock);
         if (attempt.kind === "retry") removed += 1;
-        if (attempt.kind === "acquired") releaseLock(path.join(root, folder, entry.name));
+        if (attempt.kind === "acquired") releaseLock(lock);
       }
     }
     return removed;

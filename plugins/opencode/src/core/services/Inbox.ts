@@ -3,7 +3,7 @@ import { readPendingInput, sendReply, type InboxReply } from "../../lib/inbox.ts
 import { applyInboxChange, inboxLogLine } from "../../lib/inbox-state.ts";
 import type { InboxItem } from "../domain/inbox.ts";
 import type { LockTimeoutError, OpenCodeError, StateError } from "../errors.ts";
-import { appendFileLine } from "../fs.ts";
+import { appendLogFileLine } from "../fs.ts";
 import { nowIso } from "../time.ts";
 import { OpenCode, OpenCodeLive, request, toPlainOpenCodeError } from "./OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "./StateStore.ts";
@@ -50,7 +50,7 @@ export const InboxLive = Layer.effect(Inbox, Effect.gen(function* () {
         });
         const message = change?.message;
         if (!message) return false;
-        yield* appendFileLine(yield* store.jobLogPath(workspace, jobId), inboxLogLine(now, message));
+        yield* appendLogFileLine(yield* store.jobLogPath(workspace, jobId), inboxLogLine(now, message));
         return true;
       }),
   };

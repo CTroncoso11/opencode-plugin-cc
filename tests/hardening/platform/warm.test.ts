@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ import {
   cachedWorkspace, idleWatch, parseRequest, runWarmRequest, serveWarm, WarmBusyError, type WarmStop, type WorkspaceCache,
 } from "../../../plugins/opencode/src/core/warm.ts";
 import {
-  connectWarm, exchange, parseReply, pingWarm, stopWarm, warmEnabled, warmOrCold, warmSocketPath, warmVersion, type WarmReply, type WarmRequest,
+  DAEMON_START_BACKOFF_MS, daemonStartMarker, startWarmDaemonBackoff, connectWarm, exchange, parseReply, pingWarm, stopWarm, warmEnabled, warmOrCold, warmSocketPath, warmVersion, type WarmReply, type WarmRequest,
 } from "../../../plugins/opencode/src/lib/warm-client.ts";
 import { createTmpDir } from "../../helpers.mjs";
 import { jsonField, useDataDir, waitFor } from "../../support.ts";
@@ -125,6 +126,20 @@ test("an idle warm server exits by itself", async (t) => {
   const server = startServer(t, socket, "v1", Duration.millis(200));
   await waitFor("the idle server to exit", () => server.stop === "idle", 10_000);
   assert.equal(await pingWarm(socket), null);
+});
+
+test("a daemon that cannot start is retried only after the backoff", (t) => {
+  const marker = path.join(createTmpDir("opencode-warm-marker"), "m.start");
+  t.after(() => fs.rmSync(path.dirname(marker), { recursive: true, force: true }));
+  let starts = 0;
+  const start = () => {
+    starts += 1;
+  };
+  assert.equal(startWarmDaemonBackoff(marker, start), true);
+  assert.equal(startWarmDaemonBackoff(marker, start), false);
+  assert.equal(startWarmDaemonBackoff(marker, start, Date.now() + DAEMON_START_BACKOFF_MS + 1_000), true);
+  assert.equal(starts, 2);
+  assert.ok(daemonStartMarker("a").startsWith(os.tmpdir()));
 });
 
 test("without the opt-in, or for a command the warm process does not run, the call runs cold", async (t) => {

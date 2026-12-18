@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { processCommandLine } from "../../../plugins/opencode/src/lib/process.ts";
@@ -53,6 +54,9 @@ test("the WSH script is written once per content", (t) => {
   assert.ok(first);
   assert.equal(wshScriptPath(dir), first);
   assert.equal(wshScriptPath(`${dir}/missing/deeper`), null);
+  fs.writeFileSync(first, "WScript.Echo('planted');");
+  assert.equal(wshScriptPath(dir), first);
+  assert.doesNotMatch(fs.readFileSync(first, "utf8"), /planted/);
 });
 
 test("on Windows the live table holds this process and its command line", { skip: process.platform !== "win32" }, () => {
