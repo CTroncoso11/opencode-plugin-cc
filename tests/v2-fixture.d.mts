@@ -35,7 +35,8 @@ export interface V2Options {
   /** Whether the session is busy; a function gets the number of prompts so far. */
   readonly active?: boolean | ((prompts: number) => boolean);
   readonly stall?: boolean;
-  readonly text?: string;
+  /** The final answer; a function gets the number of prompts so far. */
+  readonly text?: string | ((prompts: number) => string);
   readonly status?: ReadonlyArray<object>;
   readonly base?: object | null;
   readonly models?: ReadonlyArray<FixtureModel> | null;

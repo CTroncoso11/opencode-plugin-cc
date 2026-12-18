@@ -30,7 +30,7 @@ export const ConfigOptions = defineOptions({
 export const TaskOptions = defineOptions({
   ...SESSION, ...REPORT, ...LIMITS, ...SAFETY, ...VERIFY,
   ...PROGRESS, "plan-first": Flag, approve: Flag, "no-questions": Flag, unattended: Flag, notify: Flag,
-  title: Value, recipe: Value, file: List, escalate: FlagOrValue, ...LABELS,
+  title: Value, recipe: Value, file: List, escalate: FlagOrValue, "cheap-first": Flag, "no-cheap-first": Flag, ...LABELS,
 });
 export const RunOptions = TaskOptions;
 export const TaskWorkerOptions = defineOptions({ "job-id": Value });
@@ -54,6 +54,7 @@ export const QueueOptions = defineOptions({
   json: Flag, wait: Flag, "stop-on-failure": Flag, all: Flag, title: Value, verify: Value, "max-wait": Value, "job-id": Value,
 });
 export const StatuslineOptions = defineOptions({ json: Flag, all: Flag });
+export const RouteOptions = defineOptions({ json: Flag, configure: Flag, model: Value, "plan-first": Flag, approve: Flag, "cheap-first": Flag });
 export const SyncRulesOptions = defineOptions({ check: Flag, "dry-run": Flag, remove: Flag, json: Flag, target: Value, source: List });
 export const UndoOptions = defineOptions({ "dry-run": Flag, json: Flag });
 
@@ -62,4 +63,5 @@ export type TaskFlags = OptionsOf<typeof TaskOptions>;
 export type ReviewFlags = OptionsOf<typeof ReviewOptions>;
 export type CostFlags = OptionsOf<typeof CostOptions>;
 export type QueueFlags = OptionsOf<typeof QueueOptions>;
+export type RouteFlags = OptionsOf<typeof RouteOptions>;
 export type SyncRulesFlags = OptionsOf<typeof SyncRulesOptions>;
