@@ -1,18 +1,14 @@
 // Safety pack report sections: edit rules, isolated worktree, undo.
 
 import fs from "node:fs";
-import { registerReportSection } from "../render.mjs";
+import { registerReportSection, type ReportJob } from "../render.ts";
 
 const MAX_PATCH_LINES = 150;
 
-/**
- * @param {object} job
- * @returns {string[]}
- */
-function editRuleLines(job) {
+function editRuleLines(job: ReportJob): string[] {
   const rules = job.editRules;
   const outside = job.editViolations ?? [];
-  const lines = [];
+  const lines: string[] = [];
   if (rules?.allow?.length) lines.push(`- **Allowed paths**: ${rules.allow.join(", ")}`);
   if (rules?.allowProtected) lines.push("- **Protected paths**: edits allowed (--allow-protected)");
   if (outside.length > 0) {
@@ -31,11 +27,7 @@ registerReportSection({
   summary: (job) => editRuleLines(job).join("\n") || null,
 });
 
-/**
- * @param {string|null|undefined} file
- * @returns {string|null}
- */
-function readPatch(file) {
+function readPatch(file: string | null | undefined): string | null {
   try {
     return file ? fs.readFileSync(file, "utf8") : null;
   } catch {
@@ -43,11 +35,7 @@ function readPatch(file) {
   }
 }
 
-/**
- * @param {object} job
- * @returns {string}
- */
-function nextStep(job) {
+function nextStep(job: ReportJob): string {
   return `Next: \`apply ${job.id}\` copies the changes into the workspace; \`discard ${job.id}\` removes the worktree.`;
 }
 

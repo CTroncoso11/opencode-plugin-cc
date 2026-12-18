@@ -3,27 +3,27 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createTmpDir, cleanupTmpDir, setupTestEnv } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import {
   createJobWorktree, diffJobWorktree, applyJobWorktree, discardJobWorktree, parseApplyConflicts, jobWorktreePath,
-} from "../plugins/opencode/scripts/lib/worktree.mjs";
+} from "../plugins/opencode/src/lib/worktree.ts";
 
-let repo;
-let dataDir;
-let savedData;
+let repo = "";
+let dataDir = "";
+let savedData: string | undefined;
 
-const git = (...args) => runCommand("git", args, { cwd: repo });
-const write = (dir, file, text) => {
+const git = (...args: string[]) => runCommand("git", args, { cwd: repo });
+const write = (dir: string, file: string, text: string) => {
   fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
   fs.writeFileSync(path.join(dir, file), text);
 };
-const read = (file) => fs.readFileSync(path.join(repo, file), "utf8");
+const read = (file: string) => fs.readFileSync(path.join(repo, file), "utf8");
 
 beforeEach(async () => {
   dataDir = createTmpDir("opencode-wt-data");
   setupTestEnv(dataDir);
-  savedData = process.env.OPENCODE_COMPANION_DATA;
-  delete process.env.OPENCODE_COMPANION_DATA;
+  savedData = process.env["OPENCODE_COMPANION_DATA"];
+  delete process.env["OPENCODE_COMPANION_DATA"];
   repo = fs.realpathSync(createTmpDir("wt-repo"));
   for (const args of [["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "T"], ["config", "core.autocrlf", "false"]]) {
     await git(...args);
@@ -34,8 +34,8 @@ beforeEach(async () => {
   await git("commit", "-q", "-m", "init");
 });
 
-afterEach(async () => {
-  if (savedData !== undefined) process.env.OPENCODE_COMPANION_DATA = savedData;
+afterEach(() => {
+  if (savedData !== undefined) process.env["OPENCODE_COMPANION_DATA"] = savedData;
   cleanupTmpDir(repo);
   cleanupTmpDir(dataDir);
 });
@@ -58,7 +58,7 @@ describe("job worktrees", () => {
     write(wt.path, "new/c.txt", "sea\n");
     fs.rmSync(path.join(wt.path, "b.txt"));
     const diff = await diffJobWorktree(repo, wt);
-    assert.deepEqual(diff.files.sort(), ["a.txt", "b.txt", "new/c.txt"]);
+    assert.deepEqual([...diff.files].sort(), ["a.txt", "b.txt", "new/c.txt"]);
     assert.match(diff.stat, /3 files changed/);
     assert.match(diff.patch, /\+TWO/);
 

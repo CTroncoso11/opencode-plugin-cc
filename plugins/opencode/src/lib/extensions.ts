@@ -12,7 +12,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/model-routing.mjs": () => import("../../scripts/lib/report-sections/model-routing.mjs"),
   "report-sections/review.mjs": () => import("../../scripts/lib/report-sections/review.mjs"),
   "report-sections/runtime.mjs": () => import("../../scripts/lib/report-sections/runtime.mjs"),
-  "report-sections/safety.mjs": () => import("../../scripts/lib/report-sections/safety.mjs"),
+  "report-sections/safety.ts": () => import("./report-sections/safety.ts"),
   "report-sections/ux.mjs": () => import("../../scripts/lib/report-sections/ux.mjs"),
   "job-hooks/claude-efficiency.mjs": () => import("../../scripts/lib/job-hooks/claude-efficiency.mjs"),
   "job-hooks/cost-limits.mjs": () => import("../../scripts/lib/job-hooks/cost-limits.mjs"),
@@ -20,7 +20,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "job-hooks/interactive.mjs": () => import("../../scripts/lib/job-hooks/interactive.mjs"),
   "job-hooks/model-routing.mjs": () => import("../../scripts/lib/job-hooks/model-routing.mjs"),
   "job-hooks/runtime.mjs": () => import("../../scripts/lib/job-hooks/runtime.mjs"),
-  "job-hooks/safety.mjs": () => import("../../scripts/lib/job-hooks/safety.mjs"),
+  "job-hooks/safety.ts": () => import("./job-hooks/safety.ts"),
   "job-hooks/ux.mjs": () => import("../../scripts/lib/job-hooks/ux.mjs"),
 };
 

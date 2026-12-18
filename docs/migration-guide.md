@@ -19,18 +19,20 @@ imported `effect`, every one of them would load Effect: about 400 ms per
 process from source, and a bigger bundle. `import type` is erased, so it is
 free.
 
-Migrated so far (`src/lib/`): `args`, `auto-heal`, `claude-session`, `cli`,
-`command-name`, `commands` (the subcommand registry), `config`, `errors`,
-`extensions` (the pack list), `file-lock`, `fs`, `hook-input`, `job-control`,
-`job-filters`, `job-hooks`, `jobs`, `json`, `opencode-server`,
-`orphan-launcher`, `plugin-paths`, `process`, `progress-text`, `render`,
-`run-signal`, `state`, `task-launch`, `task-options`, `task-runner` (loads
-`src/core/task-runner.ts` on its first run), `tracked-jobs`, `workspace`.
+Migrated so far (`src/lib/`): `args`, `auto-heal`, `change-output`, `claude-session`,
+`cli`, `command-name`, `commands` (the subcommand registry), `config`,
+`errors`, `extensions` (the pack list), `file-lock`, `fs`, `git`, `git-state`,
+`hook-input`, `isolation`, `job-control`, `job-filters`, `job-hooks`, `jobs`,
+`json`, `opencode-server`, `orphan-launcher`, `path-rules`, `plugin-paths`,
+`process`, `progress-text`, `render`, `run-signal`, `secret-scan`, `state`,
+`task-launch`, `task-options`, `task-runner` (loads `src/core/task-runner.ts`
+on its first run), `tracked-jobs`, `workspace`, `worktree`; the packs
+`job-hooks/safety` and `report-sections/safety`.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), the
-subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`
-and `cancel`, and the entry points `src/opencode-companion.ts` and
+subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`,
+`cancel`, `apply`, `discard` and `undo` (on `src/core/isolation.ts`), and the entry points `src/opencode-companion.ts` and
 `src/session-lifecycle-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
 not migrated yet: `legacyPromise` passes the command's interruption on as a
 run signal (`src/lib/run-signal.ts`), so a task run started deep inside
@@ -69,7 +71,7 @@ chunk stays small.
 | --- | --- | --- |
 | `CompanionConfig` | `claudeSessionId`, `setupRetry` | environment |
 | `Process` | `which`, `run`, `isAlive`, `spawnOrphan`, `scoped` (a child whose process tree is killed when the scope closes early) | native on `src/lib/process.ts` |
-| `Git` | `root`, `snapshot`, `diff`, `changes` (`Option.none()` outside a repository or on a git failure) | wraps `scripts/lib/git.mjs` |
+| `Git` | `root`, `snapshot`, `diff`, `changes` (`Option.none()` outside a repository or on a git failure) | on `src/lib/git.ts` |
 | `Workspace` | `resolve(cwd)` | on `Git` (`WorkspaceOnGit`) |
 | `FileLock` | `lock(path)`, scoped; `LockTimeoutError` after 30 s | native, `Schedule` retries |
 | `StateStore` | `load`, `listWorkspaces`, `workspacesWith`, `setReviewGate`, `jobLogPath`, `readLogTail`, `modify` | native; `modify` runs under `FileLock` with an atomic write (`StateStoreWithLock`) |
@@ -77,7 +79,7 @@ chunk stays small.
 | `OpenCode` | `serverRunning`, `serverVersion`, `providers`, `lastActivity`, `backgroundJobs`, `client` | promise client of `@opencode/client` |
 | `JobHealer` | `heal(workspace, jobIds?)` | wraps the v3 `healJobs` |
 | `ReviewGate` | `resetBaseline` | wraps `scripts/lib/review-gate.mjs` |
-| `Worktree` | `acquire` (scoped: discard on failure, apply or keep on success), `diff`, `apply`, `discard` | wraps `scripts/lib/worktree.mjs` |
+| `Worktree` | `acquire` (scoped: discard on failure, apply or keep on success), `diff`, `apply`, `discard`, `present`, `exists`, `patch`, `applyPatch`, `pin`, `unpin`, `ignored` | on `src/lib/worktree.ts` |
 | `Notifier` | `notify` | `NotifierLive`, `NotifierSilent` |
 | `AuditLog` | `recordJob`, `append`, `read` | wraps `scripts/lib/audit.mjs` |
 

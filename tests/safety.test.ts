@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, it, test } from "node:test";
+import { describe, it, test, type TestContext } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
-import { cli, serveV2 } from "./v2-fixture.mjs";
-import { assertNoSecrets, scanSecrets } from "../plugins/opencode/scripts/lib/secret-scan.mjs";
+import { field, jsonField, records } from "./support.ts";
+import { cli, serveV2, type RecordedCall, type V2Fixture, type V2Options } from "./v2-fixture.mjs";
+import { CompanionError } from "../plugins/opencode/src/lib/errors.ts";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { assertNoSecrets, scanSecrets } from "../plugins/opencode/src/lib/secret-scan.ts";
 import {
-  editAllowed, editRulesFor, expandPathGlob, normalizePathGlob, protectedGlobs, replaceRules, wildcardMatch,
-} from "../plugins/opencode/scripts/lib/path-rules.mjs";
+  editAllowed, editRulesFor, expandPathGlob, normalizePathGlob, protectedGlobs, replaceRules, wildcardMatch, type PermissionRule,
+} from "../plugins/opencode/src/lib/path-rules.ts";
 
 const AWS_KEY = ["AKIA", "IOSFODNN7EXAMPLQ"].join("");
 const GITHUB_TOKEN = `ghp_${"a1B2c3D4e5".repeat(4)}`;
@@ -52,11 +54,12 @@ describe("secret scan", () => {
 
   it("never shows a short secret, and at most 2 characters of a long one", () => {
     assert.deepEqual(scanSecrets("https://u:abcd@example.com/x"), [{ kind: "password in URL", line: 1, preview: "***" }]);
-    assert.equal(scanSecrets(`use ${GITHUB_TOKEN}`)[0].preview, "gh***");
+    assert.equal(scanSecrets(`use ${GITHUB_TOKEN}`)[0]?.preview, "gh***");
   });
 
   it("blocks with a usage error unless allowed", () => {
-    assert.throws(() => assertNoSecrets(`use ${AWS_KEY}`), (error) => {
+    assert.throws(() => assertNoSecrets(`use ${AWS_KEY}`), (error: unknown) => {
+      assert.ok(error instanceof CompanionError);
       assert.equal(error.exitCode, 3);
       assert.match(error.message, /AWS access key on line 1/);
       assert.match(error.message, /--allow-secrets/);
@@ -146,16 +149,34 @@ describe("path rules", () => {
   });
 
   it("replaces an earlier run's rules and keeps the session's own rules between scope and guard", () => {
-    const own = { action: "edit", resource: "secrets/*", effect: "deny" };
-    const old = { action: "edit", resource: "old/*", effect: "allow" };
-    const scope = [{ action: "edit", resource: "*", effect: "deny" }, { action: "edit", resource: "src/*", effect: "allow" }];
-    const guard = [{ action: "edit", resource: ".env", effect: "deny" }];
+    const own: PermissionRule = { action: "edit", resource: "secrets/*", effect: "deny" };
+    const old: PermissionRule = { action: "edit", resource: "old/*", effect: "allow" };
+    const scope: PermissionRule[] = [{ action: "edit", resource: "*", effect: "deny" }, { action: "edit", resource: "src/*", effect: "allow" }];
+    const guard: PermissionRule[] = [{ action: "edit", resource: ".env", effect: "deny" }];
     assert.deepEqual(replaceRules([own, old, ...guard], [old], { scope, guard }), [...scope, own, ...guard]);
   });
 });
 
-function sessionCalls(calls, suffix) {
+function sessionCalls(calls: ReadonlyArray<RecordedCall>, suffix: string): RecordedCall[] {
   return calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith(suffix));
+}
+
+/** The text of the last prompt the server received. */
+const lastPromptText = (calls: ReadonlyArray<RecordedCall>): unknown => field(sessionCalls(calls, "/prompt").at(-1)?.body, "text");
+
+/** The permissions of the last session update. */
+const lastPermissions = (calls: ReadonlyArray<RecordedCall>) =>
+  records(field(sessionCalls(calls, "/ses_fixture").filter((c) => c.method === "PATCH").at(-1)?.body, "permissions"));
+
+/** The first capture of `pattern` in `text`; fails the test when it does not match. */
+function capture(text: string, pattern: RegExp): string {
+  const value = pattern.exec(text)?.[1];
+  assert.ok(value, `no match for ${pattern}`);
+  return value;
+}
+
+interface EditingOptions extends V2Options {
+  readonly others?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -163,19 +184,17 @@ function sessionCalls(calls, suffix) {
  * `others` are written at the same time by someone else: the session's step
  * snapshot does not list them. `snapshotFiles: null` reports no snapshots.
  */
-async function editingServer(t, edits, { others = {}, snapshotFiles = Object.keys(edits), ...options } = {}) {
-  const server = await serveV2(t, {
+async function editingServer(t: TestContext, edits: Readonly<Record<string, string>>, { others = {}, snapshotFiles = Object.keys(edits), ...options }: EditingOptions = {}): Promise<V2Fixture> {
+  return serveV2(t, {
     ...options,
     snapshotFiles,
-    onPrompt: () => {
-      const directory = server.calls.findLast((c) => c.path.endsWith("/prompt")).headers["x-opencode-directory"];
+    onPrompt: (_text, { directory = "" }) => {
       for (const [file, text] of Object.entries({ ...edits, ...others })) {
         fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
         fs.writeFileSync(path.join(directory, file), text);
       }
     },
   });
-  return server;
 }
 
 test("a prompt with secrets is blocked before any job or request; --allow-secrets lets it through", async (t) => {
@@ -193,10 +212,10 @@ test("a prompt with secrets is blocked before any job or request; --allow-secret
 
   const stdinTask = await run.exec({ input: "Reply with OK\n" }, "task", "--prompt-file", "-");
   assert.equal(stdinTask.exitCode, 0, stdinTask.stderr);
-  assert.equal(sessionCalls(calls, "/prompt").at(-1).body.text, "Reply with OK");
+  assert.equal(lastPromptText(calls), "Reply with OK");
   const allowed = await run("task", "--allow-secrets", `Use ${AWS_KEY} to deploy`);
   assert.equal(allowed.exitCode, 0, allowed.stderr);
-  assert.match(sessionCalls(calls, "/prompt").at(-1).body.text, /AKIA/);
+  assert.match(String(lastPromptText(calls)), /AKIA/);
 });
 
 test("task sessions get edit rules for --allow-path and protected paths, keeping the session's own rules", async (t) => {
@@ -208,8 +227,8 @@ test("task sessions get edit rules for --allow-path and protected paths, keeping
   const limited = await run.exec({ cwd: repo }, "task", "--allow-path", "src", "--allow-path", "docs/*.md", "Edit src");
   assert.equal(limited.exitCode, 0, limited.stderr);
   assert.match(limited.stdout, /### Edit Rules\n\n- \*\*Allowed paths\*\*: src, docs\/\*\.md/);
-  const rules = sessionCalls(calls, "/ses_fixture").filter((c) => c.method === "PATCH").at(-1).body.permissions;
-  const index = (resource, effect) => rules.findIndex((r) => r.action === "edit" && r.resource === resource && r.effect === effect);
+  const rules = lastPermissions(calls);
+  const index = (resource: string, effect: string) => rules.findIndex((r) => r["action"] === "edit" && r["resource"] === resource && r["effect"] === effect);
   assert.ok(index("*", "deny") >= 0 && index("*", "deny") < index("src/*", "allow"));
   assert.ok(index("docs/*.md", "allow") >= 0);
   assert.ok(index("src/*", "allow") < index("secrets/*", "deny"), "the session's own deny rule still wins over the scope");
@@ -219,9 +238,9 @@ test("task sessions get edit rules for --allow-path and protected paths, keeping
   const open = await run.exec({ cwd: repo }, "task", "--allow-protected", "Edit anything");
   assert.equal(open.exitCode, 0, open.stderr);
   assert.match(open.stdout, /Protected paths\*\*: edits allowed/);
-  const after = sessionCalls(calls, "/ses_fixture").filter((c) => c.method === "PATCH").at(-1).body.permissions;
-  assert.equal(after.filter((r) => r.action === "edit" && r.resource !== "secrets/*").length, 0, "the earlier run's rules are removed");
-  assert.ok(after.some((r) => r.resource === "secrets/*"));
+  const after = lastPermissions(calls);
+  assert.equal(after.filter((r) => r["action"] === "edit" && r["resource"] !== "secrets/*").length, 0, "the earlier run's rules are removed");
+  assert.ok(after.some((r) => r["resource"] === "secrets/*"));
 
   const bad = await run.exec({ cwd: repo }, "task", "--allow-path", "../x", "Edit");
   assert.equal(bad.exitCode, 3);
@@ -235,7 +254,7 @@ test("--isolate runs in a job worktree; apply copies the changes back and undo r
 
   const task = await run.exec({ cwd: repo }, "task", "--isolate", "Add a feature");
   assert.equal(task.exitCode, 0, task.stderr);
-  const jobId = task.stdout.match(/## Job: (\S+)/)[1];
+  const jobId = jobIdOf(task.stdout);
   assert.match(task.stdout, new RegExp(`### Isolated Worktree\\n\\n- \\*\\*Branch\\*\\*: opencode/${jobId}`));
   assert.match(task.stdout, /- \*\*State\*\*: pending/);
   assert.match(task.stdout, /```diff\n[\s\S]*\+\+\+ b\/feature\.txt\n@@ -0,0 \+1 @@\n\+new\n```/);
@@ -260,7 +279,7 @@ test("--isolate runs in a job worktree; apply copies the changes back and undo r
 
   const undo = await run.exec({ cwd: repo }, "undo", jobId, "--json");
   assert.equal(undo.exitCode, 0, undo.stderr);
-  assert.deepEqual(JSON.parse(undo.stdout).files, ["feature.txt"]);
+  assert.deepEqual(jsonField(undo.stdout, "files"), ["feature.txt"]);
   assert.equal(fs.existsSync(path.join(repo, "feature.txt")), false);
   assert.match((await run.exec({ cwd: repo }, "result", jobId)).stdout, /- \*\*State\*\*: undone/);
 });
@@ -270,8 +289,8 @@ test("discard removes an isolated job's worktree and branch", async (t) => {
   const run = cli(t, baseUrl);
   const repo = await createGitRepo(t);
   const task = await run.exec({ cwd: repo }, "task", "--isolate", "Try something");
-  const jobId = task.stdout.match(/## Job: (\S+)/)[1];
-  const worktree = task.stdout.match(/- \*\*Path\*\*: (.+)/)[1].trim();
+  const jobId = jobIdOf(task.stdout);
+  const worktree = capture(task.stdout, /- \*\*Path\*\*: (.+)/).trim();
   assert.equal(fs.existsSync(path.join(worktree, "drop.txt")), true);
 
   const discard = await run.exec({ cwd: repo }, "discard", jobId);
@@ -290,7 +309,7 @@ test("undo reverts a job's own changes in the workspace and refuses when they ch
 
   const first = await run.exec({ cwd: repo }, "task", "Change things");
   assert.equal(first.exitCode, 0, first.stderr);
-  const jobId = first.stdout.match(/## Job: (\S+)/)[1];
+  const jobId = jobIdOf(first.stdout);
   fs.writeFileSync(path.join(repo, "added.txt"), "edited later\n");
   const conflict = await run.exec({ cwd: repo }, "undo", jobId);
   assert.equal(conflict.exitCode, 1);
@@ -323,20 +342,11 @@ test("--isolate needs a git repository", async (t) => {
   assert.equal(sessionCalls(calls, "/prompt").length, 0);
 });
 
-/**
- * @param {string} stdout
- * @returns {string}
- */
-function jobIdOf(stdout) {
-  return stdout.match(/## Job: (\S+)/)[1];
+function jobIdOf(stdout: string): string {
+  return capture(stdout, /## Job: (\S+)/);
 }
 
-/**
- * @param {string} repo
- * @param {string} prefix
- * @returns {Promise<string[]>}
- */
-async function refsUnder(repo, prefix) {
+async function refsUnder(repo: string, prefix: string): Promise<string[]> {
   return (await runCommand("git", ["for-each-ref", "--format=%(refname)", prefix], { cwd: repo })).stdout.split(/\r?\n/).filter(Boolean);
 }
 
@@ -351,15 +361,15 @@ test("undo reverts only what OpenCode changed; other changes made while the job 
   const jobId = jobIdOf(task.stdout);
   const pins = (await refsUnder(repo, "refs/opencode/")).filter((ref) => ref.includes(`/jobs/${jobId}/`)).sort();
   assert.equal(pins.length, 2, "the snapshots are pinned against git gc");
-  assert.match(pins[0], new RegExp(`^refs/opencode/[0-9a-f]{16}/jobs/${jobId}/after$`), "the pins are kept apart per workspace");
-  assert.match(pins[1], new RegExp(`/jobs/${jobId}/before$`));
+  assert.match(pins[0] ?? "", new RegExp(`^refs/opencode/[0-9a-f]{16}/jobs/${jobId}/after$`), "the pins are kept apart per workspace");
+  assert.match(pins[1] ?? "", new RegExp(`/jobs/${jobId}/before$`));
 
   const dry = await run.exec({ cwd: repo }, "undo", jobId, "--dry-run", "--json");
   assert.equal(dry.exitCode, 0, dry.stderr);
-  const plan = JSON.parse(dry.stdout);
-  assert.deepEqual(plan.files, ["c.txt"]);
-  assert.deepEqual(plan.skipped, ["README.md", "user.txt"]);
-  assert.equal(plan.unverified, false);
+  const plan: unknown = JSON.parse(dry.stdout);
+  assert.deepEqual(field(plan, "files"), ["c.txt"]);
+  assert.deepEqual(field(plan, "skipped"), ["README.md", "user.txt"]);
+  assert.equal(field(plan, "unverified"), false);
 
   const undo = await run.exec({ cwd: repo }, "undo", jobId);
   assert.equal(undo.exitCode, 0, undo.stderr);
@@ -387,7 +397,7 @@ test("a cancelled in-place job can still be undone", async (t) => {
   const repo = await createGitRepo(t);
   const started = await run.exec({ cwd: repo }, "task", "--background", "Create c");
   assert.equal(started.exitCode, 0, started.stderr);
-  const jobId = started.stdout.match(/background: (\S+)/)[1];
+  const jobId = capture(started.stdout, /background: (\S+)/);
   for (let i = 0; i < 200 && !fs.existsSync(path.join(repo, "c.txt")); i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(fs.existsSync(path.join(repo, "c.txt")), true, "the worker sent the prompt");
 
@@ -395,7 +405,7 @@ test("a cancelled in-place job can still be undone", async (t) => {
   assert.equal(cancel.exitCode, 0, cancel.stderr);
   const dry = await run.exec({ cwd: repo }, "undo", jobId, "--dry-run", "--json");
   assert.equal(dry.exitCode, 0, dry.stderr);
-  assert.deepEqual(JSON.parse(dry.stdout).files, ["c.txt"]);
+  assert.deepEqual(jsonField(dry.stdout, "files"), ["c.txt"]);
   const undo = await run.exec({ cwd: repo }, "undo", jobId);
   assert.equal(undo.exitCode, 0, undo.stderr);
   assert.equal(fs.existsSync(path.join(repo, "c.txt")), false);
@@ -405,11 +415,11 @@ test("after apply --keep, undo and discard remove the kept worktree and branch",
   const { baseUrl } = await editingServer(t, { "feature.txt": "new\n" });
   const run = cli(t, baseUrl);
   const repo = await createGitRepo(t);
-  const branchOf = async (jobId) => (await runCommand("git", ["branch", "--list", `opencode/${jobId}`], { cwd: repo })).stdout.trim();
+  const branchOf = async (jobId: string) => (await runCommand("git", ["branch", "--list", `opencode/${jobId}`], { cwd: repo })).stdout.trim();
 
   const first = await run.exec({ cwd: repo }, "task", "--isolate", "Add a feature");
   const firstId = jobIdOf(first.stdout);
-  const firstPath = first.stdout.match(/- \*\*Path\*\*: (.+)/)[1].trim();
+  const firstPath = capture(first.stdout, /- \*\*Path\*\*: (.+)/).trim();
   assert.match((await run.exec({ cwd: repo }, "apply", firstId, "--keep")).stdout, /the worktree is kept at/);
   assert.equal(fs.existsSync(firstPath), true);
   const undo = await run.exec({ cwd: repo }, "undo", firstId);
@@ -421,7 +431,7 @@ test("after apply --keep, undo and discard remove the kept worktree and branch",
 
   const second = await run.exec({ cwd: repo }, "task", "--isolate", "Add a feature");
   const secondId = jobIdOf(second.stdout);
-  const secondPath = second.stdout.match(/- \*\*Path\*\*: (.+)/)[1].trim();
+  const secondPath = capture(second.stdout, /- \*\*Path\*\*: (.+)/).trim();
   assert.equal((await run.exec({ cwd: repo }, "apply", secondId, "--keep")).exitCode, 0);
   const discard = await run.exec({ cwd: repo }, "discard", secondId);
   assert.equal(discard.exitCode, 0, discard.stderr);
@@ -455,6 +465,7 @@ test("a task removes the snapshot refs of its workspace's jobs that are no longe
   const first = await run.exec({ cwd: repo }, "task", "Reply");
   assert.equal(first.exitCode, 0, first.stderr);
   const own = (await refsUnder(repo, "refs/opencode/")).find((ref) => ref.includes(`/jobs/${jobIdOf(first.stdout)}/`));
+  assert.ok(own);
   const root = own.slice(0, own.indexOf("/jobs/") + "/jobs".length);
   const tree = (await runCommand("git", ["rev-parse", "HEAD^{tree}"], { cwd: repo })).stdout.trim();
   const others = ["refs/opencode/0123456789abcdef/jobs/task-other/before", "refs/opencode/jobs/task-legacy/before"];

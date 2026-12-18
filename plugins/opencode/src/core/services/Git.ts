@@ -1,12 +1,8 @@
 import { Context, Effect, Layer, Option } from "effect";
-import { diffSnapshots, getGitRoot, snapshotWorktree, worktreeChanges } from "../../../scripts/lib/git.mjs";
+import { diffSnapshots, getGitRoot, snapshotWorktree, worktreeChanges } from "../../lib/git.ts";
+import type { SnapshotDiff } from "../domain/worktree.ts";
 
-/** Files that differ between two snapshots; `lines` counts added plus removed lines. */
-export interface SnapshotDiff {
-  readonly files: ReadonlyArray<string>;
-  readonly stat: string;
-  readonly lines: number;
-}
+export type { SnapshotDiff };
 
 /** Read-only git queries of a folder. None means not a repository, or git failed. */
 export class Git extends Context.Service<Git, {
@@ -22,6 +18,6 @@ export const GitLive = Layer.succeed(Git, {
   root: (directory) => Effect.promise(() => getGitRoot(directory)).pipe(Effect.map(Option.fromNullishOr)),
   snapshot: (directory) => Effect.promise(() => snapshotWorktree(directory)).pipe(Effect.map(Option.fromNullishOr)),
   diff: (directory, before, after, paths) =>
-    Effect.promise(() => diffSnapshots(directory, before, after, paths ? [...paths] : undefined)).pipe(Effect.map(Option.fromNullishOr)),
+    Effect.promise(() => diffSnapshots(directory, before, after, paths)).pipe(Effect.map(Option.fromNullishOr)),
   changes: (directory, before) => Effect.promise(() => worktreeChanges(directory, before)).pipe(Effect.map(Option.fromNullishOr)),
 });

@@ -35,6 +35,18 @@ const COMMANDS = {
     const { cancel, layer } = await import("./commands/cancel.ts");
     return runCommand("cancel", cancel(argv), layer);
   },
+  apply: async (argv) => {
+    const { apply, layer } = await import("./commands/apply.ts");
+    return runCommand("apply", apply(argv), layer);
+  },
+  discard: async (argv) => {
+    const { discard, layer } = await import("./commands/discard.ts");
+    return runCommand("discard", discard(argv), layer);
+  },
+  undo: async (argv) => {
+    const { undo, layer } = await import("./commands/undo.ts");
+    return runCommand("undo", undo(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof COMMANDS;

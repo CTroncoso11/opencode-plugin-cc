@@ -45,11 +45,11 @@ export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | Co
   config: () => import("../../scripts/commands/config.mjs"),
   // v3 commands (alphabetical)
   answer: () => import("../../scripts/commands/answer.mjs"),
-  apply: () => import("../../scripts/commands/apply.mjs"),
+  apply: () => core("apply"),
   approve: () => import("../../scripts/commands/approve.mjs"),
   "best-of": () => import("../../scripts/commands/best-of.mjs"),
   cost: () => import("../../scripts/commands/cost.mjs"),
-  discard: () => import("../../scripts/commands/discard.mjs"),
+  discard: () => core("discard"),
   fanout: () => import("../../scripts/commands/fanout.mjs"),
   followup: () => import("../../scripts/commands/followup.mjs"),
   models: () => import("../../scripts/commands/models.mjs"),
@@ -58,7 +58,7 @@ export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | Co
   run: () => import("../../scripts/commands/run.mjs"),
   statusline: () => import("../../scripts/commands/statusline.mjs"),
   "sync-rules": () => import("../../scripts/commands/sync-rules.mjs"),
-  undo: () => import("../../scripts/commands/undo.mjs"),
+  undo: () => core("undo"),
 };
 
 /** The module of a subcommand, or undefined when there is none. */
