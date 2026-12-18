@@ -13,7 +13,7 @@ at runtime.
 | `plugins/opencode/src/lib/` | Promise-based modules (no Effect at run time) that the hooks and the subcommand start load, and the extension packs |
 | `plugins/opencode/src/core/` | The Effect core: domain types, services, and every subcommand |
 | `plugins/opencode/scripts/run.sh` | The launcher |
-| `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point, `chunks/` with code they share or load lazily, and `THIRD_PARTY_LICENSES.txt`. Not committed. |
+| `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point, `chunks/` with code they share or load lazily, `api.d.ts` and `THIRD_PARTY_LICENSES.txt`. Not committed. |
 | `scripts/build.ts` | Bundles the entry points with `Bun.build` |
 | `scripts/third-party.mjs`, `scripts/licenses/` | Lists the packages in the source maps and writes their licenses; `licenses/` holds the texts of packages that publish none |
 | `scripts/bench-startup.mjs` | Cold-start benchmark, optionally against the build of another commit |
@@ -28,9 +28,12 @@ at runtime.
 | `eslint.config.mjs` | Lint rules that forbid `any` |
 
 The entry points are `opencode-companion`, `stop-review-gate-hook`,
-`session-lifecycle-hook`, `cross-review-hook` and `lib/orphan-launcher` (the
-helper that starts detached background workers). `scripts/build.ts` bundles
-`src/<name>.ts` into `dist/<base name>.mjs`. The build also sets
+`session-lifecycle-hook`, `cross-review-hook`, `lib/orphan-launcher` (the
+helper that starts detached background workers), `api` (the code mode API) and
+`script-runner` (`run.sh script <file>`). `scripts/build.ts` bundles
+`src/<name>.ts` into `dist/<base name>.mjs`, and writes `dist/api.d.ts` from
+`src/api.ts` with `ts.transpileDeclaration`; the build fails when that file has
+an `any` or an import (see [v3-contract.md](v3-contract.md#code-mode-api)). The build also sets
 `__OPENCODE_CLIENT_VERSION__` to the bundled `@opencode/client` version.
 
 The build splits code (`splitting: true`): what a dynamic `import()` loads goes

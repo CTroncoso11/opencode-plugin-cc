@@ -577,6 +577,104 @@ blocking).
 Slash commands (`commands/*.md`): `cost`, `undo`, `followup`, `models`,
 `config`, `answer`, `ship-task`, `fanout`, plus updates to the existing ones.
 
+## Code mode API
+
+`src/api.ts` (bundled to `dist/api.mjs`, typed by `dist/api.d.ts`) is the
+promise-based surface of the core for scripts (`run.sh script <file>`) and for
+tools that wrap it, such as an MCP server. Every function loads
+`src/core/api.ts` on its first call; that module builds the subcommand's argv
+from the options, runs the subcommand's data program with its services (the
+same programs the CLI renders), and returns plain data. Public types never
+mention Effect; the build writes `dist/api.d.ts` with
+`ts.transpileDeclaration` and fails when it has an `any` or an import.
+
+Rules for changes:
+
+- A subcommand that only printed text is split into a data program and a
+  renderer; the CLI and the API share the data program (for example
+  `currentJob`/`jobView`/`listJobs` in `status`, `settledAttempt` in `result`,
+  `cancelJobRef`, `applyJobRef`/`discardJobRef`, `runReview`, `costReport`,
+  `fanoutPlan`/`bestOfPlan` with `createParentJobs`, `pickCandidate`,
+  `waitForJob`).
+- Options mirror the CLI flags. The tables `TASK_FLAGS`, `REVIEW_FLAGS` and
+  `PARENT_FLAGS` in `src/core/api.ts` map each option to its flag with
+  `satisfies Record<keyof Options, string>`, so a new option without a flag
+  does not compile. Values pass as `--flag=value`, lists as one flag per item,
+  `true` as `--flag`, and text after `--`.
+- The workspace is resolved as the CLI does: `task`, `run`, `fanout` and
+  `bestOf` through `commandContext` (`resolveJobWorkspace`), the others through
+  the `Workspace` service (`resolveWorkspace`). `cwd` is `--cwd`.
+- Failures reject with `OpenCodeApiError { kind, exitCode, message }`. `kind`
+  comes from the failure's tag (`KIND_BY_TAG`): `usage` (3), `not_found` (4),
+  `running` (2), `waiting` (5), `budget` (6), `failed`, `opencode`, `state`,
+  `git`, `lock`, `timeout`, `size`, `conflict`, `verify`, `permission` (1),
+  `interrupted` (1, the `signal` aborted the call) and `internal` (1, a defect).
+  A job that fails is not a rejection: its result has `status: "failed"` and
+  the report's exit code.
+
+Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
+(stops the call: a wait, a review run; a started job keeps running).
+
+| Function | Options (besides `CallOptions`) | Returns |
+| --- | --- | --- |
+| `task(prompt, options?)` | `TaskOptions`: `model`, `agent`, `title`, `recipe`, `files` (`--file`), `isolate`, `verify`, `verifyRetries`, `maxCost`, `maxSteps`, `maxFiles`, `maxLines`, `timeout` (seconds or a duration), `escalate` (`true` or a profile list), `planFirst`, `allowPaths` (`--allow-path`), `allowProtected`, `allowSecrets`, `unattended`, `noQuestions`, `notify`, `resumeJob`, `resumeLast`, `fresh` | `StartedJob`; the job runs in a detached worker (`task --background`) |
+| `wait(id, options?)` | `maxWait` (seconds, default 480; 0 checks once), `full` | `JobResult`; a job still running at `maxWait` comes back with `done: false`, `exitCode: 2`, `reportFile: null` |
+| `run(prompt, options?)` | `TaskOptions` plus `maxWait`, `full` | `JobResult` (`task` then `wait`) |
+| `status(id, options?)` | - | `JobSummary` (id or unique prefix, in any workspace, as `status <id>`) |
+| `list(options?)` | `all`, `status` (a status, `active`, `finished`, or a comma list), `title`, `limit` | `JobSummary[]`: running jobs, then finished ones, newest first |
+| `result(id?, options?)` | `full` | `JobResult` of the last attempt of an `--escalate` chain; without `id` the newest finished or waiting job; rejects with `running` while it runs |
+| `cancel(id?, options?)` | - | `CancelResult`; without `id` the only active job |
+| `apply(id, options?)` | `keep`, `entries` (fanout or best-of entry numbers) | `ApplyResult`: an isolated job's worktree, or a fanout's or best-of's completed children (`fanout apply`) |
+| `discard(id, options?)` | `entries` | `DiscardResult` |
+| `pick(id, n, options?)` | - | `ApplyResult` of `best-of pick <id> <n>`: the candidate is applied and, without a conflict, the other worktrees are removed |
+| `review(options?)` | `scope` (`auto`, `working-tree`, `branch`, `staged`), `base`, `focus`, `adversarial`, `model`, `noCache`, `title`, `notify`, `full` | `JobResult`; the review runs in the calling process |
+| `fanout(tasks, options?)` | `tasks`: prompts or `{ prompt, title?, model?, agent? }`; `FanoutOptions`: the task options a child takes (not `isolate`, `resume*`, `fresh`), `base`, `setup`, `title`, `concurrency`, `apply` | `StartedParent`; the coordinator runs detached |
+| `bestOf(prompt, options)` | `models` (2 to 5), the same child options, `base`, `setup`, `title` | `StartedParent` |
+| `cost(options?)` | `days`, `since` (YYYY-MM-DD), `all` | `CostReport`, the document of `cost --json` |
+
+`JobSummary` (built from the `status --json` view): `id`, `type`, `title`,
+`status`, `phase`, `done` (completed, failed or cancelled), `workspace`,
+`parentJobId`, `model`, `agent`, `createdAt`, `completedAt`, `elapsedMs`,
+`activity` (the breadcrumb or progress preview of a running job), `files`,
+`costUSD`, `tokens` (`{ input, output, reasoning, cacheRead, cacheWrite }`),
+`steps`, `error`, `stopReason`, `worktree` (`{ path, branch, base, state }`),
+`verify` (`{ cmd, state, attempts }`), `questions` (`{ id, kind, text }` of a
+`waiting-input` job), `children` (fanout and best-of: `ChildEntry` with `n`,
+`jobId`, `label`, `status`, `model`, `files`, `insertions`, `deletions`,
+`costUSD`, `tokens`, `durationMs`, `verifyPassed`, `overlaps`, `applied`,
+`conflicts`, `discarded`, `picked`, `error`, `worktree`; null for other jobs),
+`logFile` and `next`: calls in API syntax that make sense next, such as
+`wait("<id>")`, `apply("<id>")`, `pick("<id>", 2)` or
+`result("<id>", { full: true })`.
+
+`JobResult` adds `exitCode` (the report's: 0 completed, 1 failed or cancelled,
+2 still running, 5 waiting for input, 6 stopped by the budget), `summary` (the
+excerpt of the output section that a summary report shows; the error of a
+failed job), `truncated`, `reportFile` (the full report, written to
+`jobReportPath`) and, with `full: true`, `report` (the full Markdown report).
+
+`StartedJob`: `id`, `workspace`, `status`, `logFile`, `next`. `StartedParent`:
+`id`, `type`, `workspace`, `base`, `dirty` (the workspace had uncommitted
+changes the children do not see), `children` (`{ n, jobId, label }`), `next`.
+`CancelResult`: `id` (null when nothing was active), `cancelled` (the job and
+its escalation retries), `children`, `alreadyStopped` (the status of a job
+that had stopped before), `keptWorktrees`. `ApplyResult`: `id`, `workspace`,
+`applied` (false on a conflict: nothing of that job or entry was written),
+`files`, `conflicts`, `kept`, `leftover`, `entries` (`{ applied, conflicted,
+skipped }` entry numbers for a parent, else null). `DiscardResult`: `id`,
+`workspace`, `files`, `leftover`, `state` (the isolation state before the
+call), `entries` (the entry numbers discarded for a parent, else null).
+
+The runner (`src/script-runner.ts`, `dist/script-runner.mjs`, started by
+`run.sh script <file> [args...]`) sets `OPENCODE_API` to the file URL of the
+API module next to it, removes itself from `process.argv` (the script's
+arguments are `process.argv.slice(2)`), imports the script, and exits with the
+`exitCode` of an error that escapes it (1 for any other error, 3 without a
+file). `run.sh` adds `--experimental-strip-types` under Node for a `.ts`,
+`.mts` or `.cts` script. A script uses top-level `await`, so it must load as
+an ES module: `.mjs` or `.mts` always do; a `.ts` file outside a
+`"type": "module"` package needs Node 22.12 or later (module detection).
+
 ## Testing notes
 
 - `src/lib/opencode-server.ts` reads `OPENCODE_COMPLETION_POLL_MS` and

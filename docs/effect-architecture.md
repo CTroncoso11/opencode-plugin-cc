@@ -29,6 +29,7 @@ TypeScript settings and the lint rules this design relies on.
 ```
 plugins/opencode/src/
   opencode-companion.ts, *-hook.ts   entry points; bundled into dist/<name>.mjs
+  api.ts, script-runner.ts           code mode: the promise-based API and the script runner
 plugins/opencode/src/lib/
   *.ts                 promise-based modules, no Effect at run time; shared by the hooks and the core
   commands.ts          subcommand names; runCommand loads core/main.ts lazily
@@ -37,6 +38,7 @@ plugins/opencode/src/lib/
   job-hooks/, report-sections/   the extension packs, listed in extensions.ts
 plugins/opencode/src/core/
   main.ts              CORE_COMMANDS and runCoreCommand(name, argv)
+  api.ts               the code mode API (src/api.ts) on the commands' data programs
   runtime.ts           runs a program: Layers, logging, signals, exit code
   errors.ts            tagged errors, exit code mapping, fromLegacy, outcomeOf, attempt
   legacy.ts            calls into src/lib: legacy, legacyPromise, loadPacks, extendedCommandInput

@@ -730,6 +730,63 @@ changed" of a writer also counts files that another writer changed at the same
 time; use one worktree per writer, or `fanout`, which gives each task its own
 worktree (see [Fanout, best-of and the queue](#fanout-best-of-and-the-queue)).
 
+## Code mode (scripts)
+
+Some flows need many companion calls: start several tasks, poll them, compare
+the candidates, apply the best and discard the rest. Each call returns a long
+report into Claude's context. In code mode Claude writes one short script that
+makes all those calls through a promise-based API and prints only a compact
+summary; the `opencode-code-mode` skill tells Claude when and how. A Workflow
+script can run the same file through its Bash tool.
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" script <file.mjs|file.ts> [args...]
+```
+
+The launcher picks the runtime as for the companion (Bun 1.4+, else Node 22.6+;
+a `.ts` script under Node gets `--experimental-strip-types`), sets
+`OPENCODE_API` to the file URL of the API module (`dist/api.mjs`, or
+`src/api.ts` in an unbuilt checkout) and runs the script with its own arguments
+in `process.argv.slice(2)`. It works from the release tree (only `dist/`) and
+from source.
+
+```js
+// best.mjs: one prompt on two models, keep the cheapest candidate that passes the tests
+const oc = await import(process.env.OPENCODE_API);
+const [prompt, a, b] = process.argv.slice(2);
+const started = await oc.bestOf(prompt, { models: [a, b], verify: "npm test" });
+const done = await oc.wait(started.id);                  // returns done: false after maxWait (480 s)
+const passed = (done.children ?? []).filter((c) => c.status === "completed" && c.verifyPassed);
+const best = passed.sort((x, y) => (x.costUSD ?? 0) - (y.costUSD ?? 0))[0];
+if (best) console.log(await oc.pick(started.id, best.n)); // applies it, removes the other worktrees
+else console.log(await oc.discard(started.id));
+```
+
+| Function | What it does |
+| --- | --- |
+| `task(prompt, options)` | Starts a task in a detached worker and returns `{ id, workspace, status, logFile, next }` at once |
+| `wait(id, { maxWait, full })` | Waits until the job ends or waits for input; after `maxWait` seconds (default 480) returns it with `done: false` and `exitCode: 2` |
+| `run(prompt, options)` | `task` then `wait` |
+| `status(id)`, `list({ all, status, title, limit })` | Job summaries |
+| `result(id?, { full })` | The result of a settled job; `full: true` adds the Markdown report |
+| `cancel(id?)` | Cancels a job and the jobs it started |
+| `apply(id, { keep, entries })`, `discard(id, { entries })` | Applies or drops an isolated job's worktree, or the children of a fanout or best-of |
+| `pick(id, n)` | Applies best-of candidate `n` and removes the others |
+| `review(options)` | Runs a review to its end |
+| `fanout(tasks, options)`, `bestOf(prompt, { models, ... })` | Start parallel children in worktrees; `wait(id)` lists them in `children` |
+| `cost({ days, since, all })` | The spend report of `cost --json` |
+
+Options are the CLI flags in camelCase (`cwd`, `model`, `agent`, `isolate`,
+`verify`, `maxCost`, `timeout`, `files` for `--file`, ...), plus `signal` (an
+`AbortSignal` that stops the call, not the job). Results are plain objects: id,
+status, `summary` (the start of the output), files, cost and tokens, model,
+worktree and verify state, the report file and `next` (the calls that make
+sense next). A failed call throws `OpenCodeApiError` with a `kind` (`usage`,
+`not_found`, `running`, `opencode`, ...) and the CLI `exitCode`; the runner
+exits with that code. The types are in `dist/api.d.ts`, without Effect types;
+[docs/v3-contract.md](docs/v3-contract.md#code-mode-api) lists every option and
+field.
+
 ## Companion CLI
 
 Claude Code calls the companion through one launcher, `scripts/run.sh`. It runs
