@@ -2,7 +2,7 @@
 // prompt, as a tracked job. A cached review of the same changes is reused; with
 // --adversarial a second model challenges the first review.
 
-import { Effect, Layer, Option, Schema } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { dailyBudget } from "../../../scripts/lib/limits.mjs";
 import { routeModel } from "../../../scripts/lib/model-routing.mjs";
 import { usageForSession } from "../../../scripts/lib/usage.mjs";
@@ -22,14 +22,14 @@ import { upsertJobIn } from "../../lib/state.ts";
 import { createJobRecord, recordOutcome, type JobLog, type RunOutcome } from "../../lib/tracked-jobs.ts";
 import { ReviewOptions, type ReviewFlags } from "../domain/flags.ts";
 import type { AdversarialRecord, AdversarialResult, AdversaryChoice, ReviewRecord, ReviewTarget } from "../domain/review.ts";
-import { emptyUsage, Usage } from "../domain/usage.ts";
+import { emptyUsage, usageOrNull } from "../domain/usage.ts";
 import { BudgetExceededError, UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { AuditLog, AuditLogLive } from "../services/AuditLog.ts";
 import { Git, GitLive } from "../services/Git.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
-import { attempt, attemptPromise, errorOf, trackedJob } from "../task-runner.ts";
+import { attempt, attemptPromise, defectsAsFailures, errorOf, trackedJob } from "../task-runner.ts";
 import { nowIso } from "../time.ts";
 
 // Plan denies edits. Shell and subagents stay available because OpenCode's
@@ -78,8 +78,6 @@ interface ReviewRun {
   readonly saveReview: (fields: Partial<ReviewRecord>) => Effect.Effect<void, CompanionFailure>;
 }
 
-const decodeUsage = Schema.decodeUnknownOption(Usage);
-
 /** Add a session's usage to the job's, under the state lock. Never fails. */
 const addSessionUsage = (run: ReviewRun, sessionId: string) =>
   Effect.gen(function* () {
@@ -88,7 +86,7 @@ const addSessionUsage = (run: ReviewRun, sessionId: string) =>
     const now = yield* nowIso;
     yield* store.modify(run.workspace, (state) => {
       const stored = state.jobs?.find((job) => job.id === run.jobId)?.["usage"];
-      upsertJobIn(state, { id: run.jobId, usage: addUsage(Option.getOrNull(decodeUsage(stored)), session) }, now);
+      upsertJobIn(state, { id: run.jobId, usage: addUsage(usageOrNull(stored), session) }, now);
       return [undefined, state] as const;
     });
   }).pipe(Effect.ignore);
@@ -106,7 +104,7 @@ const adversarialReview = (run: ReviewRun, adversary: AdversaryChoice, target: R
     const challenge = Effect.gen(function* () {
       sessionId = yield* opencode.createSession(run.client, { title: `Adversarial Review ${run.jobId}`, ...REVIEW_SESSION });
       yield* save({});
-      const prompt = buildAdversarialPrompt(target, run.settings.focus, firstReview);
+      const prompt = yield* attempt(() => buildAdversarialPrompt(target, run.settings.focus, firstReview));
       const answer = yield* opencode.prompt(run.client, sessionId, prompt, { ...REVIEW_PROMPT, model: adversary.model });
       const model = ("model" in answer ? formatModel(answer.model) : null) ?? adversary.model ?? null;
       yield* save({ model });
@@ -114,6 +112,7 @@ const adversarialReview = (run: ReviewRun, adversary: AdversaryChoice, target: R
       return result;
     });
     return yield* challenge.pipe(
+      defectsAsFailures,
       Effect.catch((failure: CompanionFailure) => Effect.gen(function* () {
         const error = errorOf(failure).message;
         yield* attempt(() => log.log(`Adversarial review failed: ${error}`));
@@ -130,9 +129,9 @@ const firstReview = (run: ReviewRun, sessionId: string, target: ReviewTarget) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode;
     const options: PromptOptions = { ...REVIEW_PROMPT, model: run.model };
-    return usesNativeReview(target, run.settings.focus)
-      ? yield* opencode.command(run.client, sessionId, "review", target.commandText, options)
-      : yield* opencode.prompt(run.client, sessionId, buildReviewPrompt(target, run.settings.focus), options);
+    if (usesNativeReview(target, run.settings.focus)) return yield* opencode.command(run.client, sessionId, "review", target.commandText, options);
+    const prompt = yield* attempt(() => buildReviewPrompt(target, run.settings.focus));
+    return yield* opencode.prompt(run.client, sessionId, prompt, options);
   });
 
 const reviewBody = (run: ReviewRun, log: JobLog) =>
@@ -157,7 +156,7 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
       yield* finishWithoutSession({});
       yield* run.saveReview({ empty: true });
       const text = nothingToReview(target);
-      return { rendered: renderReview(text, target, { focus }), summary: text };
+      return { rendered: yield* attempt(() => renderReview(text, target, { focus })), summary: text };
     }
 
     const modelName = run.model ?? null;
@@ -202,13 +201,12 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
       challenge = yield* adversarialReview(run, adversary, target, text, log);
     }
 
-    const result = { rendered: renderReview(text, target, { focus, adversarial: challenge }), summary: text.slice(0, 500) };
+    const result = { rendered: yield* attempt(() => renderReview(text, target, { focus, adversarial: challenge })), summary: text.slice(0, 500) };
     if (key && !challenge?.error) {
-      const finished = findJob(workspace, jobId);
+      const finished = yield* attempt(() => findJob(workspace, jobId));
       const createdAt = yield* nowIso;
-      const usageOf = Option.getOrNull(decodeUsage(finished?.["usage"]));
       const failure = writeReviewCache(workspace, key, {
-        jobId, model: finished?.model ?? null, agent: finished?.agent ?? null, usage: usageOf, ...result,
+        jobId, model: finished?.model ?? null, agent: finished?.agent ?? null, usage: usageOrNull(finished?.["usage"]), ...result,
       }, createdAt);
       if (failure) yield* note(`The review was not cached: ${failure}`);
     }
@@ -241,7 +239,7 @@ export const review = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Com
       }),
     };
     // A failure is stored in the job and shown by the report.
-    yield* trackedJob(workspace, job.id, (log) => reviewBody(run, log)).pipe(Effect.ignore);
+    yield* trackedJob(workspace, job.id, (log) => defectsAsFailures(reviewBody(run, log))).pipe(Effect.ignore);
     return yield* legacy(() => printJobReport(workspace, job.id));
   });
 

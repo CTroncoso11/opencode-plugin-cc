@@ -36,6 +36,14 @@ async function setup(t: TestContext, world: World = {}) {
   return { repo, layer, recorder };
 }
 
+/** The fixture server's final answer, for fake OpenCode calls that succeed. */
+async function finalAnswer(t: TestContext) {
+  const server = await serveV2(t);
+  const answer = (await server.client.readSessionResult(server.sessionID)).message;
+  assert.ok(answer);
+  return answer;
+}
+
 const runReview = (argv: ReadonlyArray<string>) => review(argv).pipe(Effect.provide(StateStoreWithLock));
 
 test("review reports a clean tree without creating an OpenCode session", async (t) => {
@@ -76,4 +84,32 @@ test("interrupting a review interrupts its OpenCode command, fails the job and a
   assert.equal(job?.["opencodeSessionId"], "session-1");
   assert.deepEqual(field(job, "review", "cache"), { hit: false, bypassed: true });
   assert.deepEqual(recorder.audited, [job?.id]);
+});
+
+test("a defect in the adversarial review keeps the first review and stores the error", async (t) => {
+  const answer = await finalAnswer(t);
+  const { repo, layer } = await setup(t, {
+    command: () => Effect.succeed(answer),
+    prompt: () => Effect.die(new Error("adversarial template missing")),
+  });
+  fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
+
+  const code = await Effect.runPromise(runReview(["--cwd", repo, "--no-cache", "--adversarial"]).pipe(Effect.provide(layer)));
+
+  assert.equal(code, 0);
+  const [job] = storedJobs(repo);
+  assert.equal(job?.["status"], "completed");
+  assert.equal(field(job, "review", "adversarial", "error"), "adversarial template missing");
+});
+
+test("a defect in the review body fails the job and still prints its report", async (t) => {
+  const { repo, layer } = await setup(t, { command: () => Effect.die(new Error("review exploded")) });
+  fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
+
+  const code = await Effect.runPromise(runReview(["--cwd", repo, "--no-cache"]).pipe(Effect.provide(layer)));
+
+  assert.equal(code, 1);
+  const [job] = storedJobs(repo);
+  assert.equal(job?.["status"], "failed");
+  assert.equal(job?.["errorMessage"], "review exploded");
 });

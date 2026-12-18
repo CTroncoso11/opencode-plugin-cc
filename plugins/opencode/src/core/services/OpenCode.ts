@@ -35,7 +35,10 @@ export class OpenCode extends Context.Service<OpenCode, {
    * effect ends. A rejection keeps the client's error as `cause`.
    */
   readonly prompt: (client: CompanionClient, sessionId: string, text: string, options: PromptOptions) => Effect.Effect<SessionMessage, OpenCodeError>;
-  /** Run a server command (such as the built-in /review) and wait until the session is idle; interruption interrupts the session. */
+  /**
+   * Run a server command (such as the built-in /review) and wait until the
+   * session is idle. An interruption interrupts the session before the effect ends.
+   */
   readonly command: (client: CompanionClient, sessionId: string, name: string, text: string, options: PromptOptions) => Effect.Effect<SessionMessage, OpenCodeError>;
 }>()("opencode/OpenCode") {}
 
@@ -71,9 +74,7 @@ const prompt = (client: CompanionClient, sessionId: string, text: string, option
 };
 
 const command = (client: CompanionClient, sessionId: string, name: string, text: string, options: PromptOptions) =>
-  request(() => client.sendCommand(sessionId, name, text, options)).pipe(
-    Effect.onInterrupt(() => Effect.promise(() => client.abortSession(sessionId).then(() => undefined, () => undefined))),
-  );
+  settledPromise((signal) => client.sendCommand(sessionId, name, text, withSignal(options, signal)), toOpenCodeError);
 
 const client = (directory: string, options: { readonly start?: boolean } = {}) =>
   Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });

@@ -3,7 +3,7 @@
 
 import { getConfig } from "./config.ts";
 import { isFinishedJob, readJob, type StoredJob } from "./job-control.ts";
-import { isRecord, isStringArray, type JsonRecord } from "./json.ts";
+import { isStringArray, recordField, type JsonRecord } from "./json.ts";
 import { loadState, upsertJob } from "./state.ts";
 
 export const CROSS_REVIEW_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -15,11 +15,6 @@ export interface CrossReviewEntry {
   readonly workspace: string;
   readonly job: StoredJob;
 }
-
-const recordField = (job: JsonRecord, key: string): JsonRecord | null => {
-  const value = job[key];
-  return isRecord(value) ? value : null;
-};
 
 /** The files a job changed (`job.filesChanged.files`). */
 const changedFiles = (job: JsonRecord): string[] => {

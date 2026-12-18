@@ -6,7 +6,7 @@ import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 import { useDataDir } from "../support.ts";
 import { serveV2, type V2Options } from "../v2-fixture.mjs";
 import { makeWorld, run, type World } from "./fakes.ts";
-import { buildStopReviewPrompt, gateReview } from "../../plugins/opencode/src/core/stop-gate.ts";
+import { buildStopReviewPrompt, gateOutcome, gateReview } from "../../plugins/opencode/src/core/stop-gate.ts";
 
 /** A workspace, a fake server for the client, and its final answer for the gate's prompt. */
 async function setup(t: TestContext, options: V2Options, world: World = {}) {
@@ -71,6 +71,13 @@ test("the gate's watchdog interrupts a review that passes the deadline, on the T
   const { value: exit } = await run(Effect.exit(gateReview({ workspace, startedAt: 0, timeoutMs: 1_000 })), layer, drive);
   assert.equal(failureTag(exit), "TimeoutExceededError");
   assert.equal(state.interrupted, true);
+  assert.equal(recorder.appended[0]?.record["status"], "failed");
+});
+
+test("a defect in the gate review blocks the stop with its message and still audits it", async (t) => {
+  const { workspace, layer, recorder } = await setup(t, {}, { prompt: () => Effect.die(new Error("stop template missing")) });
+  const { value } = await run(gateOutcome({ workspace, startedAt: 0 }), layer);
+  assert.deepEqual(value, { ok: false, reason: "The stop-time OpenCode review failed: stop template missing" });
   assert.equal(recorder.appended[0]?.record["status"], "failed");
 });
 

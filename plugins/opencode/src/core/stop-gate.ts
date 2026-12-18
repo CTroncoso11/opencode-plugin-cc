@@ -11,7 +11,7 @@ import { parseStopReviewOutput, resolveGateModel } from "../lib/review-gate.ts";
 import { TimeoutExceededError, type CompanionFailure } from "./errors.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
 import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
-import { errorOf, failed } from "./task-runner.ts";
+import { attempt, defectsAsFailures, errorOf, failed } from "./task-runner.ts";
 import { nowIso } from "./time.ts";
 
 const DEFAULT_TIMEOUT_MS = 840_000;
@@ -72,9 +72,8 @@ const watchedPrompt = (client: CompanionClient, sessionId: string, input: GateRe
     const opencode = yield* OpenCode;
     const timeoutMs = input.timeoutMs ?? gateTimeoutMs();
     const remaining = Math.max(1, timeoutMs - ((yield* Clock.currentTimeMillis) - input.startedAt));
-    const prompt = opencode.prompt(client, sessionId, buildStopReviewPrompt(input.lastAssistantMessage), {
-      agent: GATE_AGENT, allowShell: true, model, timeoutMs: remaining,
-    });
+    const text = yield* attempt(() => buildStopReviewPrompt(input.lastAssistantMessage));
+    const prompt = opencode.prompt(client, sessionId, text, { agent: GATE_AGENT, allowShell: true, model, timeoutMs: remaining });
     return yield* prompt.pipe(Effect.timeoutOrElse({
       duration: Duration.millis(remaining),
       orElse: () => Effect.fail(new TimeoutExceededError({ message: `timeout: the review did not finish within ${timeoutMs} ms` })),
@@ -99,13 +98,16 @@ export const gateReview = (input: GateReviewInput): Effect.Effect<GateOutcome, C
     return outcome;
   });
 
-export const layer = Layer.mergeAll(AuditLogLive, OpenCodeLive);
-
-/** Run the gate review with the live services; a failure becomes the reason to block. */
-export function runGateReview(input: GateReviewInput): Promise<GateOutcome> {
-  return Effect.runPromise(gateReview(input).pipe(
+/** The gate's outcome; any failure, a defect included, becomes the reason to block. */
+export const gateOutcome = (input: GateReviewInput): Effect.Effect<GateOutcome, never, OpenCode | AuditLog> =>
+  defectsAsFailures(gateReview(input)).pipe(
     Effect.catch((failure: CompanionFailure) =>
       Effect.succeed<GateOutcome>({ ok: false, reason: `The stop-time OpenCode review failed: ${errorOf(failure).message}` })),
-    Effect.provide(layer),
-  ));
+  );
+
+export const layer = Layer.mergeAll(AuditLogLive, OpenCodeLive);
+
+/** Run the gate review with the live services. */
+export function runGateReview(input: GateReviewInput): Promise<GateOutcome> {
+  return Effect.runPromise(gateOutcome(input).pipe(Effect.provide(layer)));
 }

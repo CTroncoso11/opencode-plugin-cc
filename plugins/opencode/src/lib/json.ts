@@ -13,3 +13,10 @@ export function stringField(value: unknown, key: string): string | undefined {
   const field = value[key];
   return typeof field === "string" ? field : undefined;
 }
+
+/** A record field of an unknown value, or undefined. */
+export function recordField(value: unknown, key: string): JsonRecord | undefined {
+  if (!isRecord(value)) return undefined;
+  const field = value[key];
+  return isRecord(field) ? field : undefined;
+}

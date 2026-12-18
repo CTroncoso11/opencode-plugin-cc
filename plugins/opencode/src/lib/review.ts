@@ -9,12 +9,12 @@ import { emptyUsage } from "../../scripts/lib/usage.mjs";
 import type {
   AdversarialResult, AdversaryChoice, ReviewCacheEntry, ReviewCacheParts, ReviewTarget,
 } from "../core/domain/review.ts";
-import type { Usage } from "../core/domain/usage.ts";
+import { usageOrNull, type Usage } from "../core/domain/usage.ts";
 import type { OptionSchema } from "./args.ts";
 import { getConfig } from "./config.ts";
 import { errorCode, messageOf, usageError } from "./errors.ts";
 import { readJson, writeJson } from "./fs.ts";
-import { isRecord } from "./json.ts";
+import { isRecord, stringField } from "./json.ts";
 import { fillTemplate } from "./prompt-template.ts";
 import { renderNativeReview } from "./render.ts";
 import { stateRoot } from "./state.ts";
@@ -224,32 +224,14 @@ function cacheName(key: string): string {
   return `${key}.json`;
 }
 
-const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
-
-function usageOrNull(value: unknown): Usage | null {
-  if (!isRecord(value) || !isRecord(value["tokens"])) return null;
-  const { tokens, costUSD, steps, cacheHitRatio } = value;
-  const count = (key: string): number => {
-    const value = tokens[key];
-    return typeof value === "number" ? value : 0;
-  };
-  if (typeof costUSD !== "number" || typeof steps !== "number") return null;
-  return {
-    tokens: { input: count("input"), output: count("output"), reasoning: count("reasoning"), cacheRead: count("cacheRead"), cacheWrite: count("cacheWrite") },
-    costUSD,
-    steps,
-    cacheHitRatio: typeof cacheHitRatio === "number" ? cacheHitRatio : null,
-  };
-}
-
 export function readReviewCache(workspace: string, key: string): ReviewCacheEntry | null {
   const entry = readJson(path.join(cacheDir(workspace), cacheName(key)));
   if (!isRecord(entry) || entry["version"] !== CACHE_VERSION || typeof entry["rendered"] !== "string") return null;
   return {
     jobId: String(entry["jobId"] ?? ""),
     createdAt: String(entry["createdAt"] ?? ""),
-    model: textOrNull(entry["model"]),
-    agent: textOrNull(entry["agent"]),
+    model: stringField(entry, "model") ?? null,
+    agent: stringField(entry, "agent") ?? null,
     rendered: entry["rendered"],
     summary: String(entry["summary"] ?? ""),
     usage: usageOrNull(entry["usage"]),
