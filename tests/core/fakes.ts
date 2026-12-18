@@ -14,6 +14,7 @@ import { Process, type CommandResult } from "../../plugins/opencode/src/core/ser
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
+import type { JsonRecord } from "../../plugins/opencode/src/lib/json.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
 import type { JobData, StateData } from "../../plugins/opencode/src/lib/state.ts";
 
@@ -35,6 +36,8 @@ export interface World {
   readonly claudeSessionId?: string;
   /** The OpenCode answer to every prompt; defaults to a failure. */
   readonly prompt?: (sessionId: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
+  /** The OpenCode answer to every server command; defaults to a failure. */
+  readonly command?: (sessionId: string, name: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
   /** Process IDs that run the companion script. */
   readonly companionPids?: ReadonlyArray<number>;
   readonly alivePids?: ReadonlyArray<number>;
@@ -51,8 +54,10 @@ export interface Recorder {
   readonly upserts: Array<{ readonly workspace: string; readonly job: JobData }>;
   readonly sessions: string[];
   readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
+  readonly commands: Array<{ readonly sessionId: string; readonly name: string; readonly text: string }>;
   readonly killed: number[];
   readonly audited: string[];
+  readonly appended: Array<{ readonly workspace: string; readonly record: JsonRecord }>;
 }
 
 export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
@@ -61,7 +66,7 @@ const notInTests = (what: string) => Effect.die(`${what} is not available in uni
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
-    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], audited: [],
+    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], audited: [], appended: [],
   };
   const stateOf = (workspace: string): WorkspaceState => ({
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
@@ -78,7 +83,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         recorder.audited.push(jobId);
         return true;
       }),
-      append: () => Effect.succeed(false),
+      append: (workspace, record) => Effect.sync(() => {
+        recorder.appended.push({ workspace, record });
+        return true;
+      }),
       read: () => Effect.succeed([]),
     }),
     Layer.succeed(Git, {
@@ -114,6 +122,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       prompt: (_client, sessionId, text) => Effect.suspend(() => {
         recorder.prompts.push({ sessionId, text });
         return world.prompt?.(sessionId, text) ?? Effect.fail(new OpenCodeError({ message: "no prompts in unit tests" }));
+      }),
+      command: (_client, sessionId, name, text) => Effect.suspend(() => {
+        recorder.commands.push({ sessionId, name, text });
+        return world.command?.(sessionId, name, text) ?? Effect.fail(new OpenCodeError({ message: "no commands in unit tests" }));
       }),
     }),
     Layer.succeed(Process, {

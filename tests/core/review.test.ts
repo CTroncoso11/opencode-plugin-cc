@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { createGitRepo, createTmpDir } from "../helpers.mjs";
+import { field, storedJobs, useDataDir } from "../support.ts";
+import { serveV2 } from "../v2-fixture.mjs";
+import { makeWorld, type World } from "./fakes.ts";
+import { review } from "../../plugins/opencode/src/core/commands/review.ts";
+import { StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
+
+const SERVER_ENV = ["OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME", "OPENCODE_SETTLE_TIMEOUT_MS"] as const;
+
+/** Point the companion at a fake server for one test. */
+function useServer(t: TestContext, baseUrl: string): void {
+  const saved = SERVER_ENV.map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, {
+    OPENCODE_SERVER_URL: baseUrl, OPENCODE_SERVER_PASSWORD: "fixture", OPENCODE_SERVER_USERNAME: "opencode", OPENCODE_SETTLE_TIMEOUT_MS: "100",
+  });
+  t.after(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
+
+/** A git repository, a fake server for the client, and test Layers with the real state store. */
+async function setup(t: TestContext, world: World = {}) {
+  useDataDir(t, createTmpDir("opencode-core-review"));
+  const repo = await createGitRepo(t, { branch: "main", files: { "app.js": "export const one = 1;\n" } });
+  const server = await serveV2(t);
+  useServer(t, server.baseUrl);
+  const { layer, recorder } = makeWorld(world);
+  return { repo, layer, recorder };
+}
+
+const runReview = (argv: ReadonlyArray<string>) => review(argv).pipe(Effect.provide(StateStoreWithLock));
+
+test("review reports a clean tree without creating an OpenCode session", async (t) => {
+  const { repo, layer, recorder } = await setup(t);
+  const code = await Effect.runPromise(runReview(["--cwd", repo]).pipe(Effect.provide(layer)));
+  assert.equal(code, 0);
+  const [job] = storedJobs(repo);
+  assert.equal(job?.["status"], "completed");
+  assert.equal(field(job, "review", "empty"), true);
+  assert.deepEqual(recorder.sessions, []);
+  assert.deepEqual(recorder.audited, [job?.id]);
+});
+
+test("interrupting a review interrupts its OpenCode command, fails the job and audits it", async (t) => {
+  const started = Deferred.makeUnsafe<void>();
+  const state = { interrupted: false };
+  const command = () => Deferred.succeed(started, undefined).pipe(
+    Effect.andThen(Effect.never),
+    Effect.onInterrupt(() => Effect.sync(() => {
+      state.interrupted = true;
+    })),
+  );
+  const { repo, layer, recorder } = await setup(t, { command });
+  fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
+
+  const exit = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(runReview(["--cwd", repo, "--no-cache"]));
+    yield* Deferred.await(started);
+    yield* Fiber.interrupt(fiber);
+    return yield* Fiber.await(fiber);
+  }).pipe(Effect.provide(layer)));
+
+  assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+  assert.equal(state.interrupted, true);
+  assert.deepEqual(recorder.commands.map((call) => [call.name, call.text]), [["review", ""]]);
+  const [job] = storedJobs(repo);
+  assert.equal(job?.["status"], "failed");
+  assert.equal(job?.["opencodeSessionId"], "session-1");
+  assert.deepEqual(field(job, "review", "cache"), { hit: false, bypassed: true });
+  assert.deepEqual(recorder.audited, [job?.id]);
+});

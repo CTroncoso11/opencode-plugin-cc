@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect";
-import { resetGateBaseline } from "../../../scripts/lib/review-gate.mjs";
+import { resetGateBaseline } from "../../lib/review-gate.ts";
 import { messageOf, StateError } from "../errors.ts";
 
 /** The stop review gate's record of what it last reviewed. */

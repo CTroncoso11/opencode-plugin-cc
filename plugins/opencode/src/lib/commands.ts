@@ -32,7 +32,7 @@ export function core(name: CoreCommand): CommandModule {
 
 export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | CommandModule>> = {
   setup: () => core("setup"),
-  review: () => import("../../scripts/commands/review.mjs"),
+  review: () => core("review"),
   task: () => core("task"),
   "task-worker": () => core("task-worker"),
   "task-resume-candidate": () => core("task-resume-candidate"),

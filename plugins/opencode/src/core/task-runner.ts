@@ -65,9 +65,9 @@ export function errorOfCause(cause: Cause.Cause<CompanionFailure>): Error {
   return defect instanceof Error ? defect : new Error(messageOf(defect));
 }
 
-const attempt = <A>(run: () => A): Effect.Effect<A, CompanionFailure> => Effect.try({ try: run, catch: failed });
+export const attempt = <A>(run: () => A): Effect.Effect<A, CompanionFailure> => Effect.try({ try: run, catch: failed });
 
-const attemptPromise = <A>(run: () => Promise<A>): Effect.Effect<A, CompanionFailure> => Effect.tryPromise({ try: run, catch: failed });
+export const attemptPromise = <A>(run: () => Promise<A>): Effect.Effect<A, CompanionFailure> => Effect.tryPromise({ try: run, catch: failed });
 
 /**
  * Run a job with its lifecycle: running, then completed with the body's

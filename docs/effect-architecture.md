@@ -66,7 +66,7 @@ Command programs get a service with `yield* Name`; the command module exports
 | `StateStore` | Read and update `state.json`, job logs | native; `modify` under `FileLock` with an atomic write | - |
 | `JobHealer` | Reconcile jobs that finished on the server while their worker died | wraps the v3 `healJobs` (`auto-heal.mjs`) | native on `OpenCode` + `StateStore` + `Git` |
 | `OpenCode` | The V2 service: probe, version, providers, last activity, background jobs, client | promise client, decodes with Schema | sessions, prompts, completion (events with polling fallback), permissions, diff |
-| `ReviewGate` | The stop gate baseline | wraps `review-gate.mjs` | native |
+| `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` | - |
 | `Worktree` | Scoped job worktree with apply/discard | wraps `worktree.mjs` | native on `Git` |
 | `Notifier` | Desktop notifications; `NotifierSilent` when off | wraps `notify.mjs` | native on `Process` |
 | `AuditLog` | Audit lines of finished jobs, decoded with Schema | wraps `audit.mjs` | native |

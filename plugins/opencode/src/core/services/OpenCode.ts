@@ -35,11 +35,16 @@ export class OpenCode extends Context.Service<OpenCode, {
    * effect ends. A rejection keeps the client's error as `cause`.
    */
   readonly prompt: (client: CompanionClient, sessionId: string, text: string, options: PromptOptions) => Effect.Effect<SessionMessage, OpenCodeError>;
+  /** Run a server command (such as the built-in /review) and wait until the session is idle; interruption interrupts the session. */
+  readonly command: (client: CompanionClient, sessionId: string, name: string, text: string, options: PromptOptions) => Effect.Effect<SessionMessage, OpenCodeError>;
 }>()("opencode/OpenCode") {}
 
 export interface SessionInput {
   readonly title: string;
   readonly readOnly: boolean;
+  /** A read-only session that may still run shell commands (git) or subagents, as reviews do. */
+  readonly allowShell?: boolean;
+  readonly allowSubagent?: boolean;
 }
 
 const ProviderList = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) });
@@ -64,6 +69,11 @@ const prompt = (client: CompanionClient, sessionId: string, text: string, option
     (_admitted, exit) => (Exit.isSuccess(exit) || waiting ? Effect.void : Effect.promise(() => client.abortSession(sessionId).then(() => undefined, () => undefined))),
   );
 };
+
+const command = (client: CompanionClient, sessionId: string, name: string, text: string, options: PromptOptions) =>
+  request(() => client.sendCommand(sessionId, name, text, options)).pipe(
+    Effect.onInterrupt(() => Effect.promise(() => client.abortSession(sessionId).then(() => undefined, () => undefined))),
+  );
 
 const client = (directory: string, options: { readonly start?: boolean } = {}) =>
   Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });
@@ -93,6 +103,8 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
       return new Map(entries.flatMap(Option.toArray));
     }),
   client,
-  createSession: (connected, { title, readOnly }) => request(() => connected.createSession({ title, readOnly })).pipe(Effect.map((session) => session.id)),
+  createSession: (connected, { title, readOnly, allowShell, allowSubagent }) =>
+    request(() => connected.createSession({ title, readOnly, allowShell, allowSubagent })).pipe(Effect.map((session) => session.id)),
   prompt,
+  command,
 });
