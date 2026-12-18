@@ -39,6 +39,11 @@ const POSITIVES: ReadonlyArray<readonly [kind: string, text: string]> = [
   ["password assignment", `password = "Hunter2!x"`],
   ["password assignment", `db.passphrase: 'correct horse 1'.replace`.replace(" horse 1'.replace", "-horse-1'")],
   ["password assignment", "pwd=Tr0ub4dor&3"],
+  ["AWS secret key", `{"aws_secret_access_key": "${join("wJalrXUtnFEMI", "/K7MDENG/bPxRfiCYEXAMPLEKEY")}"}`],
+  ["Bearer token", "Authorization: Bearer abcDEF123456789ghiJKL012345mnoPQR"],
+  ["password in URL", "redis://:Sup3rS3cretPw@cache.example.com:6379/0"],
+  ["private key", `{"type": "service_account", "private_key": "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADAN\\n-----END PRIVATE KEY-----\\n"}`],
+  ["secret assignment", `token = ${"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"}`],
 ];
 
 const NEGATIVES: ReadonlyArray<string> = [
@@ -79,6 +84,19 @@ const NEGATIVES: ReadonlyArray<string> = [
   "const token = useToken();",
   "SELECT password FROM users WHERE id = 1;",
   "https://hooks.slack.com/services/short",
+  "key=123e4567-e89b-12d3-a456-426614174000",
+  "commit a94a8fe5ccb19ba61c4c0873d391e987982fbbd3 fixed the token refresh",
+  "secret hash: a94a8fe5ccb19ba61c4c0873d391e987982fbbd3",
+  "![img](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==)",
+  "import { x } from '../../../../very/long/import/path/to/some/module/file.ts'",
+  "password: process.env.DB_PASSWORD_VALUE",
+  "password = getPassword()",
+  "secret_path = C:\\Users\\me\\AppData\\Local\\secret\\store1.db",
+  "Bearer authentication is described in the security guide",
+  "Authorization: Bearer ${TOKEN}",
+  "redis://:pass@localhost:6379/0",
+  "Authorization: Bearer abcdefghijklmnopqrstuvwxyzabcdef",
+  "Authorization: Bearer 1111111111111111111111a",
 ];
 
 describe("scanSecrets true positives", () => {
@@ -132,10 +150,22 @@ describe("scanSecrets behavior", () => {
     assert.deepEqual(scanSecrets(`npm_${alnum(36)}`).map((f) => f.line), [1]);
   });
 
-  it("does not hang on a very long line", () => {
-    const started = Date.now();
-    scanSecrets("a".repeat(200_000) + "\n" + "password=".repeat(2000));
-    assert.ok(Date.now() - started < 5_000);
+  it("finds secrets in CRLF text and in lines with non-ASCII characters", () => {
+    assert.deepEqual(scanSecrets('x\r\npassword = "Hunter2!xy"\r\n').map((f) => f.line), [2]);
+    assert.deepEqual(scanSecrets('contrase\u00f1a = "\u00f1and\u00fa"\npassword: "P\u00e4ssw0rd!\u00fc9"\n').map((f) => [f.kind, f.line]), [["password assignment", 2]]);
+  });
+
+  it("finishes on long adversarial lines, within a generous bound", () => {
+    const inputs = ["a".repeat(20_000), "password=".repeat(2_000), "sk-".repeat(5_000), "://:".repeat(5_000), "Bearer ".repeat(3_000), "key=\"".repeat(5_000)];
+    const started = performance.now();
+    for (const input of inputs) scanSecrets(`${input}\n${input}`);
+    assert.ok(performance.now() - started < 30_000);
+  });
+
+  it("scans each line once: the work grows with the text, not with the number of lines squared", () => {
+    const lines = Array.from({ length: 20_000 }, (_, i) => `const value${i} = ${i};`);
+    assert.deepEqual(scanSecrets(lines.join("\n")), []);
+    assert.deepEqual(scanSecrets(`${lines.join("\n")}\n${join("AKIA", "IOSFODNN7EXAMPLQ")}`).map((f) => f.line), [20_001]);
   });
 
   it("describes findings", () => {

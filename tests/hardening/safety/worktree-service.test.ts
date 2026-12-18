@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { Cause, Effect, Exit, Fiber, Option } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Option } from "effect";
 import { makeRepo, read, write } from "./repo-fixture.ts";
 import type { WorktreeInfo } from "../../../plugins/opencode/src/core/domain/worktree.ts";
 import { GitError, WorktreeConflictError } from "../../../plugins/opencode/src/core/errors.ts";
@@ -62,11 +62,12 @@ describe("Worktree.acquire", () => {
     const { repo, git } = await makeRepo(t);
     let created: WorktreeInfo | undefined;
     const program = Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
       const fiber = yield* Effect.forkChild(scoped(repo, "svc4", "apply", (info) => {
         created = info;
-        return Effect.never;
+        return Deferred.succeed(ready, undefined).pipe(Effect.andThen(Effect.never));
       }));
-      while (!created) yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+      yield* Deferred.await(ready).pipe(Effect.timeout("30 seconds"));
       yield* Fiber.interrupt(fiber);
     });
     await Effect.runPromise(program.pipe(Effect.provide(WorktreeLive)));

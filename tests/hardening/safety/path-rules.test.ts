@@ -149,6 +149,37 @@ describe("editRulesFor and editAllowed", () => {
     }
   });
 
+  it("protects credential files at any depth but not look-alikes", () => {
+    const { rules } = editRulesFor({});
+    for (const file of [".npmrc", "apps/web/.npmrc", "cert.pem", "deploy/keys/server.key", "id_rsa", "home/.ssh/id_rsa.pub", "id_ed25519", ".env.local", "a/b/.env"]) {
+      assert.equal(editAllowed(file, rules), false, file);
+    }
+    for (const file of ["docs/pem.md", "src/keyboard.ts", "src/monkey.ts", "npmrc.md", "src/rsa_id.ts"]) {
+      assert.equal(editAllowed(file, rules), true, file);
+    }
+  });
+
+  it("matches an in-the-middle ** through editAllowed", () => {
+    const { rules } = editRulesFor({ allowPaths: ["src/**/gen/*.ts"], allowProtected: true });
+    for (const file of ["src/gen/a.ts", "src/x/gen/a.ts", "src/x/y/gen/a.ts"]) assert.equal(editAllowed(file, rules), true, file);
+    for (const file of ["gen/a.ts", "lib/gen/a.ts", "src/x/other/a.ts"]) assert.equal(editAllowed(file, rules), false, file);
+  });
+
+  it("ends a workspace given with a trailing slash the same as without", () => {
+    assert.equal(normalizePathGlob("/work/ws/a/b.ts", "/work/ws/"), "a/b.ts");
+    assert.equal(normalizePathGlob("/work/ws/a/", "/work/ws/"), "./a/");
+    assert.throws(() => normalizePathGlob("/work/other/a.ts", "/work/ws/"), /outside the workspace/);
+  });
+
+  it("treats a missing glob as empty", () => {
+    assert.throws(() => normalizePathGlob(null as unknown as string), /cannot be empty/);
+  });
+
+  it("does not treat a path that resolves outside through .. in the middle as inside", () => {
+    assert.throws(() => normalizePathGlob("/work/ws/a/../../etc/passwd", "/work/ws"), /outside the workspace/);
+    assert.throws(() => normalizePathGlob("a/../../x", "/work/ws"), /must not contain/);
+  });
+
   it("applies backslash paths as slash paths", () => {
     const { rules } = editRulesFor({});
     assert.equal(editAllowed("app\\.env", rules), false);

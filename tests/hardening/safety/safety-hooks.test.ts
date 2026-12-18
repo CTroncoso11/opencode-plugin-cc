@@ -24,17 +24,30 @@ interface FakeServer {
   permissions: PermissionRule[];
 }
 
-function fakeServer(snapshotFiles: ReadonlyArray<string> | null = null, permissions: PermissionRule[] = []): FakeServer {
+function fakeServer(snapshotFiles: ReadonlyArray<string> | null = null, permissions: PermissionRule[] = [], failures: { getSession?: Error; setSessionPermissions?: Error } = {}): FakeServer {
   const server: FakeServer = { permissionWrites: [], permissions, client: undefined as unknown as CompanionClient };
   const partial = {
-    getSession: async () => ({ permissions: server.permissions }),
+    getSession: async () => {
+      if (failures.getSession) throw failures.getSession;
+      return { permissions: server.permissions };
+    },
     setSessionPermissions: async (_id: string, next: PermissionRule[]) => {
+      if (failures.setSessionPermissions) throw failures.setSessionPermissions;
       server.permissionWrites.push(next);
       server.permissions = next;
     },
     getMessagePage: async () => ({ data: snapshotFiles ? [{ type: "assistant", snapshot: { files: snapshotFiles }, time: { created: 1 } }] : [] }),
   };
-  return Object.assign(server, { client: partial as unknown as CompanionClient });
+  const strict = new Proxy(partial, {
+    get: (target, name): unknown => {
+      if (name in target) return Reflect.get(target, name);
+      if (typeof name === "symbol" || name === "then") return undefined;
+      return () => {
+        throw new Error(`the safety hook called a client method the test does not model: ${name}`);
+      };
+    },
+  });
+  return Object.assign(server, { client: strict as unknown as CompanionClient });
 }
 
 const hook = (() => {
@@ -173,6 +186,25 @@ describe("onBeforePrompt", () => {
     assert.deepEqual(server.permissionWrites, [[]]);
   });
 
+  it("refuses to run unguarded when the session rules cannot be read", async (t) => {
+    const { repo } = await makeRepo(t);
+    const server = fakeServer(null, [], { getSession: new Error("server gone") });
+    const { ctx } = contextFor(repo, { id: "f1" }, server);
+    await assert.rejects(async () => hook.before(ctx), /server gone/);
+    assert.deepEqual(server.permissionWrites, []);
+    assert.equal(findJob(repo, "f1")?.["editRules"], undefined);
+  });
+
+  it("refuses to run unguarded when the session rules cannot be written", async (t) => {
+    const { repo } = await makeRepo(t);
+    const server = fakeServer(null, [], { setSessionPermissions: new Error("permission write rejected") });
+    const { ctx, logs } = contextFor(repo, { id: "f2" }, server, { flags: { "allow-path": ["src/"] } });
+    await assert.rejects(async () => hook.before(ctx), /permission write rejected/);
+    assert.deepEqual(server.permissionWrites, []);
+    assert.equal(findJob(repo, "f2")?.["editRules"], undefined);
+    assert.deepEqual(logs, []);
+  });
+
   it("sweeps snapshots of forgotten jobs, and survives a failing sweep", async (t) => {
     const { repo, git } = await makeRepo(t);
     const head = (await git("rev-parse", "HEAD")).trim();
@@ -230,6 +262,17 @@ describe("onAfterRun", () => {
     const mixed = contextFor(repo, { id: "ar6", filesChanged: { files: [".env", 3], source: "git" }, editRules: { allow: [], allowProtected: false, rules } }, fakeServer());
     await hook.after(mixed.ctx, result);
     assert.equal(findJob(repo, "ar6")?.["editViolations"], undefined);
+  });
+
+  it("flags nothing and records no files when OpenCode reports no snapshot files for an in-place job", async (t) => {
+    const { repo, git } = await makeRepo(t);
+    const before = (await git("rev-parse", "HEAD^{tree}")).trim();
+    const rules = [{ action: "edit", resource: ".env", effect: "deny" }];
+    const { ctx } = contextFor(repo, { id: "ar7", opencodeSessionId: "ses_1", worktreeBefore: before, editRules: { allow: [], allowProtected: false, rules } }, fakeServer([]));
+    await hook.after(ctx, result);
+    const job = findJob(repo, "ar7");
+    assert.equal(job?.["editViolations"], undefined);
+    assert.ok(job?.["worktreeAfter"]);
   });
 
   it("never fails the run when recording fails", async (t: TestContext) => {

@@ -289,6 +289,22 @@ describe("recordStoppedJob", () => {
   });
 });
 
+describe("recordStoppedJob when the end state cannot be read", () => {
+  it("records nothing for an isolated job whose worktree is not a git worktree, and keeps the job record", async (t) => {
+    const { repo } = await makeRepo(t);
+    const folder = path.join(repo, "..", `hard-safety-notwt-${process.pid}`);
+    fs.mkdirSync(folder, { recursive: true });
+    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+    const wt = { path: folder, branch: "opencode/broken", base: "0".repeat(40) };
+    upsertJob(repo, { id: "stop6", status: "cancelled", worktree: wt });
+    await assert.doesNotReject(recordStoppedJob(repo, "stop6"));
+    const stored = findJob(repo, "stop6");
+    assert.equal(stored?.["isolation"], undefined);
+    assert.equal(stored?.["worktreeAfter"], undefined);
+    assert.deepEqual(stored?.worktree, wt);
+  });
+});
+
 describe("requireFinishedJob", () => {
   it("needs a reference and a known job", async (t) => {
     const { repo } = await makeRepo(t);

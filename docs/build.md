@@ -21,7 +21,7 @@ at runtime.
 | `tests/*.test.ts` | Tests of the modules and of the CLI as a process (TypeScript, node:test and bun test); `tests/support.ts` has typed helpers, `tests/v2-fixture.d.mts` types the fake OpenCode server |
 | `tests/*.test.mjs` | Tests of the tooling: agents, CI, install and release files |
 | `tests/core/` | Unit tests of the Effect core (TypeScript, node:test and bun test) |
-| `tests/hardening/<area>/` | Hardening tests per area (for example `safety`: worktrees, path rules, secret scan), run by `npm test`; `npm run coverage` prints line and branch coverage of the sources |
+| `tests/hardening/<area>/` | Hardening tests per area (for example `safety`: worktrees, path rules, secret scan), run by `npm test`; `npm run coverage` prints line, branch and function coverage of the sources and fails below 90 / 80 / 85 %; `npm run coverage:safety` does the same for the safety sources (97 / 90 / 90 %) |
 | `tsconfig.json` | Type checking of the plugin (Node types only) |
 | `scripts/tsconfig.json` | Type checking of the build tooling (Bun types) |
 | `eslint.config.mjs` | Lint rules that forbid `any` |

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { makeRepo, read, write } from "./repo-fixture.ts";
@@ -336,5 +337,223 @@ describe("ignoredFiles", () => {
     const { repo } = await makeRepo(t, { ".gitignore": "*.log\ndist/\n", "a.txt": "a\n" });
     assert.deepEqual(await ignoredFiles(repo, []), []);
     assert.deepEqual((await ignoredFiles(repo, ["x.log", "a.txt", "dist/out.js"])).sort(), ["dist/out.js", "x.log"]);
+  });
+});
+
+describe("applying job changes onto a working tree that moved", () => {
+  it("applies over staged changes to a different file and leaves the index as it was", async (t) => {
+    const { repo, git } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "m1");
+    write(wt.path, "a.txt", "one\nJOB\nthree\n");
+    write(repo, "b.txt", "staged\n");
+    await git("add", "b.txt");
+    const result = await applyJobWorktree(repo, wt);
+    assert.equal(result.applied, true);
+    assert.equal(read(repo, "a.txt"), "one\nJOB\nthree\n");
+    assert.equal((await git("diff", "--cached", "--name-only")).trim(), "b.txt");
+    assert.equal((await git("diff", "--name-only")).trim(), "a.txt");
+  });
+
+  it("conflicts, and writes nothing, when staged changes touch the lines the job changed", async (t) => {
+    const { repo, git } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "m2");
+    write(wt.path, "a.txt", "one\nJOB\nthree\n");
+    write(repo, "a.txt", "one\nSTAGED\nthree\n");
+    await git("add", "a.txt");
+    const result = await applyJobWorktree(repo, wt);
+    assert.equal(result.applied, false);
+    assert.deepEqual(result.conflicts, ["a.txt"]);
+    assert.equal(read(repo, "a.txt"), "one\nSTAGED\nthree\n");
+    assert.equal((await git("diff", "--cached", "--name-only")).trim(), "a.txt");
+  });
+
+  it("conflicts when the job adds a file that exists untracked in the repository", async (t) => {
+    const { repo, git } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "m3");
+    write(wt.path, "fresh.txt", "job\n");
+    write(repo, "fresh.txt", "untracked mine\n");
+    assert.match(await git("status", "--porcelain"), /\?\? fresh\.txt/);
+    const result = await applyJobWorktree(repo, wt);
+    assert.deepEqual(result, { applied: false, files: ["fresh.txt"], conflicts: ["fresh.txt"] });
+    assert.equal(read(repo, "fresh.txt"), "untracked mine\n");
+  });
+
+  it("still reverses an applied change after the user committed it", async (t) => {
+    const { repo, git } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "m4");
+    write(wt.path, "a.txt", "one\nJOB\nthree\n");
+    const diff = await diffJobWorktree(repo, wt);
+    await applyPatch(repo, diff);
+    await git("commit", "-qam", "take the job's change");
+    const result = await applyPatch(repo, diff, { reverse: true });
+    assert.equal(result.applied, true);
+    assert.equal(read(repo, "a.txt"), "one\ntwo\nthree\n");
+  });
+
+  it("refuses to reverse an applied change after the user rewrote the same lines", async (t) => {
+    const { repo, git } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "m5");
+    write(wt.path, "a.txt", "one\nJOB\nthree\n");
+    const diff = await diffJobWorktree(repo, wt);
+    await applyPatch(repo, diff);
+    write(repo, "a.txt", "one\nREWRITTEN\nthree\n");
+    await git("commit", "-qam", "rewrite");
+    const result = await applyPatch(repo, diff, { reverse: true });
+    assert.equal(result.applied, false);
+    assert.deepEqual(result.conflicts, ["a.txt"]);
+    assert.equal(read(repo, "a.txt"), "one\nREWRITTEN\nthree\n");
+  });
+});
+
+describe("unusual changes in a job worktree", () => {
+  it("carries an executable bit change and reverses it", { skip: process.platform === "win32" && "Windows files have no executable bit" }, async (t) => {
+    const { repo, git } = await makeRepo(t, { "run.sh": "echo hi\n" }, [["core.fileMode", "true"]]);
+    const wt = await createJobWorktree(repo, "u1");
+    fs.chmodSync(path.join(wt.path, "run.sh"), 0o755);
+    const diff = await diffJobWorktree(repo, wt);
+    assert.deepEqual(diff.files, ["run.sh"]);
+    assert.match(diff.patch, /new mode 100755/);
+    assert.equal((await applyPatch(repo, diff)).applied, true);
+    assert.match(await git("ls-files", "--stage", "run.sh"), /^100755/);
+    assert.equal((await applyPatch(repo, diff, { reverse: true })).applied, true);
+  });
+
+  it("shows a rename as a delete and an add, and applies and reverses both", async (t) => {
+    const { repo } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "u2");
+    fs.renameSync(path.join(wt.path, "b.txt"), path.join(wt.path, "renamed.txt"));
+    const diff = await diffJobWorktree(repo, wt);
+    assert.deepEqual([...diff.files].sort(), ["b.txt", "renamed.txt"]);
+    assert.equal((await applyPatch(repo, diff)).applied, true);
+    assert.equal(fs.existsSync(path.join(repo, "b.txt")), false);
+    assert.equal(read(repo, "renamed.txt"), "bee\n");
+    assert.equal((await applyPatch(repo, diff, { reverse: true })).applied, true);
+    assert.equal(read(repo, "b.txt"), "bee\n");
+    assert.equal(fs.existsSync(path.join(repo, "renamed.txt")), false);
+  });
+
+  it("conflicts when the job edits a file the user renamed", async (t) => {
+    const { repo, git } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "u3");
+    write(wt.path, "b.txt", "job bee\n");
+    await git("mv", "b.txt", "moved.txt");
+    const result = await applyJobWorktree(repo, wt);
+    assert.equal(result.applied, false);
+    assert.deepEqual(result.conflicts, ["b.txt"]);
+    assert.equal(read(repo, "moved.txt"), "bee\n");
+  });
+
+  it("round-trips file names with spaces, unicode and quotes", async (t) => {
+    const names = ["with space.txt", "caf\u00e9 \u65e5\u672c.txt", "it's quoted.txt"];
+    const { repo } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "u4");
+    for (const name of names) write(wt.path, name, `content of ${name}\n`);
+    const diff = await diffJobWorktree(repo, wt);
+    assert.deepEqual([...diff.files].sort(), [...names].sort());
+    assert.equal((await applyPatch(repo, diff)).applied, true);
+    for (const name of names) assert.equal(read(repo, name), `content of ${name}\n`);
+    assert.equal((await applyPatch(repo, diff, { reverse: true })).applied, true);
+    for (const name of names) assert.equal(fs.existsSync(path.join(repo, name)), false, name);
+  });
+
+  it("reports a conflict on a file name with a space and writes nothing", async (t) => {
+    const { repo } = await makeRepo(t, { "my file.txt": "a\nb\nc\n" });
+    const wt = await createJobWorktree(repo, "u5");
+    write(wt.path, "my file.txt", "a\nJOB\nc\n");
+    write(repo, "my file.txt", "a\nMINE\nc\n");
+    const result = await applyJobWorktree(repo, wt);
+    assert.equal(result.applied, false);
+    assert.deepEqual(result.conflicts, ["my file.txt"]);
+    assert.equal(read(repo, "my file.txt"), "a\nMINE\nc\n");
+  });
+
+  it("carries a symlink as a link, when the platform can make one", async (t) => {
+    const { repo } = await makeRepo(t);
+    const wt = await createJobWorktree(repo, "u6");
+    try {
+      fs.symlinkSync("a.txt", path.join(wt.path, "link.txt"));
+    } catch {
+      t.skip("symlinks are not allowed here");
+      return;
+    }
+    const diff = await diffJobWorktree(repo, wt);
+    assert.deepEqual(diff.files, ["link.txt"]);
+    assert.match(diff.patch, /new file mode 120000/);
+    assert.equal((await applyPatch(repo, diff)).applied, true);
+    if (fs.lstatSync(path.join(repo, "link.txt")).isSymbolicLink()) assert.equal(fs.readlinkSync(path.join(repo, "link.txt")), "a.txt");
+    else assert.equal(read(repo, "link.txt"), "a.txt");
+  });
+});
+
+describe("a patch that points outside the repository", () => {
+  const escaping = (target: string): string =>
+    `diff --git a/${target} b/${target}\nnew file mode 100644\n--- /dev/null\n+++ b/${target}\n@@ -0,0 +1 @@\n+owned\n`;
+
+  it("refuses a path with .. and creates nothing outside", async (t) => {
+    const { repo } = await makeRepo(t);
+    const outside = path.join(path.dirname(repo), `escaped-${path.basename(repo)}.txt`);
+    t.after(() => fs.rmSync(outside, { force: true }));
+    const result = await applyPatch(repo, { files: [`../${path.basename(outside)}`], patch: escaping(`../${path.basename(outside)}`) });
+    assert.equal(result.applied, false);
+    assert.equal(fs.existsSync(outside), false);
+  });
+
+  it("refuses to write into the .git folder", async (t) => {
+    const { repo } = await makeRepo(t);
+    const result = await applyPatch(repo, { files: [".git/hooks/pre-commit"], patch: escaping(".git/hooks/pre-commit") });
+    assert.equal(result.applied, false);
+    assert.equal(fs.existsSync(path.join(repo, ".git", "hooks", "pre-commit")), false);
+  });
+});
+
+describe("discardJobWorktree when the OpenCode server holds the folder", () => {
+  const withServer = async (t: import("node:test").TestContext, status: number): Promise<string[]> => {
+    const requests: string[] = [];
+    const server = http.createServer((request, response) => {
+      requests.push(`${request.method} ${request.url}`);
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    const saved = process.env["OPENCODE_SERVER_URL"];
+    process.env["OPENCODE_SERVER_URL"] = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+    t.after(async () => {
+      if (saved === undefined) delete process.env["OPENCODE_SERVER_URL"];
+      else process.env["OPENCODE_SERVER_URL"] = saved;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    return requests;
+  };
+
+  it("asks the server to let go of the folder, then removes it", async (t) => {
+    const { repo } = await makeRepo(t);
+    const requests = await withServer(t, 200);
+    const wt = await createJobWorktree(repo, "h1");
+    assert.deepEqual(await discardJobWorktree(repo, wt), { leftover: null });
+    assert.ok(requests.length >= 1, "the server was asked");
+    assert.equal(fs.existsSync(wt.path), false);
+  });
+
+  it("still removes the worktree when the server refuses to let go", async (t) => {
+    const { repo } = await makeRepo(t);
+    const requests = await withServer(t, 500);
+    const wt = await createJobWorktree(repo, "h2");
+    assert.deepEqual(await discardJobWorktree(repo, wt), { leftover: null });
+    assert.ok(requests.length >= 1, "the server was asked");
+    assert.equal(fs.existsSync(wt.path), false);
+  });
+
+  it("still removes the worktree when the server cannot be reached", async (t) => {
+    const { repo } = await makeRepo(t);
+    const saved = process.env["OPENCODE_SERVER_URL"];
+    process.env["OPENCODE_SERVER_URL"] = "http://127.0.0.1:9";
+    t.after(() => {
+      if (saved === undefined) delete process.env["OPENCODE_SERVER_URL"];
+      else process.env["OPENCODE_SERVER_URL"] = saved;
+    });
+    const wt = await createJobWorktree(repo, "h3");
+    assert.deepEqual(await discardJobWorktree(repo, wt), { leftover: null });
+    assert.equal(fs.existsSync(wt.path), false);
   });
 });

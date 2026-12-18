@@ -403,7 +403,8 @@ its restrictions; use `--fresh` when switching to writable work.
   `--allow-protected`) are not in the snapshots: undo names them as not
   restored.
 - Protected files: every writable task session denies edits to `.env*` (`.env`,
-  `.env.local`, `.envrc`, ...), lockfiles (`package-lock.json`, `yarn.lock`,
+  `.env.local`, `.envrc`, ...), credentials (`.npmrc`, `*.pem`, `*.key`,
+  `id_rsa*`, `id_ed25519*`), lockfiles (`package-lock.json`, `yarn.lock`,
   `pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`, `go.sum`, `poetry.lock`,
   `uv.lock`, `Podfile.lock`, `mix.lock`, `Package.resolved`,
   `gradle.lockfile` and others) and the `migrations/` and `db/migrate/`

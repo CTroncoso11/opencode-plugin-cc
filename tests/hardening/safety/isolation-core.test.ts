@@ -135,3 +135,81 @@ test("two jobs sharing one worktree are both recorded when it is discarded", asy
   for (const id of ["t1", "t2"]) assert.equal((jobs.find((j) => j.id === id)?.["isolation"] as { state: string }).state, "discarded", id);
   assert.deepEqual(recorder.unpinned, [["t1", "t2"]]);
 });
+
+const failureMessage = (exit: Exit.Exit<unknown, { readonly message: string }>): string =>
+  Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))?.message ?? "" : "";
+
+for (const state of ["applied", "undone", "discarded"] as const) {
+  test(`discard of a ${state} job refuses when its worktree folder is already gone`, async () => {
+    const done = job({ isolation: { state } });
+    const { layer, recorder } = makeWorld({ states: { [WORKSPACE]: { jobs: [done] } } });
+    const { value } = await run(Effect.exit(discardIsolatedJob(WORKSPACE, done, WT)), layer);
+    assert.match(failureMessage(value), new RegExp(`already ${state}`));
+    assert.deepEqual(recorder.discarded, []);
+    assert.deepEqual(recorder.states, []);
+  });
+
+  test(`discard of a ${state} job removes only the leftover folder and keeps the record`, async () => {
+    const done = job({ isolation: { state } });
+    const { layer, recorder } = world([done]);
+    const { value } = await run(discardIsolatedJob(WORKSPACE, done, WT), layer);
+    assert.deepEqual(value, { files: [], leftover: null, state });
+    assert.deepEqual(recorder.discarded, [WT.path]);
+    assert.deepEqual(recorder.states, []);
+  });
+}
+
+test("undo of a pending isolated job only lists the files on a dry run", async () => {
+  const { layer, recorder } = world([job()]);
+  const { value } = await run(undoJob(WORKSPACE, job(), true), layer);
+  assert.deepEqual(value, { action: "discard", applied: false, files: ["f.txt"], conflicts: [] });
+  assert.deepEqual(recorder.discarded, []);
+  assert.deepEqual(recorder.states, []);
+});
+
+test("undo of a pending isolated job discards the worktree and records it", async () => {
+  const { layer, recorder } = world([job()]);
+  const { value } = await run(undoJob(WORKSPACE, job(), false), layer);
+  assert.deepEqual(value, { action: "discard", applied: true, files: ["f.txt"], conflicts: [], leftover: null });
+  assert.deepEqual(recorder.discarded, [WT.path]);
+  assert.equal((lastJobs(recorder.states)[0]?.["isolation"] as { state: string }).state, "discarded");
+});
+
+test("undo of a job that was already undone is refused", async () => {
+  const { layer } = world([]);
+  const { value } = await run(Effect.exit(undoJob(WORKSPACE, job({ undone: true }), false)), layer);
+  assert.match(failureMessage(value), /already undone/);
+});
+
+test("undo of an isolated job that was discarded is refused", async () => {
+  const { layer } = world([]);
+  const { value } = await run(Effect.exit(undoJob(WORKSPACE, job({ isolation: { state: "discarded" } }), false)), layer);
+  assert.match(failureMessage(value), /already discarded; nothing to undo/);
+});
+
+test("undo of an in-place job without a snapshot from before it ran is refused and writes nothing", async () => {
+  const inPlace: StoredJob = { id: "p3", status: "completed", worktreeAfter: "a" };
+  const { layer, recorder } = makeWorld({});
+  const { value } = await run(Effect.exit(undoJob(WORKSPACE, inPlace, false)), layer);
+  assert.match(failureMessage(value), /no snapshot from before it ran/);
+  assert.deepEqual(recorder.patches, []);
+  assert.deepEqual(recorder.states, []);
+});
+
+test("undo of an in-place job without a snapshot from when it ended is refused and writes nothing", async () => {
+  const inPlace: StoredJob = { id: "p4", status: "completed", worktreeBefore: "b" };
+  const { layer, recorder } = makeWorld({});
+  const { value } = await run(Effect.exit(undoJob(WORKSPACE, inPlace, false)), layer);
+  assert.match(failureMessage(value), /no snapshot from when it ended/);
+  assert.deepEqual(recorder.patches, []);
+  assert.deepEqual(recorder.states, []);
+});
+
+test("undo of an in-place job whose snapshots are gone fails with a git error", async () => {
+  const inPlace: StoredJob = { id: "p5", status: "completed", worktreeBefore: "b", worktreeAfter: "a", editedFiles: ["a.txt"] };
+  const { layer, recorder } = makeWorld({ worktree: { patch: () => undefined } });
+  const { value } = await run(Effect.exit(undoJob(WORKSPACE, inPlace, false)), layer);
+  assert.ok(Exit.isFailure(value));
+  assert.match(failureMessage(value), /no longer in the repository/);
+  assert.deepEqual(recorder.patches, []);
+});
