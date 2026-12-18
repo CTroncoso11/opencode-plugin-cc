@@ -20,6 +20,7 @@ function memoryStore(initial: ReadonlyArray<JobData>) {
     load: () => Effect.sync(() => decodeWorkspaceState(state)),
     findJob: () => notInTests("findJob"),
     read: () => Effect.sync(() => structuredClone(state)),
+    readQueue: () => notInTests("readQueue"),
     listWorkspaces: notInTests("listWorkspaces"),
     workspacesWith: () => notInTests("workspacesWith"),
     setReviewGate: () => notInTests("setReviewGate"),

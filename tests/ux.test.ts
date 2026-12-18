@@ -244,7 +244,7 @@ test("task --title --recipe --file: the prompt, attachments and job fields; stat
 
   const recent = async (...args: string[]) => records(jsonField((await run("status", "--json", ...args)).stdout, "recent"));
   const all = (await run("status", "--json")).stdout;
-  assert.equal(jsonField(all, "schemaVersion"), 2);
+  assert.equal(jsonField(all, "schemaVersion"), 3);
   assert.deepEqual(records(jsonField(all, "recent")).map((j) => j["title"]), ["Question", "Parser tests"]);
   assert.deepEqual((await recent("--title", "parser")).map((j) => j["title"]), ["Parser tests"]);
   assert.equal((await recent("--limit", "1")).length, 1);

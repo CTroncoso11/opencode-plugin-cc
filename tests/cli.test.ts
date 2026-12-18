@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 import { cli, serveV2, type RecordedCall } from "./v2-fixture.mjs";
 import { callWhere, field, jsonField, keysOf, records } from "./support.ts";
+import { JOB_VIEW_KEYS } from "../plugins/opencode/src/core/domain/job-view.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 
 const TRICKY_PROMPT = [
@@ -12,12 +13,6 @@ const TRICKY_PROMPT = [
   "Line 2: a & b | c ; d %PATH% !bang! ^caret <in> >out",
   "Line 3: trailing backslash \\",
 ].join("\n");
-
-const JOB_VIEW_KEYS = [
-  "id", "type", "title", "parentJobId", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
-  "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage",
-  "logFile", "progressPreview", "breadcrumb", "progress", "backgroundJobs", "inbox",
-];
 
 function sessionCalls(calls: ReadonlyArray<RecordedCall>, suffix: string): RecordedCall[] {
   return calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith(suffix));
@@ -131,7 +126,7 @@ test("--cwd picks the workspace and status/result/wait find a job by ID from any
   const status = await run.exec({ cwd: elsewhere }, "status", jobID, "--json");
   assert.equal(status.exitCode, 0, status.stderr);
   const parsed: unknown = JSON.parse(status.stdout);
-  assert.equal(field(parsed, "schemaVersion"), 2);
+  assert.equal(field(parsed, "schemaVersion"), 3);
   assert.equal(field(parsed, "workspaceRoot"), repo);
   assert.deepEqual(keysOf(field(parsed, "job")), JOB_VIEW_KEYS);
   assert.equal(field(parsed, "job", "status"), "completed");
