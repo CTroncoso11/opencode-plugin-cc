@@ -1,13 +1,25 @@
 {
-  "name": "opencode-plugin-cc-v2",
-  "version": "2.2.0",
+  "name": "opencode-plugin-cc",
+  "version": "3.0.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=22.6.0",
     "bun": ">=1.4.0"
   },
   "dependencies": {
-    "@opencode/client": "2.6.3"
-  }
+    "@opencode/client": "2.6.3",
+    "effect": "4.1.0"
+  },
+  "sideEffects": [
+    "src/opencode-companion.ts",
+    "src/stop-review-gate-hook.ts",
+    "src/session-lifecycle-hook.ts",
+    "src/cross-review-hook.ts",
+    "src/lib/orphan-launcher.ts",
+    "src/lib/render.ts",
+    "src/lib/job-hooks/*.ts",
+    "src/lib/report-sections/*.ts"
+  ]
 }

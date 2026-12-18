@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      OPENCODE_COMPLETION_POLL_MS: "10"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+      - run: npm ci --ignore-scripts
+      - run: npm run version:check
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:bun
+      - name: Build and check the release artifact
+        run: node scripts/release-dry-run.mjs --skip-build --out "$RUNNER_TEMP/release"
+      - name: Check shell syntax
+        run: bash -n install.sh && sh -n scripts/publish-release.sh && sh -n plugins/opencode/scripts/run.sh
+
+  client:
+    name: node ${{ matrix.node }} / client ${{ matrix.client }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.client == 'latest' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: 22
+            client: pinned
+          - node: 24
+            client: pinned
+          - node: 22
+            client: latest
+    env:
+      OPENCODE_COMPLETION_POLL_MS: "10"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.3
+      - run: npm ci --ignore-scripts
+      - name: Install the latest @opencode/client
+        if: matrix.client == 'latest'
+        run: |
+          version="$(npm view @opencode/client@latest version)"
+          echo "OPENCODE_CLIENT_EXPECT=$version" >> "$GITHUB_ENV"
+          npm install --no-save --no-audit --no-fund --ignore-scripts --workspace plugins/opencode "@opencode/client@$version"
+      - name: Check the @opencode/client version
+        run: node .github/scripts/opencode-client.mjs check --channel ${{ matrix.client }}
+      - run: npm test

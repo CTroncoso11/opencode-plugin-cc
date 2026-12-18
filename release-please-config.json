@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/v17.13.0/schemas/config.json",
+  "bootstrap-sha": "12c864b96742bad37a114f665a7c423796ebf1bd",
+  "include-component-in-tag": true,
+  "pull-request-title-pattern": "chore: release ${version}",
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "component": "source",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        { "type": "json", "path": "package-lock.json", "jsonpath": "$.packages['plugins/opencode'].version" },
+        { "type": "json", "path": "plugins/opencode/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "plugins/opencode/.claude-plugin/plugin.json", "jsonpath": "$.version" },
+        { "type": "json", "path": ".claude-plugin/marketplace.json", "jsonpath": "$.version" }
+      ]
+    }
+  }
+}

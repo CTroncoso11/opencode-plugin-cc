@@ -1,0 +1,128 @@
+import { entryCommandName } from "../lib/command-name.ts";
+import type { ExitCode } from "../lib/errors.ts";
+import { runCommand } from "./runtime.ts";
+
+type Run = (argv: ReadonlyArray<string>) => Promise<ExitCode>;
+
+/**
+ * Subcommands implemented with Effect. The companion sends these here. Each
+ * module exports its program and the Layer of the services it uses, and is
+ * loaded on demand, so a call loads only its own code.
+ */
+export const CORE_COMMANDS = {
+  setup: async (argv) => {
+    const { setup, layer } = await import("./commands/setup.ts");
+    return runCommand("setup", setup(argv), layer);
+  },
+  status: async (argv) => {
+    const { status, layer } = await import("./commands/status.ts");
+    return runCommand("status", status(argv), layer);
+  },
+  // run and followup run task too; messages name the subcommand that was called.
+  task: async (argv) => {
+    const { task, layer } = await import("./commands/task.ts");
+    return runCommand(entryCommandName(), task(argv), layer);
+  },
+  "task-worker": async (argv) => {
+    const { taskWorker, layer } = await import("./commands/task-worker.ts");
+    return runCommand("task-worker", taskWorker(argv), layer);
+  },
+  "task-resume-candidate": async (argv) => {
+    const { taskResumeCandidate, layer } = await import("./commands/task-resume-candidate.ts");
+    return runCommand("task-resume-candidate", taskResumeCandidate(argv), layer);
+  },
+  cost: async (argv) => {
+    const { cost, layer } = await import("./commands/cost.ts");
+    return runCommand("cost", cost(argv), layer);
+  },
+  run: async (argv) => {
+    const { run, layer } = await import("./commands/run.ts");
+    return runCommand(entryCommandName(), run(argv), layer);
+  },
+  result: async (argv) => {
+    const { result, layer } = await import("./commands/result.ts");
+    return runCommand("result", result(argv), layer);
+  },
+  "wait-and-result": async (argv) => {
+    const { waitAndResult, layer } = await import("./commands/wait-and-result.ts");
+    return runCommand("wait-and-result", waitAndResult(argv), layer);
+  },
+  review: async (argv) => {
+    const { review, layer } = await import("./commands/review.ts");
+    return runCommand("review", review(argv), layer);
+  },
+  cancel: async (argv) => {
+    const { cancel, layer } = await import("./commands/cancel.ts");
+    return runCommand("cancel", cancel(argv), layer);
+  },
+  config: async (argv) => {
+    const { config, layer } = await import("./commands/config.ts");
+    return runCommand("config", config(argv), layer);
+  },
+  models: async (argv) => {
+    const { models, layer } = await import("./commands/models.ts");
+    return runCommand("models", models(argv), layer);
+  },
+  heal: async (argv) => {
+    const { heal, layer } = await import("./commands/heal.ts");
+    return runCommand("heal", heal(argv), layer);
+  },
+  doctor: async (argv) => {
+    const { doctor, layer } = await import("./commands/doctor.ts");
+    return runCommand("doctor", doctor(argv), layer);
+  },
+  prune: async (argv) => {
+    const { prune, layer } = await import("./commands/prune.ts");
+    return runCommand("prune", prune(argv), layer);
+  },
+  apply: async (argv) => {
+    const { apply, layer } = await import("./commands/apply.ts");
+    return runCommand("apply", apply(argv), layer);
+  },
+  discard: async (argv) => {
+    const { discard, layer } = await import("./commands/discard.ts");
+    return runCommand("discard", discard(argv), layer);
+  },
+  undo: async (argv) => {
+    const { undo, layer } = await import("./commands/undo.ts");
+    return runCommand("undo", undo(argv), layer);
+  },
+  approve: async (argv) => {
+    const { approve, layer } = await import("./commands/approve.ts");
+    return runCommand("approve", approve(argv), layer);
+  },
+  fanout: async (argv) => {
+    const { fanout, layer } = await import("./commands/fanout.ts");
+    return runCommand("fanout", fanout(argv), layer);
+  },
+  "best-of": async (argv) => {
+    const { bestOf, layer } = await import("./commands/best-of.ts");
+    return runCommand("best-of", bestOf(argv), layer);
+  },
+  queue: async (argv) => {
+    const { queue, layer } = await import("./commands/queue.ts");
+    return runCommand("queue", queue(argv), layer);
+  },
+  followup: async (argv) => {
+    const { followup, layer } = await import("./commands/followup.ts");
+    return runCommand("followup", followup(argv), layer);
+  },
+  statusline: async (argv) => {
+    const { statusline, layer } = await import("./commands/statusline.ts");
+    return runCommand("statusline", statusline(argv), layer);
+  },
+  "sync-rules": async (argv) => {
+    const { syncRules, layer } = await import("./commands/sync-rules.ts");
+    return runCommand("sync-rules", syncRules(argv), layer);
+  },
+  answer: async (argv) => {
+    const { answer, layer } = await import("./commands/answer.ts");
+    return runCommand("answer", answer(argv), layer);
+  },
+} as const satisfies Record<string, Run>;
+
+export type CoreCommand = keyof typeof CORE_COMMANDS;
+
+export function runCoreCommand(name: CoreCommand, argv: ReadonlyArray<string>): Promise<ExitCode> {
+  return CORE_COMMANDS[name](argv);
+}

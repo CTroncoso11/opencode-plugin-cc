@@ -1,0 +1,10 @@
+// Time through Clock, so TestClock drives it in tests.
+
+import { Clock, Effect } from "effect";
+import { startOfDay as localMidnight } from "../lib/local-day.ts";
+
+/** The current time as an ISO string, the format of job record timestamps. */
+export const nowIso: Effect.Effect<string> = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms).toISOString());
+
+/** Local midnight of today, in epoch ms (daily budgets). */
+export const startOfDay: Effect.Effect<number> = Effect.map(Clock.currentTimeMillis, localMidnight);
