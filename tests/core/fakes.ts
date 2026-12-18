@@ -1,6 +1,6 @@
 // In-memory test Layers for the Effect core: no server, files or processes.
 
-import { Duration, Effect, Fiber, Layer, Option } from "effect";
+import { Duration, Effect, Fiber, Layer, Option, Stream } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
 import type { AuditFilter, AuditLine } from "../../plugins/opencode/src/core/domain/audit.ts";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
@@ -8,6 +8,8 @@ import type { InboxItem } from "../../plugins/opencode/src/core/domain/inbox.ts"
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CONFIG_DEFAULTS, GLOBAL_SCOPE, type Config, type ModelChoice } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { QueueFile } from "../../plugins/opencode/src/core/domain/parallel.ts";
+import { emptyUsage } from "../../plugins/opencode/src/lib/usage.ts";
+import type { Usage } from "../../plugins/opencode/src/core/domain/usage.ts";
 import type { ModelCatalog } from "../../plugins/opencode/src/core/domain/models.ts";
 import { CommandFailedError, GitError, OpenCodeError, UsageError, type CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
 import type {
@@ -54,6 +56,14 @@ export interface World {
   readonly prompt?: (sessionId: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
   /** The OpenCode answer to every server command; defaults to a failure. */
   readonly command?: (sessionId: string, name: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
+  /** The usage the session reports at each read; the last one repeats. A failure is a read that fails. Defaults to no usage. */
+  readonly usages?: ReadonlyArray<Usage | OpenCodeError>;
+  /** The session's event stream; defaults to none. */
+  readonly activity?: Stream.Stream<void, OpenCodeError>;
+  /** Called by OpenCode.abortSession; fails to simulate a session that cannot be aborted. */
+  readonly abortSession?: Effect.Effect<void, OpenCodeError>;
+  /** What the session wrote so far. */
+  readonly partialOutput?: string;
   /** Process IDs that run the companion script. */
   readonly companionPids?: ReadonlyArray<number>;
   readonly alivePids?: ReadonlyArray<number>;
@@ -123,6 +133,9 @@ export interface Recorder {
   readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
   readonly commands: Array<{ readonly sessionId: string; readonly name: string; readonly text: string }>;
   readonly killed: number[];
+  readonly usageReads: number[];
+  readonly usageSince: number[];
+  readonly aborted: string[];
   readonly audited: string[];
   readonly modelRequests: Array<{ readonly directory: string; readonly all: boolean }>;
   readonly checkedModels: string[];
@@ -155,7 +168,7 @@ const notInTests = (what: string) => Effect.die(`${what} is not available in uni
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
-    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], audited: [], appended: [],
+    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], usageReads: [], usageSince: [], aborted: [], audited: [], appended: [],
     modelRequests: [], checkedModels: [], settingWrites: [], healRequests: [], pruned: [], swept: [], processRuns: [],
     states: [], patches: [], patchRequests: [], discarded: [], pinned: [], unpinned: [], ignoreChecks: [], auditReads: [],
     inboxReads: [], inboxReplies: [], inboxSaves: [],
@@ -274,6 +287,19 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         return world.checkModel?.(model) ?? Effect.succeed(false);
       }),
       serverUrl: Effect.succeed(Option.fromUndefinedOr(world.serverUrl)),
+      sessionUsage: (_client, _sessionId, sinceMs) => Effect.suspend(() => {
+        recorder.usageSince.push(sinceMs);
+        const usages = world.usages ?? [emptyUsage()];
+        const next = usages[Math.min(recorder.usageReads.length, usages.length - 1)] ?? emptyUsage();
+        recorder.usageReads.push(recorder.usageReads.length + 1);
+        return next instanceof OpenCodeError ? Effect.fail(next) : Effect.succeed(next);
+      }),
+      sessionActivity: () => world.activity ?? Stream.empty,
+      abortSession: (_client, sessionId) => Effect.suspend(() => {
+        recorder.aborted.push(sessionId);
+        return world.abortSession ?? Effect.void;
+      }),
+      partialOutput: () => Effect.succeed(world.partialOutput ?? ""),
     }),
     Layer.succeed(Settings, {
       get: (workspace) => Effect.succeed(world.config ?? {

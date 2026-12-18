@@ -150,7 +150,7 @@ describe("review failures", () => {
     setConfigValue(GLOBAL_SCOPE, "budgets.dailyUSD", 1);
     appendAudit(repo, { usage: { costUSD: 3 }, completedAt: new Date().toISOString() });
     const { value } = await runReview(["--cwd", repo], layer);
-    assert.equal(exitCodeOf(value), 1);
+    assert.equal(exitCodeOf(value), 6);
     assert.deepEqual(recorder.sessions, []);
     const [job] = storedJobs(repo);
     assert.equal(job?.["status"], "failed");

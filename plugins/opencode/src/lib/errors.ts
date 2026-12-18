@@ -7,6 +7,7 @@ export const EXIT = Object.freeze({
   USAGE: 3,
   NOT_FOUND: 4,
   WAITING: 5,
+  BUDGET: 6,
 } as const);
 
 export type ExitCode = (typeof EXIT)[keyof typeof EXIT];

@@ -14,7 +14,7 @@ const SETTLE = [
   "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
   "session.idle", "permission.asked",
 ] as const;
-const WAKE_TYPES = [
+export const WAKE_TYPES = [
   ...SETTLE,
   "session.status", "session.step.ended", "session.tool.called", "session.tool.success", "session.tool.failed",
   "session.inbox.enqueued", "session.retry.scheduled", "session.compaction.ended", "experimental.job.updated",

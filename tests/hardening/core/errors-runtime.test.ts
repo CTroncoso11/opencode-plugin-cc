@@ -26,7 +26,7 @@ const failures: ReadonlyArray<readonly [CompanionFailure, number]> = [
   [new StateError({ message: "s" }), EXIT.FAILED],
   [new GitError({ message: "g" }), EXIT.FAILED],
   [new LockTimeoutError({ message: "l", path: "/p" }), EXIT.FAILED],
-  [new BudgetExceededError({ message: "b" }), EXIT.FAILED],
+  [new BudgetExceededError({ message: "b" }), EXIT.BUDGET],
   [new SizeExceededError({ message: "z" }), EXIT.FAILED],
   [new TimeoutExceededError({ message: "t" }), EXIT.FAILED],
   [new WorktreeConflictError({ message: "x", conflicts: ["a"] }), EXIT.FAILED],
@@ -43,6 +43,7 @@ test("errors of the promise-based modules map to failures by exit code", () => {
   assert.ok(fromLegacy(new CompanionError("n", EXIT.NOT_FOUND)) instanceof NotFoundError);
   assert.ok(fromLegacy(new CompanionError("r", EXIT.RUNNING)) instanceof JobRunningError);
   assert.ok(fromLegacy(new CompanionError("w", EXIT.WAITING)) instanceof JobWaitingError);
+  assert.ok(fromLegacy(new CompanionError("b", EXIT.BUDGET)) instanceof BudgetExceededError);
   const failed = fromLegacy(new CompanionError("f", EXIT.FAILED));
   assert.ok(failed instanceof CommandFailedError && failed.message === "f");
   const plain = fromLegacy("not an error");

@@ -98,7 +98,7 @@ const EXIT_CODE_BY_TAG = {
   StateError: EXIT.FAILED,
   GitError: EXIT.FAILED,
   LockTimeoutError: EXIT.FAILED,
-  BudgetExceededError: EXIT.FAILED,
+  BudgetExceededError: EXIT.BUDGET,
   SizeExceededError: EXIT.FAILED,
   TimeoutExceededError: EXIT.FAILED,
   WorktreeConflictError: EXIT.FAILED,
@@ -123,6 +123,8 @@ export function fromLegacy(error: unknown): CompanionFailure {
       return new JobRunningError({ message });
     case EXIT.WAITING:
       return new JobWaitingError({ message });
+    case EXIT.BUDGET:
+      return new BudgetExceededError({ message, cause: error });
     default:
       return new CommandFailedError({ message, cause: error });
   }

@@ -3,7 +3,6 @@
 // --adversarial a second model challenges the first review.
 
 import { Effect, Layer, Option } from "effect";
-import { dailyBudget } from "../../lib/limits.ts";
 import { routeModel } from "../../lib/model-routing.ts";
 import { usageForSession } from "../../lib/usage.ts";
 import { readPrompt } from "../../lib/args.ts";
@@ -20,10 +19,11 @@ import {
 } from "../../lib/review.ts";
 import { upsertJobIn } from "../../lib/state.ts";
 import { createJobRecord, recordOutcome, type JobLog, type RunOutcome } from "../../lib/tracked-jobs.ts";
+import { afterSpending, planBudget, refuseOverBudget, withBudgetWatch, type BudgetWatchInput } from "../budget-watch.ts";
 import { ReviewOptions, type ReviewFlags } from "../domain/flags.ts";
 import type { AdversarialRecord, AdversarialResult, AdversaryChoice, ReviewRecord, ReviewTarget } from "../domain/review.ts";
 import { emptyUsage, usageOrNull } from "../domain/usage.ts";
-import { attempt, attemptPromise, BudgetExceededError, defectsAsFailures, legacyErrorOfFailure, UsageError, type CompanionFailure } from "../errors.ts";
+import { attempt, attemptPromise, defectsAsFailures, legacyErrorOfFailure, UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { AuditLog, AuditLogLive } from "../services/AuditLog.ts";
 import { Git, GitLive } from "../services/Git.ts";
@@ -91,11 +91,14 @@ const addSessionUsage = (run: ReviewRun, sessionId: string) =>
     });
   }).pipe(Effect.ignore);
 
+/** What the adversarial pass is held to: the budget left after the first review. */
+type AdversaryWatch = Pick<BudgetWatchInput, "workspace" | "jobId" | "client" | "plan" | "sinceMs" | "log">;
+
 /**
  * Ask a second model to challenge the first review. A failure keeps the first
  * review and is returned as `error`, so a finished, paid review is not lost.
  */
-const adversarialReview = (run: ReviewRun, adversary: AdversaryChoice, target: ReviewTarget, firstReview: string, log: JobLog) =>
+const adversarialReview = (run: ReviewRun, adversary: AdversaryChoice, target: ReviewTarget, firstReview: string, log: JobLog, watch: AdversaryWatch) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode;
     let sessionId: string | null = null;
@@ -105,7 +108,8 @@ const adversarialReview = (run: ReviewRun, adversary: AdversaryChoice, target: R
       sessionId = yield* opencode.createSession(run.client, { title: `Adversarial Review ${run.jobId}`, ...REVIEW_SESSION });
       yield* save({});
       const prompt = yield* attempt(() => buildAdversarialPrompt(target, run.settings.focus, firstReview));
-      const answer = yield* opencode.prompt(run.client, sessionId, prompt, { ...REVIEW_PROMPT, model: adversary.model });
+      const watched = { ...watch, sessionId, recordUsage: false };
+      const answer = yield* withBudgetWatch(watched, opencode.prompt(run.client, sessionId, prompt, { ...REVIEW_PROMPT, model: adversary.model }));
       const model = ("model" in answer ? formatModel(answer.model) : null) ?? adversary.model ?? null;
       yield* save({ model });
       const result: AdversarialResult = { model, text: extractResponseText("content" in answer ? answer : null) };
@@ -172,12 +176,9 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
     }
     if (key && !settings.useCache) yield* run.saveReview({ cache: { hit: false, bypassed: true } });
 
-    const { reason } = yield* attempt(() => dailyBudget(workspace));
-    if (reason) {
-      yield* upsert({ stopReason: reason });
-      yield* note(`[stopped] ${reason}`);
-      return yield* new BudgetExceededError({ message: reason });
-    }
+    const plan = yield* planBudget(workspace, {});
+    const watched = { workspace, jobId, client: run.client, plan, sinceMs: 0, log: log.log };
+    yield* refuseOverBudget(watched);
 
     const before = Option.getOrNull(yield* (yield* Git).snapshot(workspace));
     yield* upsert({ worktreeBefore: before });
@@ -188,7 +189,7 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
       ({ client: run.client, sessionId, response, before, request: { agentName: REVIEW_AGENT, model: modelName } });
 
     yield* report("reviewing", usesNativeReview(target, focus) ? "Running OpenCode /review..." : "Running the focused review...");
-    const response = yield* firstReview(run, sessionId, target).pipe(
+    const response = yield* withBudgetWatch({ ...watched, sessionId }, firstReview(run, sessionId, target)).pipe(
       Effect.onError(() => Effect.promise(() => recordOutcome(workspace, jobId, outcome(null)).catch(() => undefined))),
     );
     yield* report("finalizing", "Processing review output...");
@@ -198,7 +199,8 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
     let challenge: AdversarialResult | null = null;
     if (adversary) {
       yield* report("challenging", "Running the adversarial review...");
-      challenge = yield* adversarialReview(run, adversary, target, text, log);
+      const spent = yield* (yield* OpenCode).sessionUsage(run.client, sessionId, 0).pipe(Effect.catch(() => Effect.succeed(emptyUsage())));
+      challenge = yield* adversarialReview(run, adversary, target, text, log, { ...watched, plan: afterSpending(plan, spent) });
     }
 
     const result = { rendered: yield* attempt(() => renderReview(text, target, { focus, adversarial: challenge })), summary: text.slice(0, 500) };

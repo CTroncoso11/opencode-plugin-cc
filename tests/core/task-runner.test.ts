@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { afterEach, test, type TestContext } from "node:test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -11,7 +12,10 @@ import { cancel } from "../../plugins/opencode/src/core/job-cancel.ts";
 import { findJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import { listJobHooks, registerJobHook, unregisterJobHook, type JobContext } from "../../plugins/opencode/src/lib/job-hooks.ts";
 import { createJobRecord } from "../../plugins/opencode/src/lib/tracked-jobs.ts";
-import { upsertJob } from "../../plugins/opencode/src/lib/state.ts";
+import { GLOBAL_SCOPE, setConfigValue } from "../../plugins/opencode/src/lib/config.ts";
+import { recordAudit } from "../../plugins/opencode/src/lib/audit.ts";
+import { jobDataPath, upsertJob } from "../../plugins/opencode/src/lib/state.ts";
+import { emptyUsage } from "../../plugins/opencode/src/lib/usage.ts";
 
 afterEach(() => {
   for (const hook of listJobHooks()) unregisterJobHook(hook.id);
@@ -108,4 +112,61 @@ test("cancel leaves a pid alone that no longer runs the companion", async (t) =>
   const cancelled = await Effect.runPromise(cancel(workspace, stored).pipe(Effect.provide(layer)));
   assert.deepEqual(cancelled, [job.id]);
   assert.deepEqual(recorder.killed, []);
+});
+
+test("a task that crosses --max-cost mid-run is aborted, fails with a budget stop reason and is audited", async (t) => {
+  const spent = { ...emptyUsage(), costUSD: 0.9, steps: 2 };
+  const { workspace, job, started, state, layer, recorder } = await setup(t, { usages: [emptyUsage(), spent], partialOutput: "half done" });
+  const request = { ...REQUEST, flags: { "max-cost": "0.5" } };
+
+  const exit = await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(Effect.exit(runTask(workspace, job.id, request)));
+    yield* Deferred.await(started);
+    for (let step = 0; step < 6 && fiber.pollUnsafe() === undefined; step++) yield* TestClock.adjust("10 seconds");
+    return yield* Fiber.join(fiber);
+  }).pipe(Effect.provide([layer, TestClock.layer()])));
+
+  assert.ok(Exit.isFailure(exit));
+  const failure = Cause.findErrorOption(exit.cause);
+  assert.equal(Option.isSome(failure) ? failure.value._tag : null, "BudgetExceededError");
+  assert.equal(state.interrupted, true);
+  assert.deepEqual(recorder.aborted, [recorder.prompts[0]?.sessionId]);
+  const stored = findJob(workspace, job.id);
+  assert.equal(stored?.status, "failed");
+  assert.match(String(stored?.errorMessage), /^budget: job cost \$0\.90 passed the limit of \$0\.50/);
+  assert.match(String(recorder.upserts.find((entry) => entry.job["stopReason"])?.job["stopReason"]), /^budget: job cost \$0\.90 passed the limit of \$0\.50/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(jobDataPath(workspace, job.id), "utf8")), { rendered: "half done", summary: "half done" });
+  assert.deepEqual(recorder.audited, [job.id]);
+});
+
+test("a task that starts over the daily budget never sends its prompt", async (t) => {
+  const { workspace, job, layer, recorder } = await setup(t);
+  setConfigValue(GLOBAL_SCOPE, "budgets.dailyUSD", 1);
+  const earlier = createJobRecord(workspace, "task", { request: REQUEST });
+  upsertJob(workspace, { id: earlier.id, status: "completed", completedAt: new Date().toISOString(), usage: { ...emptyUsage(), costUSD: 2 } });
+  recordAudit(workspace, earlier.id);
+
+  const exit = await Effect.runPromise(Effect.exit(runTask(workspace, job.id, REQUEST)).pipe(Effect.provide(layer)));
+
+  assert.ok(Exit.isFailure(exit));
+  const failure = Cause.findErrorOption(exit.cause);
+  assert.equal(Option.isSome(failure) ? failure.value._tag : null, "BudgetExceededError");
+  assert.deepEqual(recorder.prompts, []);
+  const stored = findJob(workspace, job.id);
+  assert.equal(stored?.status, "failed");
+  assert.match(String(stored?.errorMessage), /already reached the daily budget of \$1\.00/);
+  assert.match(String(recorder.upserts.find((entry) => entry.job["stopReason"])?.job["stopReason"]), /already reached the daily budget of \$1\.00/);
+});
+
+test("a resumed session counts only what it spends after the run started, a new one counts whole", async (t) => {
+  const run = async (resumeSessionId: string | null) => {
+    const { workspace, job, layer, recorder } = await setup(t, { prompt: () => Effect.succeed({ id: "m" } as never) });
+    await Effect.runPromise(Effect.exit(Effect.gen(function* () {
+      yield* TestClock.setTime(1_700_000_000_000);
+      return yield* runTask(workspace, job.id, { ...REQUEST, resumeSessionId, flags: { "max-cost": "5" } });
+    })).pipe(Effect.provide([layer, TestClock.layer()])));
+    return recorder.usageSince;
+  };
+  assert.ok((await run("ses_old")).every((since) => since === 1_700_000_000_000));
+  assert.ok((await run(null)).every((since) => since === 0));
 });
