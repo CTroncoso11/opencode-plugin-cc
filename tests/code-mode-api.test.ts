@@ -185,7 +185,9 @@ describe("code mode API: review and cost", () => {
   it("runs a review to its end and returns its result", async (t) => {
     const repo = await setup(t);
     fs.writeFileSync(path.join(repo, "README.md"), "# changed\n");
-    const review = await oc.review({ cwd: repo, full: true });
+    const announced: string[] = [];
+    const review = await oc.review({ cwd: repo, full: true, onJob: (id) => announced.push(id) });
+    assert.deepEqual(announced, [review.id], "onJob gets the job id once");
     assert.equal(review.type, "review");
     assert.equal(review.status, "completed");
     assert.equal(review.exitCode, 0);

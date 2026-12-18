@@ -217,8 +217,14 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
 
 type ReviewServices = AuditLog | Git | OpenCode | StateStore;
 
-/** Run a review as a tracked job to its end; a failed review is stored in its job. The job and its workspace. */
-export const runReview = (argv: ReadonlyArray<string>): Effect.Effect<{ readonly workspace: string; readonly jobId: string }, CompanionFailure, ReviewServices> =>
+/**
+ * Run a review as a tracked job to its end; a failed review is stored in its job.
+ * `onJob` gets the job id once the job exists. The job and its workspace.
+ */
+export const runReview = (
+  argv: ReadonlyArray<string>,
+  onJob?: (jobId: string) => void,
+): Effect.Effect<{ readonly workspace: string; readonly jobId: string }, CompanionFailure, ReviewServices> =>
   Effect.gen(function* () {
     yield* loadPacks;
     const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, ReviewOptions, REVIEW_SCHEMA, "review");
@@ -235,6 +241,7 @@ export const runReview = (argv: ReadonlyArray<string>): Effect.Effect<{ readonly
     const job = yield* legacy(() => createJobRecord(workspace, "review", {
       base: options.base, agent: REVIEW_AGENT, model: model ?? null, routing, review: record, title: options.title ?? null, notify: options.notify === true,
     }));
+    if (onJob) yield* Effect.sync(() => onJob(job.id));
     const store = yield* StateStore;
     const run: ReviewRun = {
       workspace, jobId: job.id, client, base: options.base, model, settings, adversary,

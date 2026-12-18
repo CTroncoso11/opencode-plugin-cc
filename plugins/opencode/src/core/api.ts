@@ -103,7 +103,7 @@ const PARENT_FLAGS = { ...CHILD_TASK_FLAGS, base: "base", setup: "setup", title:
 
 const REVIEW_FLAGS = {
   scope: "scope", base: "base", focus: "focus", adversarial: "adversarial", model: "model", noCache: "no-cache", title: "title", notify: "notify",
-} as const satisfies Record<keyof Omit<Api.ReviewOptions, keyof Api.CallOptions | "full">, string>;
+} as const satisfies Record<keyof Omit<Api.ReviewOptions, keyof Api.CallOptions | "full" | "onJob">, string>;
 
 /** --escalate alone, or --escalate=<profiles> with the list joined by commas. */
 const escalation = <O extends { readonly escalate?: boolean | ReadonlyArray<string> }>(options: O) => {
@@ -362,7 +362,7 @@ export const pickCandidate = (id: string, n: number, options: Api.CallOptions): 
 
 export const runReview = (options: Api.ReviewOptions): Promise<Outcome<Api.JobResult>> =>
   call(Effect.gen(function* () {
-    const { workspace, jobId } = yield* reviewJob([...cwdArgs(options), ...flagArgs(options, REVIEW_FLAGS)]);
+    const { workspace, jobId } = yield* reviewJob([...cwdArgs(options), ...flagArgs(options, REVIEW_FLAGS)], options.onJob);
     return yield* resultOf(jobId, workspace, { full: options.full === true });
   }), Layer.mergeAll(reviewLayer, statusLayer), options.signal);
 

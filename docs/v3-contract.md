@@ -627,7 +627,7 @@ Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
 | `apply(id, options?)` | `keep`, `entries` (fanout or best-of entry numbers) | `ApplyResult`: an isolated job's worktree, or a fanout's or best-of's completed children (`fanout apply`) |
 | `discard(id, options?)` | `entries` | `DiscardResult` |
 | `pick(id, n, options?)` | - | `ApplyResult` of `best-of pick <id> <n>`: the candidate is applied and, without a conflict, the other worktrees are removed |
-| `review(options?)` | `scope` (`auto`, `working-tree`, `branch`, `staged`), `base`, `focus`, `adversarial`, `model`, `noCache`, `title`, `notify`, `full` | `JobResult`; the review runs in the calling process |
+| `review(options?)` | `scope` (`auto`, `working-tree`, `branch`, `staged`), `base`, `focus`, `adversarial`, `model`, `noCache`, `title`, `notify`, `full`, `onJob` (called with the job id once the job exists, before the review runs) | `JobResult`; the review runs in the calling process |
 | `fanout(tasks, options?)` | `tasks`: prompts or `{ prompt, title?, model?, agent? }`; `FanoutOptions`: the task options a child takes (not `isolate`, `resume*`, `fresh`), `base`, `setup`, `title`, `concurrency`, `apply` | `StartedParent`; the coordinator runs detached |
 | `bestOf(prompt, options)` | `models` (2 to 5), the same child options, `base`, `setup`, `title` | `StartedParent` |
 | `cost(options?)` | `days`, `since` (YYYY-MM-DD), `all` | `CostReport`, the document of `cost --json` |

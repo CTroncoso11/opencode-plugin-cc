@@ -120,6 +120,8 @@ export interface ReviewOptions extends CallOptions {
   readonly title?: string;
   readonly notify?: boolean;
   readonly full?: boolean;
+  /** Called with the review's job id once its job exists, before the review runs. */
+  readonly onJob?: (id: string) => void;
 }
 
 /** The task flags a fanout or best-of passes to each child, plus its own. */
