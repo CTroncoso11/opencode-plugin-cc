@@ -9,7 +9,6 @@ import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfi
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
 import { Process, ProcessLive } from "../services/Process.ts";
 import { ReviewGate, ReviewGateLive } from "../services/ReviewGate.ts";
-import { SettingsLive } from "../services/Settings.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 
@@ -114,4 +113,4 @@ export const setup = (argv: ReadonlyArray<string>) =>
     return EXIT.OK;
   });
 
-export const layer = Layer.mergeAll(CompanionConfigLive, OpenCodeLive, ProcessLive, ReviewGateLive, SettingsLive, StateStoreWithLock, WorkspaceOnGit);
+export const layer = Layer.mergeAll(CompanionConfigLive, OpenCodeLive, ProcessLive, ReviewGateLive, StateStoreWithLock, WorkspaceOnGit);

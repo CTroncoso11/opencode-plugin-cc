@@ -42,7 +42,13 @@ an `any` or an import (see [v3-contract.md](v3-contract.md#code-mode-api)). The 
 The build splits code (`splitting: true`): what a dynamic `import()` loads goes
 into `dist/chunks/` and is read only when that code runs. The companion imports
 the Effect core that way, so `--help`, a bad subcommand and the hooks never
-load Effect. The check after the build allows imports of Node.js
+load Effect. Never write `import("effect")`: it puts all of Effect (480 KiB)
+into the chunk that every subcommand loads. A promise-based module loads a core
+module instead, which has named imports and exports a promise function (such as
+`saveResultPromise`). `tests/startup-modules.test.ts` lists the modules a cold
+`status`, `setup`, `statusline` and Stop hook may load; add one only when the
+start needs it, else load it with a dynamic `import()` where it is used. The
+check after the build allows imports of Node.js
 built-ins and of other chunks (`./...`) only.
 
 ## Requirements

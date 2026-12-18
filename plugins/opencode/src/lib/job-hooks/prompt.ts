@@ -97,10 +97,8 @@ function useRelatedVerify(ctx: JobContext): void {
   ctx.log(`[verifying] Related tests only: ${command} is narrowed to the files this run changes`);
 }
 
-const batchMark = async (request: Readonly<Record<string, unknown>>) => {
-  const [{ Option }, { batchMarkOf }] = await Promise.all([import("effect"), import("../../core/queue-batch.ts")]);
-  return Option.getOrNull(batchMarkOf(request));
-};
+const batchMark = async (request: Readonly<Record<string, unknown>>) =>
+  (await import("../../core/queue-batch.ts")).batchMarkOrNull(request);
 
 registerJobHook({
   id: "prompt",
@@ -123,27 +121,21 @@ registerJobHook({
 
 async function saveForReuse(ctx: JobContext, result: RunResult): Promise<void> {
   if ((getConfig(ctx.workspace).cache.resultTtlMs ?? 0) <= 0 || ctx.options.isWrite) return;
-  const [{ Effect, Layer }, { saveResult, ResultCacheLive }, { SettingsLive }] = await Promise.all([
-    import("effect"), import("../../core/result-cache.ts"), import("../../core/services/Settings.ts"),
-  ]);
-  const saved = await Effect.runPromise(saveResult({
+  const { saveResultPromise } = await import("../../core/result-cache.ts");
+  const saved = await saveResultPromise({
     workspace: ctx.workspace, jobId: ctx.job.id, request: ctx.options, tree: stringField(ctx.job, "worktreeBefore") ?? null, text: result.text ?? "",
-  }).pipe(Effect.provide(Layer.mergeAll(ResultCacheLive, SettingsLive))));
+  });
   if (saved) ctx.log("[reuse] Result saved: the same read-only prompt on the same tree reuses it");
 }
 
 async function chainQueued(ctx: JobContext): Promise<void> {
   if (!getConfig(ctx.workspace).batch.enabled || !ctx.job.parentJobId) return;
   if (findJob(ctx.workspace, ctx.job.parentJobId)?.type !== "queue") return;
-  const [{ Effect, Layer, Option }, { chainNextQueued, batchMarkOf }, { FileLockLive }, { SettingsLive }] = await Promise.all([
-    import("effect"), import("../../core/queue-batch.ts"), import("../../core/services/FileLock.ts"), import("../../core/services/Settings.ts"),
-  ]);
-  const index = Option.match(batchMarkOf(ctx.options), { onNone: () => 0, onSome: (mark) => mark.index });
+  const { batchMarkOrNull, chainNextQueuedPromise } = await import("../../core/queue-batch.ts");
+  const index = batchMarkOrNull(ctx.options)?.index ?? 0;
   const shareable = ctx.directory === ctx.workspace && batchable({ taskText: ctx.options.taskText, flags: ctx.options.flags });
-  const chained = await Effect.runPromise(chainNextQueued({ workspace: ctx.workspace, sessionId: ctx.sessionId, index, shareable }).pipe(
-    Effect.provide(Layer.mergeAll(FileLockLive, SettingsLive)),
-  ));
-  if (Option.isSome(chained)) ctx.log(`[batch] The next queued task continues session ${ctx.sessionId} (task ${chained.value.index + 1} of the batch)`);
+  const chained = await chainNextQueuedPromise({ workspace: ctx.workspace, sessionId: ctx.sessionId, index, shareable });
+  if (chained) ctx.log(`[batch] The next queued task continues session ${ctx.sessionId} (task ${chained.index + 1} of the batch)`);
 }
 
 registerRunShortcut({

@@ -1,6 +1,5 @@
 import { Context, Effect, Layer } from "effect";
 import { autoHealJobs, healableJobs, healJobs, type HealAction } from "../../lib/auto-heal.ts";
-import { loadExtensions } from "../../lib/extensions.ts";
 import { workspaceJobs, type StoredJob } from "../../lib/job-control.ts";
 import { commandFailed, type CommandFailedError } from "../errors.ts";
 
@@ -37,7 +36,7 @@ export const JobHealerLive = Layer.succeed(JobHealer, {
   healEach: (workspace, jobs, { dryRun }) =>
     Effect.tryPromise({
       try: async () => {
-        if (jobs.length > 0) await loadExtensions();
+        if (jobs.length > 0) await (await import("../../lib/extensions.ts")).loadExtensions();
         return (await autoHealJobs(workspace, jobs, { dryRun })).actions;
       },
       catch: commandFailed,

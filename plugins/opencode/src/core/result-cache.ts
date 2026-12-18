@@ -148,6 +148,10 @@ export const saveResult = ({ workspace, jobId, request, tree, text }: FinishedRu
     return true;
   });
 
+/** saveResult for the promise-based job hooks. */
+export const saveResultPromise = (run: FinishedRun): Promise<boolean> =>
+  Effect.runPromise(saveResult(run).pipe(Effect.provide(Layer.mergeAll(ResultCacheLive, SettingsLive))));
+
 const decodeRequest = Schema.decodeUnknownOption(JobRequest);
 
 /** reuseResult for runRoutedTask (a run shortcut); false when the request does not decode. */

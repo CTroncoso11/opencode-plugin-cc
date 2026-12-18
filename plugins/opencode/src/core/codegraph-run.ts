@@ -6,13 +6,13 @@
 
 import { OpenCode as OpenCodeClient } from "@opencode/client";
 import { connectClientMcp, type ClientMcpTool, type ClientMcpToolResult } from "@opencode/client/mcp";
-import { Effect, Option, type Scope } from "effect";
+import { Effect, Exit, Layer, Option, Scope } from "effect";
 import { capabilityGap } from "../lib/capabilities.ts";
 import { discoverServer, endpointHeaders, serverVersion } from "../lib/opencode-server.ts";
 import "./codegraph-advice.ts";
 import { codegraphMap, codeMentions, type CodegraphMode, type CodegraphRecord } from "./domain/prompt-pack.ts";
-import { Codegraph, CODEGRAPH_LOOKUPS, type CodegraphLookup } from "./services/Codegraph.ts";
-import { Settings } from "./services/Settings.ts";
+import { Codegraph, CodegraphLive, CODEGRAPH_LOOKUPS, type CodegraphLookup } from "./services/Codegraph.ts";
+import { Settings, SettingsLive } from "./services/Settings.ts";
 
 export const CODEGRAPH_MCP_NAME = "codegraph";
 const LIST_TIMEOUT_MS = 5_000;
@@ -130,3 +130,27 @@ export const syncAfterEdits = (workspace: string, directory: string, changedFile
     const status = yield* codegraph.status(workspace);
     return Option.isSome(status.cli) && status.indexed ? yield* codegraph.sync(workspace) : false;
   });
+
+const layer = Layer.mergeAll(CodegraphLive, SettingsLive);
+
+export interface OpenCodegraph {
+  readonly run: CodegraphRun;
+  /** Stop serving the tools. */
+  readonly close: () => Promise<void>;
+}
+
+/** prepareCodegraph for the promise-based job hooks: the tools stay served until `close`. */
+export const openCodegraph = (input: PrepareInput): Promise<OpenCodegraph> =>
+  Effect.runPromise(Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const run = yield* prepareCodegraph(input).pipe(
+      Scope.provide(scope),
+      Effect.provide(layer),
+      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+    );
+    return { run, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+  }));
+
+/** syncAfterEdits for the promise-based job hooks. */
+export const syncAfterEditsPromise = (workspace: string, directory: string, changedFiles: number): Promise<boolean> =>
+  Effect.runPromise(syncAfterEdits(workspace, directory, changedFiles).pipe(Effect.provide(layer)));
