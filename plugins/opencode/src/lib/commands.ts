@@ -13,8 +13,7 @@ export const COMMANDS: ReadonlyArray<CoreCommand> = [
   "heal", "doctor", "config",
   // v3 commands (alphabetical)
   "answer", "apply", "approve", "best-of", "cost", "costs", "discard", "fanout", "followup", "models", "prune", "queue",
-  "route", "run",
-  "statusline", "sync-rules", "undo",
+  "route", "run", "statusline", "sync-rules", "undo", "verify-related",
 ];
 
 export const isCommand = (name: string | undefined): name is CoreCommand => COMMANDS.some((command) => command === name);

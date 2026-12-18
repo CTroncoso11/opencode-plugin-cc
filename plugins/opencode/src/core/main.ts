@@ -87,6 +87,10 @@ export const CORE_COMMANDS = {
     const { undo, layer } = await import("./commands/undo.ts");
     return runCommand("undo", undo(argv), layer);
   },
+  "verify-related": async (argv) => {
+    const { verifyRelated, layer } = await import("./commands/verify-related.ts");
+    return runCommand("verify-related", verifyRelated(argv), layer);
+  },
   approve: async (argv) => {
     const { approve, layer } = await import("./commands/approve.ts");
     return runCommand("approve", approve(argv), layer);

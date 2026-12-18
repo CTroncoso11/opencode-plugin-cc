@@ -604,13 +604,18 @@ Flags (exact names):
 | `--limit` | count | how many jobs to list |
 | `--no-questions` | boolean | `task`: keep the question tool denied in a background run |
 | `--unattended` | boolean | `task`: relay nothing; questions denied, a permission request fails the job |
+| `--topic` | name | `task`: continue the session of the topic's newest finished task (sticky sessions, [next/prompt.md](next/prompt.md)) |
+| `--redact-secrets` | boolean | `task`: redact secrets in the prompt instead of refusing it |
+| `--no-reuse` | boolean | `task`: never reuse a saved result (`cache.resultTtlMs`) |
+| `--verify-related` | boolean | `task`: with `--verify`, run only the tests the changed files affect |
+| `--verify-full` | boolean | `task`: with `--verify`, always run the whole command (over `verify.relatedTests`) |
 
 `--model` also accepts a profile name (`configuredModel` resolves it).
 
 Subcommands (exact names): `cost`, `prune`, `apply`, `discard`, `undo`,
 `approve`, `followup`, `models`, `config` (exists; extend it), `statusline`,
 `answer`, `sync-rules`, `fanout`, `best-of`, `queue`, `run` (task plus wait,
-blocking).
+blocking), `verify-related` (internal: the verify command of `--verify-related`).
 
 Slash commands (`commands/*.md`): `cost`, `undo`, `followup`, `models`,
 `config`, `answer`, `ship-task`, `fanout`, plus updates to the existing ones.

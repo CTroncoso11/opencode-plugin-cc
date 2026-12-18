@@ -9,6 +9,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/flows-verify.ts": () => import("./report-sections/flows-verify.ts"),
   "report-sections/interactive.ts": () => import("./report-sections/interactive.ts"),
   "report-sections/model-routing.ts": () => import("./report-sections/model-routing.ts"),
+  "report-sections/prompt.ts": () => import("./report-sections/prompt.ts"),
   "report-sections/review.ts": () => import("./report-sections/review.ts"),
   "report-sections/routing.ts": () => import("./report-sections/routing.ts"),
   "report-sections/runtime.ts": () => import("./report-sections/runtime.ts"),
@@ -20,10 +21,12 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "job-hooks/flows-verify.ts": () => import("./job-hooks/flows-verify.ts"),
   "job-hooks/interactive.ts": () => import("./job-hooks/interactive.ts"),
   "job-hooks/model-routing.ts": () => import("./job-hooks/model-routing.ts"),
+  "job-hooks/prompt.ts": () => import("./job-hooks/prompt.ts"),
   "job-hooks/routing.ts": () => import("./job-hooks/routing.ts"),
   "job-hooks/runtime.ts": () => import("./job-hooks/runtime.ts"),
   "job-hooks/safety.ts": () => import("./job-hooks/safety.ts"),
   "job-hooks/ux.ts": () => import("./job-hooks/ux.ts"),
+  "job-hooks/wire.ts": () => import("./job-hooks/wire.ts"),
 };
 
 let loaded: Promise<void> | undefined;

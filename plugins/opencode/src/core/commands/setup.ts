@@ -3,6 +3,7 @@ import { compareServerVersion } from "../../lib/version-check.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { renderSetup } from "../../lib/render.ts";
 import { commandInput } from "../cli.ts";
+import { codegraphTip } from "../codegraph-advice.ts";
 import { opencodeVersion } from "../installation.ts";
 import { SetupOptions } from "../domain/flags.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
@@ -113,6 +114,7 @@ export const setup = (argv: ReadonlyArray<string>) =>
     };
     yield* Console.log(options.json ? JSON.stringify(status, null, 2) : renderSetup(status));
     if (!options.json) yield* printLocalServerHint(workspace);
+    if (!options.json) yield* codegraphTip(workspace).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (tip) => Console.log(tip) })));
     return EXIT.OK;
   });
 
