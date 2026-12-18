@@ -1,15 +1,14 @@
 // Wakes a session wait loop when the OpenCode event stream reports activity
 // on the session. Without a stream the loop polls as before.
 
-import { setTimeout as delay } from "node:timers/promises";
 import { isRecord } from "./json.ts";
 import type { EventSource, SubscribeInput } from "./opencode-server.ts";
 
 export const EVENT_FALLBACK_POLL_MS = Number(process.env["OPENCODE_EVENT_FALLBACK_POLL_MS"]) || 10_000;
-const SETTLE_POLL_MS = 250;
-const SETTLE_RETRIES = 20;
-const COALESCE_MS = 50;
-const MIN_WAKE_GAP_MS = Number(process.env["OPENCODE_EVENT_MIN_GAP_MS"]) || 1_000;
+export const SETTLE_POLL_MS = 250;
+export const SETTLE_RETRIES = 20;
+export const COALESCE_MS = 50;
+export const MIN_WAKE_GAP_MS = Number(process.env["OPENCODE_EVENT_MIN_GAP_MS"]) || 1_000;
 
 const SETTLE = [
   "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",
@@ -40,6 +39,21 @@ export interface SessionWatch {
   readonly close: () => void;
 }
 
+/** The time source of a watch; tests replace it to move time by hand. */
+export interface WatchClock {
+  readonly now: () => number;
+  /** Run `fn` after `ms`; the result cancels it. */
+  readonly setTimeout: (fn: () => void, ms: number) => () => void;
+}
+
+const systemClock: WatchClock = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
 interface Pending {
   readonly settle: boolean;
 }
@@ -52,7 +66,7 @@ interface Pending {
  * a run wakes it at once, and the loop then re-checks quickly for a few
  * seconds, as the session record can lag the event.
  */
-export function watchSession(client: EventSource, sessionID: string, { signal }: { readonly signal?: AbortSignal } = {}): SessionWatch {
+export function watchSession(client: EventSource, sessionID: string, { signal, clock = systemClock }: { readonly signal?: AbortSignal; readonly clock?: WatchClock } = {}): SessionWatch {
   const controller = new AbortController();
   const stop = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   let live = false;
@@ -84,24 +98,25 @@ export function watchSession(client: EventSource, sessionID: string, { signal }:
     });
   }
 
-  const sleep = (ms: number, abortSignal: AbortSignal | undefined) => new Promise<void>((resolve, reject) => {
+  /** Wait `ms`; `wakeable` lets an event end the wait early. Rejects when `abortSignal` aborts. */
+  const sleep = (ms: number, abortSignal: AbortSignal | undefined, wakeable = true) => new Promise<void>((resolve, reject) => {
     if (abortSignal?.aborted) {
       reject(abortSignal.reason);
       return;
     }
     const onAbort = () => {
-      clearTimeout(timer);
-      wake = null;
+      cancel();
+      if (wakeable) wake = null;
       reject(abortSignal?.reason);
     };
     const done = () => {
-      clearTimeout(timer);
+      cancel();
       abortSignal?.removeEventListener("abort", onAbort);
-      wake = null;
+      if (wakeable) wake = null;
       resolve();
     };
-    const timer = setTimeout(done, ms);
-    wake = done;
+    const cancel = clock.setTimeout(done, ms);
+    if (wakeable) wake = done;
     abortSignal?.addEventListener("abort", onAbort, { once: true });
   });
 
@@ -118,9 +133,9 @@ export function watchSession(client: EventSource, sessionID: string, { signal }:
       }
       if (!pending) return;
       let gap: number;
-      while (!pending.settle && (gap = lastWake + MIN_WAKE_GAP_MS - Date.now()) > 0) await sleep(gap, abortSignal);
-      await delay(COALESCE_MS, undefined, abortSignal ? { signal: abortSignal } : {});
-      lastWake = Date.now();
+      while (!pending.settle && (gap = lastWake + MIN_WAKE_GAP_MS - clock.now()) > 0) await sleep(gap, abortSignal);
+      await sleep(COALESCE_MS, abortSignal, false);
+      lastWake = clock.now();
       if (pending.settle) settleBudget = SETTLE_RETRIES;
       pending = null;
     },

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { EventEmitter } from "node:events";
 import { describe, it, type TestContext } from "node:test";
+import type { DetachedOptions } from "../../../plugins/opencode/src/lib/process.ts";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import {
   displayPath, MAX_ATTACHMENT_BYTES, promptFiles, resolveAttachments,
 } from "../../../plugins/opencode/src/lib/attachments.ts";
-import { notificationCommand, notifier, sendNotification } from "../../../plugins/opencode/src/lib/notify.ts";
+import { notificationCommand, notifier, sendNotification, type NotificationDeps } from "../../../plugins/opencode/src/lib/notify.ts";
 import {
   bundledClientVersion, compareServerVersion, parseVersion, versionWarning,
 } from "../../../plugins/opencode/src/lib/version-check.ts";
@@ -131,22 +134,53 @@ describe("notificationCommand", () => {
   });
 
   describe("sendNotification", () => {
-    const onPlatform = (t: TestContext, platform: string): void => {
-      const original = Object.getOwnPropertyDescriptor(process, "platform");
-      Object.defineProperty(process, "platform", { value: platform, configurable: true });
-      t.after(() => {
-        if (original) Object.defineProperty(process, "platform", original);
-      });
+    interface Spawned {
+      readonly command: string;
+      readonly args: string[];
+      readonly options: DetachedOptions;
+    }
+    const fakeSpawn = () => {
+      const spawned: Spawned[] = [];
+      const child = new EventEmitter();
+      const spawn: NonNullable<NotificationDeps["spawn"]> = (command, args, options) => {
+        spawned.push({ command, args, options });
+        return child;
+      };
+      return { spawned, child, spawn };
     };
 
-    it("starts a notifier process and does not wait for it, even when the program is missing", (t) => {
-      onPlatform(t, "linux");
-      assert.equal(sendNotification("title", "body"), true);
+    for (const [platform, command] of [["linux", "notify-send"], ["darwin", "osascript"], ["win32", "powershell.exe"]] as const) {
+      it(`on ${platform} it spawns ${command} with the title and body`, () => {
+        const { spawned, spawn } = fakeSpawn();
+        assert.equal(sendNotification("title", "body", { platform, spawn }), true);
+        assert.equal(spawned.length, 1);
+        assert.equal(spawned[0]?.command, command);
+        assert.ok(spawned[0]?.args.includes(platform === "win32" ? "-EncodedCommand" : "title"));
+        if (platform === "win32") {
+          assert.deepEqual(spawned[0]?.options.env, { OPENCODE_NOTIFY_TITLE: "title", OPENCODE_NOTIFY_BODY: "body" });
+        } else {
+          assert.deepEqual(spawned[0]?.options, {});
+          assert.ok(spawned[0]?.args.includes("body"));
+        }
+      });
+    }
+
+    it("an error event of the notifier process is handled, not thrown", () => {
+      const { child, spawn } = fakeSpawn();
+      sendNotification("title", "body", { platform: "linux", spawn });
+      assert.equal(child.listenerCount("error"), 1);
+      assert.doesNotThrow(() => child.emit("error", new Error("ENOENT")));
     });
 
-    it("never throws: text the OS cannot pass to a process gives false", (t) => {
-      onPlatform(t, "linux");
-      assert.equal(sendNotification("bad\0title", "body"), false);
+    it("never throws: a spawn that throws gives false", () => {
+      const spawn = (): never => {
+        throw new Error("no spawn");
+      };
+      assert.equal(sendNotification("title", "body", { platform: "linux", spawn }), false);
+    });
+
+    it("never throws: text the OS cannot pass to a process gives false", () => {
+      assert.equal(sendNotification("bad\0title", "body", { platform: "linux" }), false);
     });
   });
 
@@ -206,6 +240,36 @@ describe("version check", () => {
 
   it("reads the version of the installed client package", () => {
     assert.match(bundledClientVersion() ?? "", /^\d+\.\d+\.\d+/);
+  });
+
+  describe("when the client package is not readable", () => {
+    const packageAt = (t: TestContext, manifest: string | null): string => {
+      const dir = tmp(t, "client-pkg");
+      if (manifest !== null) fs.writeFileSync(path.join(dir, "package.json"), manifest);
+      return pathToFileURL(path.join(dir, "index.js")).href;
+    };
+
+    it("is unknown when the package cannot be resolved", () => {
+      assert.equal(bundledClientVersion(() => {
+        throw new Error("not found");
+      }), null);
+    });
+
+    it("reads the version of the package it resolves", (t) => {
+      assert.equal(bundledClientVersion(() => packageAt(t, JSON.stringify({ name: "@opencode/client", version: "4.5.6" }))), "4.5.6");
+    });
+
+    it("is unknown when the package has no string version", (t) => {
+      assert.equal(bundledClientVersion(() => packageAt(t, JSON.stringify({ name: "@opencode/client", version: 4 }))), null);
+    });
+
+    it("is unknown when package.json is not valid JSON", (t) => {
+      assert.equal(bundledClientVersion(() => packageAt(t, "{")), null);
+    });
+
+    it("is unknown when no package.json names the client", (t) => {
+      assert.equal(bundledClientVersion(() => packageAt(t, JSON.stringify({ name: "other", version: "1.0.0" }))), null);
+    });
   });
 
   it("uses the version the build bakes into a bundle", (t) => {

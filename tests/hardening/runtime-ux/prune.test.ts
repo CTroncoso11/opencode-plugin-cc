@@ -205,9 +205,15 @@ describe("autoPrune", () => {
   it("never throws: a state it cannot update gives null", (t) => {
     const ws = workspace(t);
     upsertJob(ws, { id: "x" });
-    const lock = `${path.join(stateRoot(ws), "state.json")}.lock`;
-    fs.rmSync(lock, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(lock), { recursive: true });
+    const stateFile = path.join(stateRoot(ws), "state.json");
+    fs.rmSync(stateFile, { force: true });
+    fs.mkdirSync(stateFile);
+    assert.equal(autoPrune(ws, NOW), null);
+  });
+
+  it("never throws: a corrupt state file gives null or a report", (t) => {
+    const ws = workspace(t);
+    upsertJob(ws, { id: "x" });
     fs.writeFileSync(path.join(stateRoot(ws), "state.json"), "{", "utf8");
     assert.doesNotThrow(() => autoPrune(ws, NOW));
   });

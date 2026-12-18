@@ -19,10 +19,10 @@ export interface VersionCompat {
 }
 
 /** The version of the @opencode/client package: set by the build in a bundle, else read from node_modules. */
-export function bundledClientVersion(): string | null {
+export function bundledClientVersion(resolve: () => string = () => import.meta.resolve(CLIENT_PACKAGE)): string | null {
   if (typeof __OPENCODE_CLIENT_VERSION__ === "string") return __OPENCODE_CLIENT_VERSION__;
   try {
-    let dir = path.dirname(fileURLToPath(import.meta.resolve(CLIENT_PACKAGE)));
+    let dir = path.dirname(fileURLToPath(resolve()));
     while (dir !== path.dirname(dir)) {
       const file = path.join(dir, "package.json");
       if (fs.existsSync(file)) {

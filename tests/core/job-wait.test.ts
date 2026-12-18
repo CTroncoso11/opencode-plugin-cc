@@ -3,10 +3,17 @@ import { test, type TestContext } from "node:test";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
 import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
+import { withEnv } from "../hardening/runtime-ux/helpers.ts";
 import { jsonField, useDataDir } from "../support.ts";
 import {
   awaitJobReport, awaitJobReportPromise, jobPoller, layer as waitLayer, runJobs, WORKER_EXITED, type JobWaitServices,
 } from "../../plugins/opencode/src/core/job-wait.ts";
+import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts";
+import { ProcessLive } from "../../plugins/opencode/src/core/services/Process.ts";
+import { StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
+import { permissionItem, WAITING_STATUS } from "../../plugins/opencode/src/lib/inbox.ts";
+import { awaitJobReport as awaitJobReportLib, HEAL_INTERVAL_MS } from "../../plugins/opencode/src/lib/job-wait.ts";
+import { serveV2 } from "../v2-fixture.mjs";
 import { EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { findJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import { runCommand } from "../../plugins/opencode/src/lib/process.ts";
@@ -119,4 +126,99 @@ test("runJobs settles a job when the last attempt of its escalation chain does",
     onSettled: (last) => Effect.sync(() => void settled.push(last?.id)),
   }), drive);
   assert.deepEqual(settled, [retry.id]);
+});
+
+async function deadPid(): Promise<number> {
+  const exited = await runCommand(process.execPath, ["-e", "console.log(process.pid)"]);
+  return Number(exited.stdout.trim());
+}
+
+/** Run a program at T0 with the given healer instead of the live one. */
+function runWithHealer<A>(heals: string[][], program: Effect.Effect<A, unknown, JobWaitServices>, drive: Effect.Effect<void> = Effect.void) {
+  const healer = Layer.succeed(JobHealer, {
+    heal: (_workspace, jobIds) => Effect.sync(() => void heals.push([...(jobIds ?? [])])),
+    healable: () => Effect.succeed([]),
+    healEach: () => Effect.succeed([]),
+  });
+  return Effect.runPromise(Effect.gen(function* () {
+    yield* TestClock.setTime(T0);
+    const fiber = yield* Effect.forkChild(program);
+    yield* settle;
+    yield* drive;
+    return yield* Fiber.join(fiber);
+  }).pipe(Effect.provide(Layer.mergeAll(healer, ProcessLive, StateStoreWithLock, TestClock.layer()))));
+}
+
+test("a waiting job with a dead worker is read from the server again and goes back to running", async (t) => {
+  const workspace = workspaceFor(t);
+  const server = await serveV2(t);
+  withEnv(t, { OPENCODE_SERVER_URL: server.baseUrl, OPENCODE_SERVER_PASSWORD: "fixture", OPENCODE_SERVER_USERNAME: "opencode" });
+  const job = createJobRecord(workspace, "task", {
+    status: WAITING_STATUS, pid: await deadPid(), opencodeSessionId: server.sessionID,
+    inbox: [permissionItem({ id: "per_1", action: "bash", resources: ["ls"] })],
+  });
+  const out = await runAtT0(Effect.flatMap(jobPoller(workspace), (poll) => poll(job.id)));
+  assert.equal(out.value?.status, "running");
+  assert.ok(server.calls.some((call) => call.path.endsWith("/permission")));
+});
+
+test("a waiting job with a dead worker stays waiting while the server cannot be reached", async (t) => {
+  const workspace = workspaceFor(t);
+  withEnv(t, { OPENCODE_SERVER_URL: "http://127.0.0.1:9" });
+  const job = createJobRecord(workspace, "task", {
+    status: WAITING_STATUS, pid: await deadPid(), opencodeSessionId: "ses_gone",
+    inbox: [permissionItem({ id: "per_1", action: "bash", resources: ["ls"] })],
+  });
+  const out = await runAtT0(Effect.flatMap(jobPoller(workspace), (poll) => poll(job.id)));
+  assert.equal(out.value?.status, WAITING_STATUS);
+});
+
+test("a job with a live worker is returned as it is, without healing", async (t) => {
+  const workspace = workspaceFor(t);
+  const job = createJobRecord(workspace, "task", { status: "running", pid: process.pid, opencodeSessionId: "ses_live" });
+  const heals: string[][] = [];
+  const value = await runWithHealer(heals, Effect.flatMap(jobPoller(workspace), (poll) => poll(job.id)));
+  assert.equal(value?.status, "running");
+  assert.deepEqual(heals, []);
+});
+
+test("the poller heals a job with a session and a dead worker at most once per interval", async (t) => {
+  const workspace = workspaceFor(t);
+  const job = createJobRecord(workspace, "task", { status: "running", pid: await deadPid(), opencodeSessionId: "ses_done" });
+  const heals: string[][] = [];
+  const program = Effect.flatMap(jobPoller(workspace), (poll) => Effect.gen(function* () {
+    yield* poll(job.id);
+    yield* poll(job.id);
+    yield* TestClock.adjust(HEAL_INTERVAL_MS - 1);
+    yield* poll(job.id);
+    assert.equal(heals.length, 1);
+    yield* TestClock.adjust(1);
+    yield* poll(job.id);
+    yield* poll(job.id);
+  }));
+  await runWithHealer(heals, program);
+  assert.deepEqual(heals, [[job.id], [job.id]]);
+});
+
+test("the heal throttle is kept per job", async (t) => {
+  const workspace = workspaceFor(t);
+  const pid = await deadPid();
+  const first = createJobRecord(workspace, "task", { status: "running", pid, opencodeSessionId: "ses_a" });
+  const second = createJobRecord(workspace, "task", { status: "running", pid, opencodeSessionId: "ses_b" });
+  const heals: string[][] = [];
+  await runWithHealer(heals, Effect.flatMap(jobPoller(workspace), (poll) => Effect.gen(function* () {
+    yield* poll(first.id);
+    yield* poll(second.id);
+    yield* poll(first.id);
+  })));
+  assert.deepEqual(heals, [[first.id], [second.id]]);
+});
+
+test("the lib wrapper awaitJobReport waits through the core and returns the exit code", async (t) => {
+  const workspace = workspaceFor(t);
+  const reports = captureReports(t);
+  const job = createJobRecord(workspace, "task", { status: "completed" });
+  assert.equal(await awaitJobReportLib(workspace, job.id, { startedAt: Date.now(), deadline: Date.now() + 60_000 }), EXIT.OK);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0] ?? "", new RegExp(job.id));
 });
