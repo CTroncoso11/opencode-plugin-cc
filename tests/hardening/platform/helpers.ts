@@ -131,9 +131,19 @@ export function ageFile(file: string, ageMs: number): void {
 
 /** Copy `src/lib` of the plugin into `<dest>/lib`-like folder `target`; returns `target`. */
 export function copyLib(target: string): string {
-  fs.mkdirSync(target, { recursive: true });
-  fs.cpSync(path.join(SRC_ROOT, "lib"), target, { recursive: true });
+  copyTree(path.join(SRC_ROOT, "lib"), target);
   return target;
+}
+
+/** Copy a folder tree file by file: fs.cpSync of Node 22 crashes on Windows when the target path is not ASCII. */
+function copyTree(source: string, target: string): void {
+  fs.mkdirSync(target, { recursive: true });
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name);
+    const to = path.join(target, entry.name);
+    if (entry.isDirectory()) copyTree(from, to);
+    else fs.copyFileSync(from, to);
+  }
 }
 
 /** Create a plugin manifest so that plugin-paths finds a plugin root at `root`. */
