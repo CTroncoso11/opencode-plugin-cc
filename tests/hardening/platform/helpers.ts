@@ -41,6 +41,9 @@ export function trickyDir(t: TestContext, label = "dir"): string {
   return dir;
 }
 
+const REMOVE_ATTEMPTS = 30;
+const REMOVE_DELAY_MS = 100;
+
 /** Remove a folder, waiting while a process that was just killed still holds a file in it. */
 export function removeDir(dir: string): void {
   for (let attempt = 1; ; attempt++) {
@@ -48,8 +51,9 @@ export function removeDir(dir: string): void {
       fs.rmSync(dir, { recursive: true, force: true });
       return;
     } catch (error) {
-      if (attempt >= 50) throw error;
-      sleepSync(100);
+      const busy = error instanceof Error && "code" in error && ["EBUSY", "EPERM", "ENOTEMPTY"].includes(String(error.code));
+      if (!busy || attempt >= REMOVE_ATTEMPTS) throw error;
+      sleepSync(REMOVE_DELAY_MS);
     }
   }
 }

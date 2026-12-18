@@ -5,6 +5,7 @@ import { describe, it, type TestContext } from "node:test";
 import { Effect } from "effect";
 import { StateStore, StateStoreWithLock } from "../../../plugins/opencode/src/core/services/StateStore.ts";
 import { readJsonDetailed } from "../../../plugins/opencode/src/lib/fs.ts";
+import { isRecord } from "../../../plugins/opencode/src/lib/json.ts";
 import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
 import { loadPluginConfig, loadState, stateFilePath, stateRoot } from "../../../plugins/opencode/src/lib/state.ts";
 import { serveV2 } from "../../v2-fixture.mjs";
@@ -49,6 +50,7 @@ describe("concurrent processes on one state folder", () => {
     const writers = Promise.all([0, 1, 2].map((i) =>
       runScript("node", path.join(FIXTURES, "increment-worker.ts"), [WORKSPACE, `r${i}`, "8"], { OPENCODE_COMPANION_DATA: dir })));
     let reads = 0;
+    const seen = new Set<number>();
     let done = false;
     void writers.then(() => {
       done = true;
@@ -57,10 +59,13 @@ describe("concurrent processes on one state folder", () => {
       const read = readJsonDetailed(stateFilePath(WORKSPACE));
       assert.equal("invalid" in read, false, "a reader saw a partial file");
       reads++;
+      const snapshot: unknown = "data" in read ? read.data : null;
+      if (isRecord(snapshot) && Array.isArray(snapshot["jobs"])) seen.add(snapshot["jobs"].length);
       await new Promise((resolve) => setImmediate(resolve));
     }
     for (const result of await writers) assert.equal(result.exitCode, 0, result.stderr);
     assert.ok(reads > 0);
+    assert.ok(seen.size > 1, `readers saw only ${[...seen].join(",")} job counts: the writers were never raced`);
     assert.equal((loadState(WORKSPACE).jobs ?? []).length, 24);
   });
 
@@ -94,6 +99,9 @@ describe("concurrent companions", { skip: !SH && "sh is not on PATH" }, () => {
       const parsed: unknown = JSON.parse(status.stdout);
       const recent = typeof parsed === "object" && parsed !== null && "recent" in parsed && Array.isArray(parsed.recent) ? parsed.recent : [];
       assert.equal(recent.length, runtimes.length);
+      const jobIds = recent.map((job) => (isRecord(job) ? job["id"] : undefined));
+      assert.equal(new Set(jobIds).size, runtimes.length, "job ids must be unique");
+      assert.ok(jobIds.every((id) => typeof id === "string" && id !== ""));
       assert.deepEqual(leftovers(dataDir), []);
     });
   }
