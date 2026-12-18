@@ -2,10 +2,10 @@
 
 import { Duration, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
-import type { AuditEntry } from "../../plugins/opencode/src/core/domain/audit.ts";
+import type { AuditFilter, AuditLine } from "../../plugins/opencode/src/core/domain/audit.ts";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
-import { CONFIG_DEFAULTS, type Config, type ModelChoice } from "../../plugins/opencode/src/core/domain/config.ts";
+import { CONFIG_DEFAULTS, GLOBAL_SCOPE, type Config, type ModelChoice } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { ModelCatalog } from "../../plugins/opencode/src/core/domain/models.ts";
 import { CommandFailedError, GitError, OpenCodeError, UsageError, type CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
 import type {
@@ -53,8 +53,8 @@ export interface World {
   readonly alivePids?: ReadonlyArray<number>;
   /** The client OpenCode.client returns; without one it fails. */
   readonly client?: ConnectedClient;
-  /** The lines of every workspace's audit log. */
-  readonly audit?: ReadonlyArray<AuditEntry>;
+  /** Audit log entries; `workspace` names the log each one is in. */
+  readonly audit?: ReadonlyArray<AuditLine>;
   /** What OpenCode.models returns; without one it fails. */
   readonly models?: ModelCatalog;
   /** The answer of OpenCode.checkModel; defaults to false (the list could not be read). */
@@ -79,7 +79,7 @@ export interface World {
   readonly stuckJobIds?: ReadonlyArray<string>;
   /** What JobHealer.healEach does to a job; skipped when undefined. */
   readonly healAction?: (jobId: string, dryRun: boolean) => HealEntry | undefined;
-  /** Settings per workspace, over CONFIG_DEFAULTS. */
+  /** Stored settings by scope (GLOBAL_SCOPE or a workspace path), over CONFIG_DEFAULTS. */
   readonly settings?: Readonly<Record<string, Partial<Config>>>;
   /** What JobPruner.prune reports; defaults to an empty report that keeps every job. */
   readonly prune?: (workspace: string, request: PruneRequest) => PruneReport;
@@ -130,6 +130,7 @@ export interface Recorder {
   readonly pinned: Array<{ readonly jobId: string; readonly objects: SnapshotObjects }>;
   readonly unpinned: Array<ReadonlyArray<string>>;
   readonly ignoreChecks: Array<ReadonlyArray<string>>;
+  readonly auditReads: AuditFilter[];
 }
 
 export type TestServices =
@@ -143,7 +144,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
   const recorder: Recorder = {
     healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], audited: [], appended: [],
     modelRequests: [], checkedModels: [], settingWrites: [], healRequests: [], pruned: [], swept: [], processRuns: [],
-    states: [], patches: [], patchRequests: [], discarded: [], pinned: [], unpinned: [], ignoreChecks: [],
+    states: [], patches: [], patchRequests: [], discarded: [], pinned: [], unpinned: [], ignoreChecks: [], auditReads: [],
   };
   const trees = world.worktree ?? {};
   const gitFailure = (message: string) => Effect.fail(new GitError({ message }));
@@ -167,10 +168,15 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         recorder.appended.push({ workspace, record });
         return true;
       }),
-      read: ({ workspace, sinceMs = 0, untilMs = Infinity } = {}) => Effect.succeed((world.audit ?? []).filter((entry) => {
-        const ts = Date.parse(entry.ts);
-        return (!workspace || entry.workspace === workspace) && ts >= sinceMs && ts < untilMs;
-      })),
+      read: (filter = {}) => Effect.sync(() => {
+        recorder.auditReads.push(filter);
+        const since = filter.sinceMs ?? 0;
+        const until = filter.untilMs ?? Infinity;
+        return (world.audit ?? []).filter((entry) => {
+          const at = Date.parse(entry.ts);
+          return (!filter.workspace || entry.workspace === filter.workspace) && at >= since && at < until;
+        });
+      }),
     }),
     Layer.succeed(Git, {
       root: () => Effect.succeed(Option.none()),
@@ -241,9 +247,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       serverUrl: Effect.succeed(Option.fromUndefinedOr(world.serverUrl)),
     }),
     Layer.succeed(Settings, {
-      get: (workspace) =>
-        Effect.succeed(world.config ?? { ...CONFIG_DEFAULTS, ...(workspace === undefined ? {} : world.settings?.[workspace]) }),
-      scope: (scope) => Effect.succeed(world.scopes?.[scope] ?? {}),
+      get: (workspace) => Effect.succeed(world.config ?? {
+        ...CONFIG_DEFAULTS, ...world.settings?.[GLOBAL_SCOPE], ...(workspace ? world.settings?.[workspace] : {}),
+      }),
+      scope: (scope) => Effect.succeed(world.scopes?.[scope] ?? { ...world.settings?.[scope] }),
       set: (scope, keyPath, value) => Effect.gen(function* () {
         const key = typeof keyPath === "string" ? keyPath : keyPath.join(".");
         yield* world.setSetting?.(scope, key, value) ?? Effect.void;

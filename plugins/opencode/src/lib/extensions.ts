@@ -13,7 +13,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/review.ts": () => import("./report-sections/review.ts"),
   "report-sections/runtime.ts": () => import("./report-sections/runtime.ts"),
   "report-sections/safety.ts": () => import("./report-sections/safety.ts"),
-  "report-sections/ux.mjs": () => import("../../scripts/lib/report-sections/ux.mjs"),
+  "report-sections/ux.ts": () => import("./report-sections/ux.ts"),
   "job-hooks/claude-efficiency.ts": () => import("./job-hooks/claude-efficiency.ts"),
   "job-hooks/cost-limits.ts": () => import("./job-hooks/cost-limits.ts"),
   "job-hooks/flows-verify.ts": () => import("./job-hooks/flows-verify.ts"),
@@ -21,7 +21,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "job-hooks/model-routing.ts": () => import("./job-hooks/model-routing.ts"),
   "job-hooks/runtime.ts": () => import("./job-hooks/runtime.ts"),
   "job-hooks/safety.ts": () => import("./job-hooks/safety.ts"),
-  "job-hooks/ux.mjs": () => import("../../scripts/lib/job-hooks/ux.mjs"),
+  "job-hooks/ux.ts": () => import("./job-hooks/ux.ts"),
 };
 
 let loaded: Promise<void> | undefined;

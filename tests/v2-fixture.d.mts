@@ -39,7 +39,8 @@ export interface V2Options {
   readonly status?: ReadonlyArray<object>;
   readonly base?: object | null;
   readonly models?: ReadonlyArray<FixtureModel> | null;
-  readonly agents?: ReadonlyArray<object>;
+  /** null: the agent list cannot be read. */
+  readonly agents?: ReadonlyArray<object> | null;
   /** Called for each prompt; a string rejects it with that message. */
   readonly onPrompt?: (text: string, request: { readonly directory: string | undefined }) => unknown;
   readonly events?: boolean;

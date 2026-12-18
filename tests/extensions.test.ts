@@ -9,6 +9,7 @@ const PLUGIN = path.resolve("plugins/opencode");
 const CORE_COMMANDS = [
   "setup", "status", "task", "task-worker", "task-resume-candidate", "cancel", "cost", "config", "models", "result", "wait-and-result", "run", "review",
   "heal", "doctor", "prune", "apply", "discard", "undo", "approve", "fanout", "best-of", "queue",
+  "followup", "statusline", "sync-rules",
 ];
 
 /** Files with `extension` in a folder, by file name; none when the folder does not exist. */

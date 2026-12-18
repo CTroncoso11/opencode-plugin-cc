@@ -19,22 +19,22 @@ imported `effect`, every one of them would load Effect: about 400 ms per
 process from source, and a bigger bundle. `import type` is erased, so it is
 free.
 
-Migrated so far (`src/lib/`): `args`, `audit`, `auto-heal`, `change-output`,
+Migrated so far (`src/lib/`): `args`, `attachments`, `audit`, `auto-heal`, `change-output`,
 `claude-session`, `cli`, `command-name`, `commands` (the subcommand registry),
 `config`, `cost`, `cross-review`, `errors`, `extensions` (the pack list),
 `file-lock`, `fs`, `git`, `git-state`, `hook-input`, `isolation`,
 `job-control`, `job-filters`, `job-hooks`, `job-wait` (loads
 `src/core/job-wait.ts` on its first wait), `jobs`, `json`, `limits`,
-`local-day`, `model-routing`, `opencode-server`, `orphan-launcher`, `parallel`,
+`local-day`, `model-routing`, `notify`, `opencode-server`, `orphan-launcher`, `parallel`,
 `path-rules`, `plan-first`, `plugin-paths`, `process`, `progress`, `progress-text`,
-`prompt-template`, `prune`, `queue`, `render`, `report-summary`, `review`,
-`review-gate`, `run-signal`, `secret-scan`, `session-diff`, `session-events`,
+`prompt-template`, `prune`, `queue`, `recipes`, `render`, `report-summary`, `review`,
+`review-gate`, `rules-sync`, `run-signal`, `secret-scan`, `session-diff`, `session-events`,
 `state`, `task-launch`, `task-options`, `task-runner` (loads
 `src/core/task-runner.ts` on its first run), `tracked-jobs`, `usage`,
 `verify`, `version-check`, `workspace`, `worktree`; the `claude-efficiency`,
 `cost-limits`, `flows-parallel`, `flows-verify` (its verify loop loads `src/core/verify.ts` once
-a task run has finished), `model-routing`, `review`, `runtime` and `safety`
-packs.
+a task run has finished), `model-routing`, `review`, `runtime`, `safety`
+and `ux` packs.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), job waits
@@ -44,7 +44,8 @@ In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 `src/core/spend.ts`), `config`, `models`, `result`, `wait-and-result`,
 `review`, `heal`, `doctor`, `prune`, `apply`, `discard` and `undo` (on
 `src/core/isolation.ts`), `approve` (plan approval in `src/core/approval.ts`), `fanout`, `best-of` and
-`queue` (their coordination in `src/core/parallel.ts`), the stop gate's review run
+`queue` (their coordination in `src/core/parallel.ts`), `followup`,
+`statusline`, `sync-rules`, the stop gate's review run
 (`src/core/stop-gate.ts`, loaded by the Stop hook only when a stop needs a
 review), and the entry points `src/opencode-companion.ts`,
 `src/session-lifecycle-hook.ts`, `src/stop-review-gate-hook.ts` and
@@ -67,7 +68,7 @@ JavaScript (model routing, flows) is interrupted with its command.
 | `verify.ts` | `VerifyResult`, `VerifyRun` |
 | `inbox.ts` | `WAITING_STATUS`, `FormItem`, `PermissionItem`, `InboxItem` |
 | `progress.ts` | `JobProgress`, `BackgroundJob` |
-| `audit.ts` | `AuditEntry` (what the companion writes), `AuditSpend` (what spend reports read, decoded leniently), `AuditFilter` |
+| `audit.ts` | `AuditEntry` (what the companion writes), `AuditLine` (what readers decode leniently), `AuditFilter` |
 | `parallel.ts` | `ParallelEntry`, `ParallelInfo`, `ParallelKind`, `ChildRequest`, `ChildSpec`, `ApplyOutcome`, `QueueItem`, `QueueFile` |
 | `report.ts` | `ReportJob`, `ResultData`, `SectionText`, `ReportSection`, `REPORT_ORDER` |
 | `hooks.ts` | `JOB_HOOK_EVENTS`, `JobContext`, `RunResult`, `JobHook`, `JobFinishedListener` |
@@ -123,6 +124,9 @@ export { a, b } from "../../src/lib/<name>.ts";
 ```
 
 - List the names; no `export *`. A name nobody imports any more is left out.
+- A pack keeps its old path as a shim too (`import "../../../src/lib/job-hooks/<pack>.ts";`).
+  `EXTENSIONS` lists only the `.ts` file, and `tests/extensions.test.ts` treats
+  a `.mjs` pack with a `.ts` twin as its shim.
 - A JSDoc type the JavaScript still needs comes through a typedef:
   `/** @typedef {import("../../src/lib/<name>.ts").C} C */`.
 - An entry point keeps its path too: `scripts/lib/orphan-launcher.mjs` is

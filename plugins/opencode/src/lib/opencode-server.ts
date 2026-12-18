@@ -4,7 +4,7 @@
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import { setTimeout as delay } from "node:timers/promises";
-import { promptFiles } from "../../scripts/lib/attachments.mjs";
+import { promptFiles } from "./attachments.ts";
 import { watchSession } from "./session-events.ts";
 import { usageError } from "./errors.ts";
 import { isRecord } from "./json.ts";

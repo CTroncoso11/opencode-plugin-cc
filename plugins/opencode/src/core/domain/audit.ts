@@ -25,18 +25,20 @@ export type AuditEntry = typeof AuditEntry.Type;
 const Text = Schema.optional(Schema.NullOr(Schema.String));
 
 /**
- * The fields of an audit line that spend reports read, from any companion
- * version or a hand edit. `costUSD` is kept as written and counted like the
- * daily budget counts it.
+ * An audit line as readers see it, from any companion version or a hand
+ * edit: only `ts` is required. `costUSD` is kept as written and counted like
+ * the daily budget counts it.
  */
-export const AuditSpend = Schema.Struct({
+export const AuditLine = Schema.Struct({
   ts: Schema.String,
+  jobId: Text,
+  outcome: Text,
   model: Text,
   workspace: Text,
   costUSD: Schema.optional(Schema.Unknown),
   tokens: Schema.optional(Schema.NullOr(TokenCounts)),
 });
-export type AuditSpend = typeof AuditSpend.Type;
+export type AuditLine = typeof AuditLine.Type;
 
 export interface AuditFilter {
   readonly workspace?: string;

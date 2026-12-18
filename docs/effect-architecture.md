@@ -68,7 +68,7 @@ Command programs get a service with `yield* Name`; the command module exports
 | `OpenCode` | The V2 service: probe, version, providers, last activity, background jobs, client | promise client, decodes with Schema | sessions, prompts, completion (events with polling fallback), permissions, diff |
 | `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` | native |
 | `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | on `src/lib/worktree.ts` | native on `Git` |
-| `Notifier` | Desktop notifications; `NotifierSilent` when off | wraps `notify.mjs` | native on `Process` |
+| `Notifier` | Desktop notifications; `NotifierSilent` when off | on `src/lib/notify.ts` | native on `Process` |
 | `AuditLog` | Audit lines of finished jobs, decoded with Schema | native on `src/lib/audit.ts` | - |
 | `Clock`, `Console`, `Random` | Effect built-ins | default services | `TestClock`, `TestConsole` in tests |
 

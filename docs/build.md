@@ -120,7 +120,7 @@ SDK results. Clean files opt in with `// @ts-check` on their first line:
 | Checked (`// @ts-check`) | Not checked yet |
 | --- | --- |
 | `scripts/lib/git.mjs` | the entry points in `scripts/*.mjs` |
-| the re-export shims of migrated modules: `args`, `cli`, `config`, `errors`, `file-lock`, `fs`, `hook-input`, `job-filters`, `opencode-server`, `parallel`, `process`, `queue`, `render`, `state`, `workspace`; the command shims `best-of`, `fanout`, `queue` | every other `scripts/lib/*.mjs`, `scripts/commands/*.mjs` and pack module |
+| the re-export shims of migrated modules: `args`, `attachments`, `cli`, `config`, `errors`, `file-lock`, `fs`, `hook-input`, `job-filters`, `notify`, `opencode-server`, `parallel`, `process`, `queue`, `recipes`, `render`, `rules-sync`, `state`, `workspace`, the `ux` packs, and the commands `best-of`, `fanout`, `queue`, `followup`, `statusline`, `sync-rules` | every other `scripts/lib/*.mjs`, `scripts/commands/*.mjs` and pack module |
 
 `scripts/tsconfig.json` checks the build tooling with `checkJs` on.
 

@@ -234,7 +234,7 @@ JavaScript imports them through the shims `scripts/lib/audit.mjs`
   every workspace's without `workspace`; `spentSince(ms)` sums `costUSD` of all
   workspaces with `totalCostUSD`, which the `cost` report also uses;
   `startOfDay()` is local midnight. The `AuditLog` service reads the same lines
-  as `AuditSpend` (a field of the wrong type is left out, the line is kept).
+  as `AuditLine` (a field of the wrong type is left out, the line is kept).
 - `sessionUsage(client, sessionID, sinceMs, model, messages?)` is
   `usageForSession` (or `sumUsage(messages)` when the messages were already
   read) plus `cacheSavingsUSD` (null when prices are unknown); `recordOutcome`

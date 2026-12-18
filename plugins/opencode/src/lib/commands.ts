@@ -51,13 +51,13 @@ export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | Co
   cost: () => core("cost"),
   discard: () => core("discard"),
   fanout: () => core("fanout"),
-  followup: () => import("../../scripts/commands/followup.mjs"),
+  followup: () => core("followup"),
   models: () => core("models"),
   prune: () => core("prune"),
   queue: () => core("queue"),
   run: () => core("run"),
-  statusline: () => import("../../scripts/commands/statusline.mjs"),
-  "sync-rules": () => import("../../scripts/commands/sync-rules.mjs"),
+  statusline: () => core("statusline"),
+  "sync-rules": () => core("sync-rules"),
   undo: () => core("undo"),
 };
 
