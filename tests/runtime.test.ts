@@ -178,8 +178,8 @@ describe("files changed outside git", () => {
     assert.deepEqual(await sessionDiffChanges(server.client, server.sessionID), { files: [], stat: null, lines: 0, source: "tools" }, "no turn yet, no diff");
     assert.equal(await sessionDiffChanges({ getMessagePage: () => Promise.reject(new Error("down")) }, "s"), null);
 
-    const run = cli(t, server.baseUrl);
-    const result = await run("task", "Write notes");
+    const run = cli(t, server.baseUrl, {}, { git: false });
+    const result = await run("task", "--cwd", run.dataDir, "Write notes");
     assert.equal(result.exitCode, 0, result.stderr);
     assert.match(result.stdout, /- \*\*Files Changed\*\*: 1 file changed, 2 insertions\(\+\)/);
     assert.match(result.stdout, /notes\.txt \| \+2 -0/);
@@ -304,8 +304,8 @@ describe("live progress and background jobs", () => {
 
   it("status --json and result include the session's background jobs", async (t) => {
     const server = await serveV2(t, { jobs: [serverJob] });
-    const run = cli(t, server.baseUrl);
-    const task = await run("task", "Do it");
+    const run = cli(t, server.baseUrl, {}, { git: false });
+    const task = await run("task", "--cwd", run.dataDir, "Do it");
     assert.equal(task.exitCode, 0, task.stderr);
     const jobID = /## Job: (\S+)/.exec(task.stdout)?.[1];
     assert.ok(jobID);

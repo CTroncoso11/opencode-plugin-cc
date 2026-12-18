@@ -85,6 +85,11 @@ describe("plugin agents", () => {
 });
 
 describe("forwarding skill commands", { skip: !SH && "sh is not on PATH" }, () => {
+  it("pass --progress to both blocking calls, so progress lines reach the subagent transcript", () => {
+    assert.match(skillBlock("## Step 1", "bash"), /run --unattended --progress /);
+    assert.match(skillBlock("## Step 2", "bash"), /wait-and-result <task-id> --max-wait 570 --progress/);
+  });
+
   it("run the job from a temp file in one blocking call, wait for a running job, and leave no temp file", async (t) => {
     const { baseUrl, calls } = await serveV2(t);
     const data = createTmpDir("opencode-agent-data");

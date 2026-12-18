@@ -4,7 +4,7 @@
 import { extendOptions, readPrompt } from "../args.ts";
 import { getConfig } from "../config.ts";
 import { messageOf, usageError } from "../errors.ts";
-import { hasPendingWorktree, recordJobEnd, sweepSnapshots } from "../isolation.ts";
+import { hasPendingWorktree, isolationMode, recordJobEnd, sweepSnapshots } from "../isolation.ts";
 import { findJob, workspaceJobs } from "../job-control.ts";
 import { registerJobHook, type JobContext } from "../job-hooks.ts";
 import { isRecord, isStringArray } from "../json.ts";
@@ -19,8 +19,10 @@ const stringList = (value: unknown): string[] => (isStringArray(value) ? value :
 for (const command of TASK_COMMANDS) {
   extendOptions(command, {
     booleanOptions: ["isolate", "allow-protected", "allow-secrets"],
+    valueOptions: ["isolation"],
     listOptions: ["allow-path"],
     validate: (options, positional, workspace) => {
+      isolationMode(options);
       const allowPaths = options["allow-path"];
       for (const glob of stringList(allowPaths)) normalizePathGlob(glob, workspace);
       if (allowPaths && options["agent"] === "plan") {

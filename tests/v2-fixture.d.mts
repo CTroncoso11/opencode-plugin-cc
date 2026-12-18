@@ -82,7 +82,7 @@ export interface CliRunner {
   readonly env: NodeJS.ProcessEnv;
 }
 
-export declare function cli(t: TestContext, baseUrl: string, overrides?: Readonly<Record<string, string>>): CliRunner;
+export declare function cli(t: TestContext, baseUrl: string, overrides?: Readonly<Record<string, string>>, options?: { readonly git?: boolean }): CliRunner;
 
 export interface StopHookOptions {
   readonly dataDir: string;

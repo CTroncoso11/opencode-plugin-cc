@@ -2,14 +2,16 @@
 // worker died; the waits repeat on a Schedule, so TestClock drives them, and
 // the fanout of runJobs is bounded by its concurrency.
 
-import { Clock, Console, Effect, Exit, FiberSet, Layer, Schedule } from "effect";
+import { Clock, Console, Effect, Exit, FiberSet, Layer, Option, Schedule, Schema } from "effect";
 import { refreshInbox } from "../lib/inbox-state.ts";
 import { printJobReport } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { isActiveJob, type StoredJob } from "../lib/job-control.ts";
 import { HEAL_INTERVAL_MS, WAIT_POLL_MS } from "../lib/job-wait.ts";
+import { formatProgressLine, PROGRESS_INTERVAL_MS, progressDue } from "../lib/progress-text.ts";
 import type { WaitWindow } from "../lib/task-launch.ts";
 import { WAITING_STATUS } from "./domain/inbox.ts";
+import { JobProgress } from "./domain/progress.ts";
 import { legacyErrorOf, type CompanionFailure } from "./errors.ts";
 import { lastAttempt, stillRuns } from "../lib/attempts.ts";
 import { legacy, legacyPromise } from "./legacy.ts";
@@ -129,6 +131,12 @@ export const runJobs = <R>(
     yield* FiberSet.awaitEmpty(settling);
   }));
 
+const decodeProgress = Schema.decodeUnknownOption(JobProgress);
+
+/** The stderr line that tells how far a running job is. */
+export const progressLine = (job: StoredJob, elapsedMs: number): string =>
+  formatProgressLine({ elapsedMs, phase: job.phase, progress: Option.getOrNull(decodeProgress(job["progress"])) });
+
 type WaitStep =
   | { readonly kind: "report"; readonly jobId: string }
   | { readonly kind: "running"; readonly jobId: string }
@@ -140,15 +148,20 @@ type WaitStep =
  * input, prints its report; a job still running prints one JSON line and
  * ends with EXIT.RUNNING.
  */
-export const awaitJobReport = (workspace: string, jobId: string, { startedAt, deadline }: WaitWindow): Effect.Effect<ExitCode, CompanionFailure, JobWaitServices> =>
+export const awaitJobReport = (workspace: string, jobId: string, { startedAt, deadline, progress = false }: WaitWindow): Effect.Effect<ExitCode, CompanionFailure, JobWaitServices> =>
   Effect.gen(function* () {
     const poll = yield* jobPoller(workspace);
     let current = jobId;
+    let nextProgressAt = startedAt + PROGRESS_INTERVAL_MS;
     const step: Effect.Effect<WaitStep, CompanionFailure> = Effect.gen(function* () {
       const job = yield* pollLastAttempt(workspace, poll, current);
       current = job?.id ?? current;
       if (job?.status === WAITING_STATUS || !stillRuns(job)) return { kind: "report", jobId: current } as const;
       const now = yield* Clock.currentTimeMillis;
+      if (progress && job && progressDue(now, nextProgressAt)) {
+        nextProgressAt = now + PROGRESS_INTERVAL_MS;
+        yield* Console.error(progressLine(job, now - startedAt));
+      }
       return { kind: now >= deadline ? "running" : "wait", jobId: current } as const;
     });
 

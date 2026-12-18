@@ -336,9 +336,11 @@ test("undo reverts a job's own changes in the workspace and refuses when they ch
 test("--isolate needs a git repository", async (t) => {
   const { baseUrl, calls } = await serveV2(t);
   const run = cli(t, baseUrl);
-  const result = await run("task", "--isolate", "Do it");
+  const outside = createTmpDir("opencode-no-repo");
+  t.after(() => cleanupTmpDir(outside));
+  const result = await run.exec({ cwd: outside }, "task", "--isolate", "--cwd", outside, "Do it");
   assert.equal(result.exitCode, 3);
-  assert.match(result.stderr, /--isolate needs a git repository/);
+  assert.match(result.stderr, /Worktree isolation .* needs a git repository/);
   assert.equal(sessionCalls(calls, "/prompt").length, 0);
 });
 

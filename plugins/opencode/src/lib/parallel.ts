@@ -25,7 +25,7 @@ export const FOREGROUND_WAIT_SECONDS = 570;
 
 const TASK_OPTIONS_NOT_ACCEPTED: ReadonlySet<string> = new Set(["resume-last", "resume-job", "fresh", "wait", "approve"]);
 const NOT_FORWARDED: ReadonlySet<string> = new Set([
-  "cwd", "workspace", "background", "wait", "resume-last", "resume-job", "fresh", "prompt-file", "isolate",
+  "cwd", "workspace", "background", "wait", "resume-last", "resume-job", "fresh", "prompt-file", "isolate", "isolation", "progress", "quiet",
   "job-id", "title", "task", "tasks-file", "models", "concurrency", "apply", "base", "json", "stop-on-failure", "all",
   "setup", "max-wait",
 ]);
@@ -37,7 +37,7 @@ type OptionListKey = "valueOptions" | "booleanOptions" | "listOptions" | "option
  * each child in its own worktree, queued tasks always run in the workspace.
  */
 const rejectIsolate: OptionValidator = (options) => {
-  if (!options["isolate"]) return;
+  if (!options["isolate"] && options["isolation"] === undefined) return;
   const command = commandName();
   throw usageError(command === "queue"
     ? "Queued tasks run in the workspace one after another; --isolate is not supported. Use fanout to run tasks in worktrees."

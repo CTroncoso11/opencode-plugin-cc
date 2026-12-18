@@ -11,7 +11,7 @@ import { jobReferenceMiss, watchdogStopKind } from "./jobs.ts";
 import { isRecord, stringField } from "./json.ts";
 import { connect, parseModel, validateAgent, validateModel, type ConnectedClient } from "./opencode-server.ts";
 import { jobDataPath } from "./state.ts";
-import { resolveWorkspace } from "./workspace.ts";
+import { resolveJobWorkspace, resolveWorkspace } from "./workspace.ts";
 
 export { commandName, setCommandName };
 
@@ -23,18 +23,27 @@ export interface CommandContext {
   readonly workspace: string;
 }
 
+/** Whether a command starts a job: always, or decided by its parsed options. */
+export type StartsJob = boolean | ((options: CommandContext["options"]) => boolean);
+
 /**
  * Parse a subcommand's arguments, including options added with
  * extendOptions, and resolve its workspace. Validators run after the
  * workspace is known and receive it as their third argument. `command` names
  * the subcommand whose extensions apply, when another subcommand shares its
- * options.
+ * options. With `startsJob`, a missing --cwd means the git root of the process folder.
  */
-export async function commandContext(argv: ReadonlyArray<string>, schema: OptionSchema, command: string = commandName()): Promise<CommandContext> {
+export async function commandContext(
+  argv: ReadonlyArray<string>,
+  schema: OptionSchema,
+  command: string = commandName(),
+  { startsJob = false }: { readonly startsJob?: StartsJob } = {},
+): Promise<CommandContext> {
   const full = commandSchema(command, schema);
   const { options, positional } = parseArgs(argv, full);
   currentOptions = options;
-  const workspace = await resolveWorkspace(workspaceOption(options));
+  const resolve = (typeof startsJob === "function" ? startsJob(options) : startsJob) ? resolveJobWorkspace : resolveWorkspace;
+  const workspace = await resolve(workspaceOption(options));
   for (const validate of full.validators) validate(options, positional, workspace);
   return { options, positional, workspace };
 }

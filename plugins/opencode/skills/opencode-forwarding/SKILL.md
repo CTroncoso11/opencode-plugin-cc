@@ -20,7 +20,7 @@ The prompt you receive has routing controls and task text.
 
 | Control in the prompt | Meaning | Companion option |
 | --- | --- | --- |
-| `--cwd <path>`, or a line `cwd: <path>` | Target folder. Required. | `--cwd "<path>"` |
+| `--cwd <path>`, or a line `cwd: <path>` | Target folder. Optional: without it the companion uses the git root of the current directory and fails outside git. | `--cwd "<path>"` |
 | `--model <provider/model>` | Model for this run | `--model <provider/model>` |
 | `--escalate` or `--escalate=<profiles>` | Retry a failed run with the next profile | the same, unchanged |
 | `--agent build` or `--agent plan` | OpenCode agent (see your agent instructions) | `--agent <name>` |
@@ -30,7 +30,8 @@ The prompt you receive has routing controls and task text.
 | `--max-cost <usd>`, `--max-steps <n>`, `--max-files <n>`, `--max-lines <n>`, `--timeout <duration>` | Watchdog limits for this run | the same option, value unchanged |
 | `--summary` | Short report; the full report goes to a file | `--summary` |
 | `--full` | Full report, even when the `reportMode` setting is `summary` | `--full` |
-| `--isolate` | Run in a new git worktree; the folder stays untouched | `--isolate` |
+| `--isolate` | Always run in a new git worktree; the folder stays untouched | `--isolate` |
+| `--isolation auto\|worktree\|none` | `auto` (the default): a new worktree only when another write task already runs in place in the same repository (workers started at the same moment can all run in place: pass `--isolate` for parallel runs); `worktree` always; `none` never | `--isolation <mode>` |
 | `--allow-path <glob>` (may repeat) | OpenCode may edit only matching paths | `--allow-path '<glob>'` for each, in single quotes |
 | `--allow-protected` | Permit edits to protected files (`.env*`, lockfiles, migrations) | `--allow-protected` |
 | `--allow-secrets` | Send a prompt that looks like it has secrets | `--allow-secrets` |
@@ -38,6 +39,7 @@ The prompt you receive has routing controls and task text.
 | `--recipe <name>` | Start from a saved recipe (`tests`, `bugfix`, `refactor`, `docs` or a configured one) | `--recipe <name>` |
 | `--file <path>` (may repeat) | Attach a file or folder of the target folder to the prompt | `--file "<path>"` for each |
 | `--notify` | Desktop notification when the job ends | `--notify` |
+| `--quiet` | No progress lines | `--quiet` |
 | `--interactive` | The caller answers OpenCode's questions and permission requests | leave out `--unattended` |
 | `--plan-first` | Plan with the read-only plan agent; the report returns the plan for approval (not with `--agent plan`) | `--plan-first` |
 | `--verify "<cmd>"` | Run this command in the `--cwd` folder after OpenCode finishes; the job fails when it fails | `--verify "<cmd>"` |
@@ -46,8 +48,7 @@ The prompt you receive has routing controls and task text.
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - Put each `--allow-path` glob in single quotes (`--allow-path 'src/*.ts'`), or the shell expands `*` into file names before the companion sees it. If a glob itself contains `'`, do not run anything; return `ERROR: <your agent name> cannot pass a glob that contains a single quote.`
 - Put a `--title` text in single quotes; write each `'` inside it as `'\''`.
-- If no target folder is given, do not guess and do not run anything. Return exactly this one line:
-  `ERROR: <your agent name> needs the target folder: put --cwd <absolute path> in the prompt.`
+- If no target folder is given, leave `--cwd "<target folder>"` out of the command and do not guess one: the companion then uses the git root of the current directory. If it is not inside a git repository, the companion exits with 3 and step 1 returns the error.
 - Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the `commandModels` setting, the saved default (`config --set-model`) or the OpenCode agent's model. A `--model` the user gives may be a provider/model or a profile name; pass it unchanged.
 - Keep the `--verify` command exactly as given, in double quotes; if it contains a double quote, put it in single quotes instead.
 - You never approve a plan. A `### Plan awaiting approval` report is returned like any other report; the caller approves it.
@@ -65,11 +66,12 @@ trap 'rm -f "$f"' EXIT
 cat > "$f" <<'OPENCODE_TASK_EOF'
 <task text>
 OPENCODE_TASK_EOF
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --unattended --cwd "<target folder>" <options> --prompt-file "$f"
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --unattended --progress --cwd "<target folder>" <options> --prompt-file "$f"
 )
 ```
 
 - With `--interactive` in the prompt, remove `--unattended` from the command; otherwise keep it.
+- Always keep `--progress`. While the job runs, the companion prints one line on stderr every 10 seconds: `opencode: 1m 10s · step 3 · edit · 2 file(s) touched · $0.0123` (elapsed time, step or tool, files touched, cost so far). The lines show in your transcript and in /workflows. Ignore them: they are not part of the report. The main chat shows only your final message. A `--quiet` in the prompt is passed unchanged to `run` and to every `wait-and-result` call, and turns the lines off.
 
 The first stderr line is `OpenCode task started: <task-id>`.
 
@@ -85,8 +87,10 @@ The first stderr line is `OpenCode task started: <task-id>`.
 Only when step 1 did not end the job. Run this Bash call with a timeout of 600000 ms:
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570 --progress
 ```
+
+If the prompt has `--quiet`, add `--quiet` to this call too (`--quiet` wins over `--progress`). Add it to the "Continue with" line as well.
 
 - Exit 0: the job completed. Go to "Return".
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
@@ -99,7 +103,7 @@ Run step 2 at most 25 times (about 4 hours with step 1, the default job timeout)
 
 ```text
 OpenCode task <task-id> is still running after 25 wait rounds.
-Continue with: sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570
+Continue with: sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570 --progress
 ```
 
 `wait-and-result` uses the `--summary` or `--full` choice the job was started with, so do not add it here.
