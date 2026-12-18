@@ -95,13 +95,15 @@ export interface GateLast {
 }
 
 /** Whether the gate can allow a stop without asking OpenCode. */
-export interface GateSkipDecision {
-  readonly skip: boolean;
-  readonly reason?: string;
-  /** A clean tree seen first: it becomes the record. */
-  readonly baseline?: boolean;
-  readonly fingerprint: GateFingerprint | null;
-}
+export type GateSkipDecision =
+  | { readonly skip: false; readonly reason?: undefined; readonly baseline?: undefined; readonly fingerprint: GateFingerprint | null }
+  | {
+    readonly skip: true;
+    readonly reason: string;
+    /** A clean tree seen first: it becomes the record. */
+    readonly baseline?: boolean;
+    readonly fingerprint: GateFingerprint | null;
+  };
 
 /** The gate's model; `note` explains a configured model that was not available. */
 export interface GateModel {

@@ -7,6 +7,7 @@
 // Each job is announced once. A hook never fails the session.
 
 import process from "node:process";
+import { messageOf } from "./lib/errors.ts";
 import { readHookInput, type HookInput } from "./lib/hook-input.ts";
 import type { JsonRecord } from "./lib/json.ts";
 
@@ -41,7 +42,7 @@ async function main(): Promise<void> {
   if (event === "PostToolUse" && (input.agent_id || !isCompanionCall(input))) return;
 
   const { resolveWorkspace } = await import("./lib/workspace.ts");
-  const { crossReviewMessage, markCrossReviewed, pendingCrossReviews } = await import("./lib/cross-review.ts");
+  const { claimCrossReviews, crossReviewMessage } = await import("./lib/cross-review.ts");
   const folders = [
     ...(event === "PostToolUse" ? cwdArguments(input.tool_input) : []),
     input.cwd, process.env["CLAUDE_PROJECT_DIR"],
@@ -54,12 +55,10 @@ async function main(): Promise<void> {
       // A folder that no longer exists has nothing to review.
     }
   }
-  const entries = [...workspaces].flatMap((workspace) =>
-    pendingCrossReviews(workspace, { sessionId: input.session_id }).map((job) => ({ workspace, job })));
+  const entries = [...workspaces].flatMap((workspace) => claimCrossReviews(workspace, { sessionId: input.session_id }));
   if (entries.length === 0) return;
 
   const message = crossReviewMessage(entries);
-  markCrossReviewed(entries);
   const output = event === "Stop"
     ? { decision: "block", reason: message }
     : { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: message } };
@@ -71,6 +70,6 @@ const isEntry = import.meta.main === true || /cross-review-hook\.(?:mjs|ts)$/.te
 
 if (isEntry) {
   main().catch((err: unknown) => {
-    process.stderr.write(`opencode cross-review hook: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.stderr.write(`opencode cross-review hook: ${messageOf(err)}\n`);
   });
 }

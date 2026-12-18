@@ -10,6 +10,7 @@ import process from "node:process";
 import { WAITING_STATUS } from "./lib/inbox.ts";
 import type { GateSkipDecision } from "./core/domain/review.ts";
 import { readHookInput } from "./lib/hook-input.ts";
+import { messageOf } from "./lib/errors.ts";
 import { isActiveJob, readJob } from "./lib/job-control.ts";
 import { isRecord } from "./lib/json.ts";
 import { loadState, type StateData } from "./lib/state.ts";
@@ -52,7 +53,7 @@ async function main(): Promise<void> {
   const decision = await gateSkipDecision(workspace, state).catch((): GateSkipDecision => ({ skip: false, fingerprint: null }));
   if (decision.skip) {
     if (decision.baseline) recordGateStop(workspace, decision.fingerprint, { reviewed: false });
-    logNote(`OpenCode stop review skipped: ${decision.reason ?? ""}.`);
+    logNote(`OpenCode stop review skipped: ${decision.reason}.`);
     logNote(note);
     return;
   }
@@ -83,6 +84,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+  process.stderr.write(`${messageOf(err)}\n`);
   process.exitCode = 1;
 });
