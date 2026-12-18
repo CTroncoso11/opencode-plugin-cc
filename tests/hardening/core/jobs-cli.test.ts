@@ -16,6 +16,7 @@ import {
   startTrackedJob, summaryOf,
 } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
 import { jobDataPath, jobLogPath, saveState, upsertJob, type StateData } from "../../../plugins/opencode/src/lib/state.ts";
+import { isProcessAlive } from "../../../plugins/opencode/src/lib/process.ts";
 import { writeJson } from "../../../plugins/opencode/src/lib/fs.ts";
 import { serveV2 } from "../../v2-fixture.mjs";
 import { captureConsole, isolatedData, tempDir, withEnv } from "./harness.ts";
@@ -286,6 +287,8 @@ test("a background launch queues the job and starts a detached worker that logs 
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.match(fs.readFileSync(jobLogPath(workspace, job.id), "utf8"), /No queued task/);
+  const worker = stored?.pid ?? 0;
+  while (isProcessAlive(worker) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
 });
 
 test("a waited launch reports a worker that died before it ran the job", async (t) => {

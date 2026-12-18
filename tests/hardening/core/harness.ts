@@ -8,8 +8,17 @@ import type { TestContext } from "node:test";
 /** A temporary directory that is removed when the test ends. */
 export function tempDir(t: TestContext, prefix = "hard-core"): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeDir(dir));
   return dir;
+}
+
+/** Remove a folder, retrying while a process that just exited still holds it; a leftover is not a test failure. */
+export function removeDir(dir: string): void {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  } catch {
+    // The operating system removes the temporary folder later.
+  }
 }
 
 /** Set environment variables for one test; the previous values come back afterwards. */
