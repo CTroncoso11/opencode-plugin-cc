@@ -290,7 +290,7 @@ branch and as a GitHub Release. See [docs/release.md](docs/release.md).
 | `/opencode:diff` | Show a job's patch, or open it in VS Code |
 | `/opencode:save-recipe` | Save a job's prompt as a recipe |
 | `/opencode:dashboard` | A local HTML dashboard of jobs, spend, success rate and time saved |
-| `/opencode:selftest` | One live check: setup, a tiny task, the MCP server and the hooks |
+| `/opencode:selftest` | One live check: setup, a tiny task, the MCP server and the hooks; the tiny task's job record and files are removed at the end |
 | `/opencode:update` | Check for a new plugin release and show the update steps |
 | `/opencode:policy` | Team policy and approval rules; check paths; export or verify a signed audit log |
 | `/opencode:issue` | Solve a GitHub issue in an isolated worktree, then open a pull request |
