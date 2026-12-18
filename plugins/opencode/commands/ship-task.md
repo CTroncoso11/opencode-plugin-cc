@@ -40,9 +40,12 @@ Start the job (add `--model <model|profile>` only when the user gave one; leave 
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" task --background --isolate --cwd "<repo>" --title "<short title>" --verify "<cmd>" --verify-retries <n> --prompt-file "<scratchpad>/ship-task-plan.md"
 ```
 
-Capture `<job-id>` from `OpenCode task started in background: <job-id>`, then wait with the foreground waiting loop of the `opencode:opencode-runtime` skill (`wait-and-result <job-id> --max-wait 480`, Bash timeout 600000 ms, up to 20 rounds).
+Capture `<job-id>` from `OpenCode task started in background: <job-id>`, then wait with the waiting loop of the `opencode:opencode-runtime` skill: `wait-and-result <job-id> --cwd "<repo>" --max-wait 570`, Bash timeout 600000 ms, repeated while it exits 2, up to 25 rounds (about 4 hours, the default job timeout; each verify attempt may add up to 15 minutes).
 
+- Exit 0: go to step 4.
+- Exit 5 (OpenCode asks a question or needs a permission): show the `### Waiting for Input` block, ask the user with `AskUserQuestion`, send exactly their answer with `answer <job-id> --cwd "<repo>" "<answer>"` (see "Answering OpenCode" in the runtime skill), then wait again. Never answer for the user.
 - Exit 1 (job failed, for example verify still failing after the retries): show the report verbatim, then go to step 6 with `Discard` recommended.
+- Exit 2 after the last round: stop waiting. Tell the user the job ID, that the build may still run, and the commands `/opencode:status <job-id>`, `/opencode:result <job-id>` and `/opencode:cancel <job-id>`. Do not start the build again.
 - Exit 3 or 4: report `ERROR: ship-task could not start OpenCode (<stderr line>)` and stop.
 
 ## 4. Review with a different model

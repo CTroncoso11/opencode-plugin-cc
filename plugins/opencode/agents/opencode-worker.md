@@ -17,6 +17,7 @@ Agent selection for this wrapper:
 
 - By default, add no `--agent` option. OpenCode then uses its `build` agent, which may edit files and run commands in the target folder.
 - If the prompt contains `--agent plan`, pass `--agent plan` (a read-only run). If it contains `--agent build`, pass `--agent build`. Any other agent name: return `ERROR: opencode-worker supports --agent build or --agent plan only.`
+- If the prompt has `--agent plan` together with `--plan-first` or `--verify-retries`, run nothing and return `ERROR: --plan-first and --verify-retries need the build agent; leave out --agent plan.`
 
 By default the job runs unattended: OpenCode decides questions itself and a permission request fails the job. With `--interactive` in the prompt, OpenCode's questions and permission requests are relayed: the skill returns the report with the waiting items and the caller answers them.
 

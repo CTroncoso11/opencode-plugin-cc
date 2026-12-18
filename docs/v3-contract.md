@@ -293,9 +293,15 @@ up to date on every job that shares the worktree. In-place task runs also save
 assistant `snapshot.files`; `null` when the server does not report them;
 `undo` reverts only these), `job.editRules` and, when files changed outside the
 edit rules, `job.editViolations`. Snapshot trees and commits are pinned under
-`refs/opencode/jobs/<jobId>/` so `git gc` keeps them; the refs are dropped on
-undo, discard, or when the job leaves the state. `retainJobsWhen(predicate)`
-(lib/state.mjs) keeps jobs with a pending worktree out of pruning.
+`refs/opencode/<workspace-hash>/jobs/<jobId>/` (`snapshotRefRoot(workspace)`;
+the hash names the workspace's state folder, so linked worktrees of one
+repository never sweep each other's refs) so `git gc` keeps them; the refs are
+dropped on undo, discard, `prune`, or when the job leaves the state.
+`retainJobsWhen(predicate)` (lib/state.mjs) keeps jobs with a pending worktree
+out of pruning, and `pinnedJobIds` also keeps the jobs they descend from (a
+fanout or best-of parent). `requireFinishedJob` refuses `apply`, `discard` and
+`undo` while another active job shares the worktree. `applyPatch(repo, change,
+{ eolSource })` keeps LF line ends that `core.autocrlf` would turn into CRLF.
 
 `runTask` runs OpenCode in `job.worktree.path` when the job record has a
 `worktree`, so `--isolate` only needs to create the worktree and save it on the
@@ -331,8 +337,12 @@ usually one `- **Name**: value` line. The full report is written to
 mode from its saved `request.flags`; `--summary` or `--full` on a later
 `result` or `wait-and-result` call wins.
 
-Use orders between the base sections, for example 150 for header extras, 250
-for usage, cost, limits and verify, 350 and up for footers. Read data from the
+Use orders between the base sections, for example 110 for header extras
+without a heading (they read as part of the header's field list), 150-199 for
+sections with a heading before the output, 250 for usage, cost, limits and
+verify, 350 and up for footers. In a summary, a `summary` made of
+`- **Name**: value` lines joins the header's field list; any other summary is a
+block, before the output excerpt when its order is below 200, else after it. Read data from the
 job record (`job.usage`, `job.verify`, ...). `reportMode: "summary"` belongs to
 a section or a wrapper in the pack's own module; do not edit the base sections.
 
@@ -358,7 +368,9 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 5. `onAfterRun(ctx, { ok: true, text, response })`; a hook may change
    `result.text`, which becomes the report output. When the run fails after
    the session exists, `onAfterRun(ctx, { ok: false, error })` is called once
-   and its own errors are ignored.
+   and its own errors are ignored. Every `onAfterRun` hook runs
+   (`runAfterRunHooks`): a hook that throws fails the run like
+   `result.ok = false`, and the later hooks still run and see the failure.
 
 `ctx`:
 
@@ -422,7 +434,13 @@ later flow):
   cancels the active jobs whose `parentJobId` is this job, recursively; `cancelChildJobs(workspace, parentId)` cancels only
   the children (for a parent that already stopped).
 - `lib/job-control.mjs`: `activeChildJobs(workspace, parentId)`;
-  `latestTaskSession` (used by `--resume-last`) skips jobs with a `parentJobId`.
+  `latestTaskSession` (used by `--resume-last`) skips jobs a fanout, best-of or
+  queue parent started (`isFlowChild`), also their retries; follow-ups and
+  resumed tasks count.
+- `lib/job-wait.mjs` `runJobs` settles an `--escalate` child when the last
+  attempt of its chain does, and parent entries follow that attempt.
+- `cancel` stops a worker only when its pid still runs `opencode-companion.mjs`
+  (`isScriptProcess` in lib/process.mjs).
 - `lib/parallel.mjs`: child creation in worktrees (each child's own
   `--verify` hook checks it), diff inspection, conflict-safe sequential apply, and the parent snapshot
   `job.parallel = { kind, base, children: [...] }` that the

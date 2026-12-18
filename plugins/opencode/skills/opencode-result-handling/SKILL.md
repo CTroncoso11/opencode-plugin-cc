@@ -14,7 +14,7 @@ After the output come `### Usage` (cost in USD, input, output, reasoning and cac
 
 Every finished job is also written to the workspace's audit log (`audit.jsonl` in the state dir). Stop review gates are logged there too. `/opencode:cost` (`cost` subcommand) shows the spend per day, model and workspace from that log and from the OpenCode server.
 
-A summary report (`--summary`, or the `reportMode: "summary"` setting) has the same `## Job:` header plus a `Full Report` line, the short lines that other report sections add (for example usage), and only the first lines of the output. The `Full Report` line names a file with the full report. Return the summary verbatim too; read that file only when the user or the next step needs the details. A task started with `--summary` keeps it for later `result` and `wait-and-result` calls; `result <id> --full` prints the full report again.
+A summary report (`--summary`, or the `reportMode: "summary"` setting) has the same `## Job:` header plus a `Full Report` line and one line for each other report field (title, deep link, cost and tokens, limits that stopped the job or passed after the run, the verify result, the isolated worktree's state with its `apply` / `discard` next step, model routing, review cache), then the blocks that need an answer or a choice (`### Waiting for Input`, `### Plan awaiting approval`, the fanout, best-of or queue table), and only the first lines of the output. The `Full Report` line names a file with the full report. Return the summary verbatim too; read that file only when the user or the next step needs the details. A task started with `--summary` keeps it for later `result` and `wait-and-result` calls; `result <id> --full` prints the full report again.
 
 A review report can add `Review Cache` (a reused review: `hit, reused <job> from <time>`, or `skipped (--no-cache)`), `Adversarial Model` and `Adversarial Session` lines, a `Focus:` or `Note:` line under `Target:` (a note explains a local `main`/`master` base or a fallback to the working tree when no base branch is usable), a `Nothing to review` body when git shows no change in the target, and a `## Adversarial Review` part (or an `Adversarial Review: failed: <reason>` line) after the review. Return them verbatim too.
 
@@ -70,7 +70,7 @@ Every `Job` has all of these keys; unknown values are `null`:
 | `opencodeSessionId`, `claudeSessionId` | OpenCode session, and the Claude session that started the job |
 | `createdAt`, `updatedAt`, `completedAt` | ISO timestamps |
 | `elapsedMs`, `elapsed` | Duration in milliseconds and as text |
-| `filesChanged` | `{ files: string[], stat: string \| null }` or `null` when unknown |
+| `filesChanged` | `{ files: string[], stat: string \| null, lines: number, source: "git" \| "session" \| "tools" }` or `null` when unknown; `source` says how the changes were counted (git, the OpenCode session diff outside git, or OpenCode's edit and write tools); parent jobs and older records may lack `lines` and `source` |
 | `errorMessage` | Why a job failed or was cancelled |
 | `logFile` | The job's progress log |
 | `progressPreview` | Last log lines of an active job |

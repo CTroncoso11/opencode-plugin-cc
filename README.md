@@ -73,7 +73,7 @@ This repository is a Claude Code **plugin marketplace** with one plugin.
 | Manifest | [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) |
 | Plugin | `opencode` (folder `plugins/opencode`, manifest `plugins/opencode/.claude-plugin/plugin.json`) |
 | Plugin ID | `opencode@ctroncoso-opencode-plugin-cc` |
-| Commands | `/opencode:delegate`, `/opencode:review`, `/opencode:status`, `/opencode:result`, `/opencode:cancel`, `/opencode:setup` |
+| Commands | `/opencode:delegate`, `/opencode:review`, `/opencode:status`, `/opencode:result`, `/opencode:cancel`, `/opencode:setup`, `/opencode:cost`, `/opencode:undo`, `/opencode:followup`, `/opencode:ship-task`, `/opencode:answer`, `/opencode:approve`, `/opencode:models`, `/opencode:config`, `/opencode:fanout`, `/opencode:best-of`, `/opencode:queue` |
 | Agents | `opencode:opencode-worker`, `opencode:opencode-investigator` (see [Use from subagents and workflows](#use-from-subagents-and-workflows)) |
 
 ### Install
@@ -186,8 +186,8 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 
 | Command | Purpose |
 | --- | --- |
-| `/opencode:review` | Review local changes; supports `--base <ref>`, `--scope auto\|working-tree\|branch\|staged`, `--focus "<text>"`, `--adversarial`, `--no-cache`, `--model` and `--summary` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets`, `--title`, `--recipe`, `--file`, `--notify`, `--plan-first`, `--verify "<cmd>"`, `--verify-retries <n>` and the watchdog limits below |
+| `/opencode:review` | Review local changes; supports `--base <ref>`, `--scope auto\|working-tree\|branch\|staged`, `--focus "<text>"`, `--adversarial`, `--no-cache`, `--model`, `--summary`, `--full`, `--title`, `--notify`, `--wait` and `--background` |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--wait`, `--summary`, `--full`, `--no-questions`, `--unattended`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets`, `--title`, `--recipe`, `--file`, `--notify`, `--plan-first`, `--verify "<cmd>"`, `--verify-retries <n>` and the watchdog limits below |
 | `/opencode:cost` | Spend per day, model and workspace (`--days <n>`, `--since <date>`, `--all`, `--json`) |
 | `/opencode:undo` | Revert a task's changes, or apply or discard an isolated task's worktree |
 | `/opencode:followup` | Send a new message to a finished task's OpenCode session (same agent, model and title) |
@@ -195,11 +195,14 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | `/opencode:status` | Running/recent jobs for the current repository; `--all`, `--status`, `--title`, `--limit` |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
-| `/opencode:answer` | Answer a question or permission request that a background job waits on |
+| `/opencode:answer` | Answer a question or permission request that a detached job (`run`, `--background`, fanout, best-of or queue children) waits on |
+| `/opencode:approve` | Approve a pending `--plan-first` plan and build it in the same OpenCode session |
 | `/opencode:setup` | Check installation/service/providers and toggle the review gate |
 | `/opencode:models` | Models with price, context size and variants, and the profiles and commands that use them |
 | `/opencode:config` | Show or change settings: default model, profiles, per-command models, escalation, limits |
 | `/opencode:fanout` | Split work into parallel tasks, each in its own git worktree; check conflicts and apply them one after another |
+| `/opencode:best-of` | Run one task on 2 to 5 models or profiles in separate worktrees, compare them, and apply the one you pick |
+| `/opencode:queue` | Queue tasks and run them one after another in the workspace; list, remove and clear queued tasks |
 
 Model references use `provider/model`, `provider/model#variant` or the name of a
 profile saved with `companion config --set profiles.<name>=<provider/model>`. The
@@ -277,23 +280,29 @@ configured permissions remain in effect. The one exception is a reply you send:
 `answer <job> always` saves that approval in OpenCode for the project, and it
 stays after the job (remove it in OpenCode).
 
-Background tasks (`task --background`, which `/opencode:delegate` uses) relay
-OpenCode's questions and permission requests. When OpenCode
+Tasks that run in a detached worker relay OpenCode's questions and permission
+requests: `run` (the default foreground path of `/opencode:delegate`),
+`task --background`, `followup`, `approve`, and the children of fanout, best-of
+and queue. When OpenCode
 asks something, the job's status becomes `waiting-input` and its `inbox` lists
 each question (with its options) or permission request (action and resources).
 `status` and `result` show them, `wait-and-result` returns at once with exit
 code 5, and `/opencode:answer <job> <answer>` (companion `answer`) replies; the
 job then continues. `task --background --no-questions` denies the question tool
 as before, so OpenCode decides on its own; permission requests are still relayed.
-`task --background --unattended` relays nothing: questions are denied and a
-permission request fails the job at once, as in a foreground task. The
+`--unattended` relays nothing: questions are denied and a permission request
+fails the job at once, as in a `task` run without `--background` or `--wait`. The
 `opencode-worker` and `opencode-investigator` subagents run unattended, because
 nobody answers inside a Workflow; put `--interactive` in their prompt to relay.
 
-Foreground tasks cannot wait for an answer: they deny questions, and when an
-operation requests approval the companion interrupts the session and reports the
-requested action/resources. Add an appropriately narrow allow rule yourself, or
-run the task with `--background`.
+A `run` call that hits a question or permission request returns at once with
+exit code 5 and the waiting items; answer them, then wait with
+`wait-and-result`. Dismissing a question (`answer <job> --reject`) ends
+OpenCode's step, so the job fails; continue with `followup`. Only `task` without
+`--background` or `--wait` runs in the calling process and cannot wait for an
+answer: it denies questions, and when an operation requests approval the
+companion interrupts the session and reports the requested action/resources. Add
+an appropriately narrow allow rule yourself, or use `run` or `--background`.
 
 Read-only task sessions additionally deny edits, shell execution, and subagents.
 They can inspect code through read/glob/grep tools, but cannot run tests or shell
@@ -331,9 +340,15 @@ its restrictions; use `--fresh` when switching to writable work.
   cancelled task can be undone too: `cancel` saves its end snapshot. For an
   isolated task, undo discards the worktree, or, when the changes were already
   applied, reverses them in the repository and removes a kept worktree. Undo
-  needs git. The snapshots are kept under `refs/opencode/jobs/<task-id>/` so
-  `git gc` keeps them; the refs go away after undo, discard, or when the job
-  leaves the job list. Files that git ignores (for example a `.env` edited with
+  needs git. The snapshots are kept under
+  `refs/opencode/<workspace-hash>/jobs/<task-id>/` (one namespace per
+  workspace, so linked worktrees of one repository never drop each other's
+  refs) so `git gc` keeps them; the refs go away after undo, discard, `prune`,
+  or when the job leaves the job list. `apply` and `undo` keep a file's LF line
+  ends when `core.autocrlf=true` would turn them into CRLF.
+- `apply`, `discard` and `undo` refuse a job while another job still runs in
+  the same worktree (an `--escalate` retry, a follow-up or an approved build);
+  wait for it or cancel it first. Files that git ignores (for example a `.env` edited with
   `--allow-protected`) are not in the snapshots: undo names them as not
   restored.
 - Protected files: every writable task session denies edits to `.env*` (`.env`,
@@ -365,7 +380,8 @@ its restrictions; use `--fresh` when switching to writable work.
 - The prompt is checked for secrets before anything is sent or saved: private
   keys, AWS, GitHub, GitLab, OpenAI-style, Anthropic, Stripe, Slack, Google,
   npm, Hugging Face and SendGrid keys, JSON Web Tokens, passwords in URLs and
-  `api_key=`/`password=` style assignments. A match stops the task with exit
+  `api_key=`/`password=` style assignments (a password of 8 or more characters
+  with a digit or symbol, quoted or not). A match stops the task with exit
   code 3 and a message that names the kind and line (the value is masked: at
   most its first 2 characters are shown). A URL password is not reported when
   the host is local (`localhost`, `127.x.x.x`, `[::1]`, `0.0.0.0`,
@@ -395,8 +411,11 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.skipUnchanged=false
 - **Plan first.** `task --plan-first` runs the task with the read-only `plan`
   agent and returns a plan; nothing is changed and the report ends with
   `### Plan awaiting approval`. `approve <job-id> [notes]` (or
-  `task --resume-job <job-id> --approve [notes]`) continues the same OpenCode
-  session with the `build` agent. Both forms inherit the plan job's flags
+  `task --resume-job <job-id> --approve [notes]`, or `/opencode:approve`)
+  continues the same OpenCode session with the `build` agent. Plain `approve`
+  runs the build in the calling process with no time cap; from Claude's Bash
+  tool use `approve <job-id> --wait` (blocks like `run`, at most `--max-wait`
+  seconds, default 570) or `--background`. Both forms inherit the plan job's flags
   (verify, model, limits, isolated worktree, folder); flags given to the
   approval override them. A plan is approved once: a second approval is refused
   unless the first build failed or was cancelled, and while another job uses the
@@ -480,6 +499,12 @@ Fix the failing test in tests/calc.test.mjs. Run the test suite before you finis
 | `--resume-job <task-id>` | Continue the session of one named task (safe with parallel workers) |
 | `--fresh` | Start a new session (the default) |
 | `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets` | Worker only; see "Safety" above |
+| `--interactive` | Relay OpenCode's questions and permission requests to the caller instead of running unattended |
+| `--summary` or `--full` | Short report with the full one in a file, or the full report even with `reportMode: "summary"` |
+| `--title <text>`, `--recipe <name>`, `--file <path>` (repeatable), `--notify` | Job title, a saved recipe, attachments from the target folder, a desktop notification at the end |
+| `--plan-first` | Worker only. Plan with the plan agent; the report returns the plan for the caller to approve |
+| `--verify "<cmd>"`, `--verify-retries <n>` | Worker only. Run a command after OpenCode finishes, and send failures back up to n times |
+| `--max-cost`, `--max-steps`, `--max-files`, `--max-lines`, `--timeout` | Watchdog limits for the run (the investigator takes cost, steps and timeout) |
 
 OpenCode does not see the Claude conversation, so put all needed context in the
 task text.
@@ -537,8 +562,8 @@ return { reports, review }
 ### Default OpenCode model
 
 The agents name no OpenCode model, so the companion picks one in this order:
-`--model` in the prompt, `OPENCODE_PLUGIN_MODEL`, the saved default, then the
-model configured for the OpenCode agent. To use DeepSeek Flash for every job:
+`--model` in the prompt, `OPENCODE_PLUGIN_MODEL`, the `commandModels.task`
+setting, the saved default, then the model configured for the OpenCode agent. To use DeepSeek Flash for every job:
 
 ```bash
 sh "<plugin root>/scripts/run.sh" config --set-model deepseek/deepseek-flash
@@ -678,8 +703,9 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   `--title <text>` and `--limit <n>` filter the list.
 - `task --plan-first` returns a plan; `approve <task-id> [notes]` (or
   `task --resume-job <task-id> --approve [notes]`) builds it in the same session
-  with the plan's flags; `--background`, `--model`, `--verify` and
-  `--verify-retries` override them.
+  with the plan's flags; `--model`, `--verify` and `--verify-retries` override
+  them. `--wait [--max-wait <s>]` blocks like `run`, `--background` returns at
+  once; without either the build runs in the foreground with no time cap.
 - `task --verify "<cmd>" [--verify-retries <n>]` checks the result with a shell
   command and sends failures back to OpenCode.
 - `review` runs OpenCode's built-in `/review`. `--scope staged` reviews only
@@ -743,8 +769,20 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 
 These subcommands run several task jobs under one parent job (type `fanout`,
 `best-of` or `queue`). Each child is a normal task job with `parentJobId` set,
-run by its own background worker; every task flag (`--model`, `--agent`,
-`--verify`, ...) applies to each child. `status`, `result`, `wait-and-result`
+run by its own background worker; the task flags (`--model`, `--agent`,
+`--verify`, `--escalate`, the limits, ...) apply to each child. Not accepted:
+`--resume-last`, `--resume-job`, `--fresh`, `--wait` and `--approve`. `--write`
+is accepted and has no effect, as on `task` (the agent decides).
+`--isolate` is refused, because fanout and best-of always run each child in its
+own worktree and queued tasks always run in the workspace. With `--escalate`, a
+failed child is retried with the next profile in the same session and worktree,
+and the parent follows the last attempt. With `--plan-first`, each child only
+plans; build one with `approve <child-id>`. Prompts and tasks-file titles are
+checked for secrets before any job starts (`--allow-secrets` to send them). A
+child that finished without changes has its worktree removed (`no changes` in
+the table); when Windows keeps a removed worktree folder open, it stays on the
+child job and `discard <child-id>` removes it later. `prune` keeps a parent
+while one of its children still has a worktree. `status`, `result`, `wait-and-result`
 and `cancel` work on parents and children; cancelling a parent cancels its
 active children (also when the parent itself already stopped). The parent's
 report has a table of its children: status, changed files and lines, verify
@@ -842,10 +880,13 @@ words. See [docs/v3-contract.md](docs/v3-contract.md) for each type.
 
 A summary report keeps Claude's context small. The companion writes the full
 report to `<state dir>/jobs/<job-id>.report.md` and prints only the `## Job:`
-header, a `Full Report` line with the file path, a short line from each report
-section that defines a `summary` renderer (for example usage or verify), and the
-first 15 lines (at most 1500 characters) of the output, with the count of lines
-left out. Errors are shown the same way. A task keeps the mode it was started
+header, a `Full Report` line with the file path, one line for each report
+field (title, deep link, cost and tokens, a limit that stopped the job or passed
+after the run, the verify result, the isolated worktree's state and its
+`apply`/`discard` next step, model routing, review cache), the blocks that need
+an answer or a choice (`### Waiting for Input`, `### Plan awaiting approval`,
+the fanout, best-of or queue table), and the first 15 lines (at most 1500
+characters) of the output, with the count of lines left out. Errors are shown the same way. A task keeps the mode it was started
 with: later `result` and `wait-and-result` calls print a summary too, unless
 they pass `--full`.
 
@@ -857,15 +898,17 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" result <task-id> --full
 
 ### Status line
 
-`statusline` prints one line for a status bar, from local job state only (it
-never calls the OpenCode server):
+`statusline` prints one line for a status bar, from local job state and the
+audit log only (it never calls the OpenCode server):
 
 ```text
 OpenCode: 1 running | today $0.42/$5.00 (6 jobs, 1 failed)
 ```
 
 It counts the active jobs of the workspace (`--all`: every workspace) and the
-jobs and cost of today across all workspaces, against the global
+finished jobs and cost of today across all workspaces, read from the audit log
+like the daily budget check (so `prune` and `retention.maxJobs` do not lower
+them; stop review gates add cost but no job), against the global
 `budgets.dailyUSD` when it is set. When the workspace sets its own
 `budgets.dailyUSD`, the jobs and cost of today are those of that workspace.
 An active job whose companion process is gone (crash, reboot) shows as

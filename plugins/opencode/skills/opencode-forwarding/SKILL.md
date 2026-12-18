@@ -39,7 +39,7 @@ The prompt you receive has routing controls and task text.
 | `--file <path>` (may repeat) | Attach a file or folder of the target folder to the prompt | `--file "<path>"` for each |
 | `--notify` | Desktop notification when the job ends | `--notify` |
 | `--interactive` | The caller answers OpenCode's questions and permission requests | leave out `--unattended` |
-| `--plan-first` | Plan with the read-only plan agent; the report returns the plan for approval | `--plan-first` |
+| `--plan-first` | Plan with the read-only plan agent; the report returns the plan for approval (not with `--agent plan`) | `--plan-first` |
 | `--verify "<cmd>"` | Run this command in the `--cwd` folder after OpenCode finishes; the job fails when it fails | `--verify "<cmd>"` |
 | `--verify-retries <n>` | Send a verify failure back to OpenCode up to n times (not with `--agent plan`) | `--verify-retries <n>` |
 

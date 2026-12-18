@@ -51,8 +51,10 @@ If `available: true`, ask once whether to continue the current OpenCode session 
 To continue a finished task with a new message, use `followup` instead of `task` (it keeps the job's session, agent, model and title, and takes the other task options; an explicit `--agent` / `--model` or a `--recipe` replaces the inherited agent and model):
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" followup <task-id> --background --prompt-file "<scratchpad>/opencode-followup.md"
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" followup <task-id> --cwd "<repo>" --background --prompt-file "<scratchpad>/opencode-followup.md"
 ```
+
+A relative `--file` path starts at `--cwd`, so always pass it.
 
 ## Safety
 
@@ -120,7 +122,7 @@ Return a brief started acknowledgement with the OpenCode task ID. Let Claude's b
 
 ## Answering OpenCode
 
-A background task may stop at an OpenCode question or permission request. The job status is then `waiting-input`, and `wait-and-result` and `result` exit with 5 and print the report with a `### Waiting for Input` block that lists each item: a question with its numbered options, or a permission request with its action and resources.
+A task that runs in a detached worker (`run`, `task --background`, `followup`, `approve`, and the children of fanout, best-of and queue) may stop at an OpenCode question or permission request. The job status is then `waiting-input`, and `wait-and-result` and `result` exit with 5 and print the report with a `### Waiting for Input` block that lists each item: a question with its numbered options, or a permission request with its action and resources.
 
 Show that block to the user and ask for the answer (use `AskUserQuestion` with the listed options when it fits). Never answer on the user's behalf. Then reply:
 
@@ -130,7 +132,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" answer <task-id> "<answer>"
 
 - A permission request takes `once`, `always` or `reject`, optionally followed by a reason. `always` saves the approval in OpenCode for this project, so it stays after the job; send it only when the user asks for it.
 - A question takes an option label, an option number, or free text when the question allows it (an option named by a number is matched by its name); a multi-select takes a comma-separated list; several fields take `--field <key>=<value>` each.
-- `--reject [reason]` refuses a permission request or dismisses a question; `--item <id>` picks one of several items.
+- `--reject [reason]` refuses a permission request or dismisses a question; `--item <id>` picks one of several items. Dismissing a question ends OpenCode's step, so the job fails ("Step interrupted"); continue it with `followup <task-id>` when the user wants to go on.
 - Exit 0: the reply was sent. If it prints `Still waiting:`, ask the user about those items too; otherwise go back to waiting with the same task ID. Exit 3: the answer does not fit; the error names the options or fields.
 
 The user can also reply with `/opencode:answer <task-id> <answer>`. To keep OpenCode from asking questions at all, start the task with `--no-questions`; permission requests are still relayed. When nobody can answer (a script or an unattended run), start it with `--unattended`: the question tool stays denied and a permission request fails the job at once, as a foreground task does.
@@ -161,7 +163,7 @@ Return its `## Job:` report verbatim.
    sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" approve <plan-job-id> --background [notes]
    ```
 
-   Then wait for the new task ID as above. The approval inherits the plan job's flags (`--verify`, `--verify-retries`, `--model`, limits, an isolated worktree, the `--cwd` folder); `approve` may override `--model`, `--verify` and `--verify-retries`, each one alone. `task --resume-job <plan-job-id> --approve [notes]` does the same.
+   Then wait for the new task ID as above. `approve <plan-job-id> --wait [--max-wait <s>]` blocks like `run` instead (default 570 s, at most 590). Plain `approve` without either flag runs the build in the foreground with no time cap; do not use it from a Bash call. The approval inherits the plan job's flags (`--verify`, `--verify-retries`, `--model`, limits, an isolated worktree, the `--cwd` folder); `approve` may override `--model`, `--verify` and `--verify-retries`, each one alone. `task --resume-job <plan-job-id> --approve [notes]` does the same.
 3. `Revise`: `task --resume-job <plan-job-id> --plan-first --prompt-file <feedback file>` sends the feedback as changes to the plan, in the same session. When the revised plan is ready, the earlier plan can no longer be approved; approve the new plan job.
 
 A plan is approved once; `approve` refuses a second approval unless the first build failed or was cancelled, and refuses while another job uses the plan's session.
@@ -176,7 +178,7 @@ With the `crossReview` setting on (`config --set crossReview=true`, or `--scope 
 
 ## Parallel work: fanout, best-of and queue
 
-These run several task jobs under one parent job. Each child is a normal task job (`parentJobId` names the parent); `status`, `result`, `wait-and-result` and `cancel` work on the parent and on each child. Cancelling a parent also cancels its active children, also when the parent already stopped; their worktrees are kept until `fanout discard` / `best-of discard`. All task flags (`--model`, `--agent`, `--verify` and the other task options) apply to every child. Fanout and best-of need a git repository with at least one commit: each child runs in its own worktree from `HEAD` (or `--base <ref>`). A worktree has only committed files: no uncommitted changes and no ignored files (`node_modules`, `.env`, build output). When the tasks or `--verify` need them, add `--setup "<cmd>"` (for example `--setup "npm ci"`); it runs in each worktree before its task, and a failed setup fails that task.
+These run several task jobs under one parent job. Each child is a normal task job (`parentJobId` names the parent); `status`, `result`, `wait-and-result` and `cancel` work on the parent and on each child. Cancelling a parent also cancels its active children, also when the parent already stopped; their worktrees are kept until `fanout discard` / `best-of discard`. Task flags (`--model`, `--agent`, `--verify`, `--escalate`, the limits and the other task options) apply to every child. Not accepted: `--resume-last`, `--resume-job`, `--fresh`, `--wait` and `--approve`. `--isolate` is refused: fanout and best-of always run each child in its own worktree, and queued tasks always run in the workspace. With `--escalate`, a failed child is retried with the next profile in the same session (and worktree), and the parent's table follows the last attempt. With `--plan-first`, each child only plans; build a plan with `approve <child-id>`. A child that finished without changes has its worktree removed (`no changes` in the table). Fanout and best-of need a git repository with at least one commit: each child runs in its own worktree from `HEAD` (or `--base <ref>`). A worktree has only committed files: no uncommitted changes and no ignored files (`node_modules`, `.env`, build output). When the tasks or `--verify` need them, add `--setup "<cmd>"` (for example `--setup "npm ci"`); it runs in each worktree before its task, and a failed setup fails that task.
 
 - `fanout --tasks-file <file> [--apply] [--concurrency <n>]` runs independent tasks in parallel. The file is a JSON list of prompts or of `{ prompt, title?, model?, agent? }` objects, or plain text with tasks separated by a line `---`. `--task <text>` (repeatable) and `--prompt-file <path>` (one task) also work. The report lists each task and the files more than one task changed. `--apply` applies the completed tasks one after the other when all are done; a task with a conflict writes nothing and keeps its worktree, and a task whose `--verify` failed is skipped. Afterwards: `fanout diff <fanout-id> [n]`, `fanout apply <fanout-id> [n ...]`, `fanout discard <fanout-id> [n ...]`.
 - `best-of --models <a,b[,c]> --prompt-file <file> [--verify "<cmd>"]` runs one task on 2 to 5 different models or profiles (two that resolve to the same model are an error) and compares them: changed files and lines, verify result, cost, tokens and duration. Show the user the table (and `best-of diff <best-of-id> <n>` when they want to see a diff), then `best-of pick <best-of-id> <n>` applies that candidate and removes every candidate worktree; `best-of discard <best-of-id>` removes them all. Never pick without the user's choice.

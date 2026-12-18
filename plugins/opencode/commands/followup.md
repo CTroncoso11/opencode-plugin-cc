@@ -10,10 +10,10 @@ The first word is the task ID (or a unique prefix) of a finished OpenCode task. 
 
 `followup` continues the job's own session with the same agent and model (unless `--agent` / `--model` is given, or a `--recipe` sets its own), keeps its title, and records the new job as a follow-up of the old one. It takes the same options as `task`, except `--resume-last`, `--resume-job` and `--fresh`. The job is found in any workspace; it runs in the workspace of the original job.
 
-Invoke `Skill` with `skill: "opencode:opencode-runtime"` and follow its dispatch and waiting flow, with one change: start the job with `followup` instead of `task`. Write the message to a file and pass it with `--prompt-file`:
+Invoke `Skill` with `skill: "opencode:opencode-runtime"` and follow its dispatch and waiting flow, with one change: start the job with `followup` instead of `task`. Write the message to a file and pass it with `--prompt-file`. Replace `<repo>` with the absolute path of the current repository; a relative `--file` path starts there:
 
 ```bash
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" followup <task-id> --background --prompt-file "<scratchpad>/opencode-followup.md" [routing flags]
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" followup <task-id> --cwd "<repo>" --background --prompt-file "<scratchpad>/opencode-followup.md" [routing flags]
 ```
 
 Then wait for the new task ID with `wait-and-result` as the skill describes. Default to foreground waiting unless `--background` was requested.
