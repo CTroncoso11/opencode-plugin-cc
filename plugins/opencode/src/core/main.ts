@@ -143,6 +143,22 @@ export const CORE_COMMANDS = {
     const { answer, layer } = await import("./commands/answer.ts");
     return runCommand("answer", answer(argv), layer);
   },
+  "fanout-split": async (argv) => {
+    const { fanoutSplit, layer } = await import("./commands/fanout-split.ts");
+    return runCommand("fanout-split", fanoutSplit(argv), layer);
+  },
+  flow: async (argv) => {
+    const { flow, layer } = await import("./commands/flow.ts");
+    return runCommand("flow", flow(argv), layer);
+  },
+  judge: async (argv) => {
+    const { judge, layer } = await import("./commands/judge.ts");
+    return runCommand("judge", judge(argv), layer);
+  },
+  tdd: async (argv) => {
+    const { tdd, layer } = await import("./commands/tdd.ts");
+    return runCommand("tdd", tdd(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof CORE_COMMANDS;
