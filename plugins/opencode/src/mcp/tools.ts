@@ -15,7 +15,7 @@ const LIST_LIMIT = 10;
 const USAGE_EXIT = 3;
 
 /** The longest a call blocks, in seconds: OPENCODE_MCP_MAX_WAIT (1 to 3600), else 240. */
-export function maxWaitSeconds(): number {
+function maxWaitSeconds(): number {
   const value = Number(process.env[MAX_WAIT_ENV]);
   return Number.isInteger(value) && value >= 1 && value <= 3600 ? value : DEFAULT_MAX_WAIT_SECONDS;
 }
@@ -55,18 +55,19 @@ function failure(kind: ErrorKind, exitCode: number, message: string): ToolResult
   return { isError: true, content: [{ type: "text", text: `${kind}: ${message}\n${hint}` }], structuredContent: { error: kind, exitCode, message, hint } };
 }
 
-/** The value without null, undefined or empty lists, at any depth. */
-function compact(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(compact);
+/** The value without the object entries `drop` selects, at any depth. */
+function pruned(value: unknown, drop: (key: string, item: unknown) => boolean): unknown {
+  if (Array.isArray(value)) return value.map((item) => pruned(item, drop));
   if (!isRecord(value)) return value;
-  return Object.fromEntries(Object.entries(value).flatMap(([key, item]: [string, unknown]) =>
-    item === null || item === undefined || (Array.isArray(item) && item.length === 0) ? [] : [[key, compact(item)]]));
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]: [string, unknown]) => (drop(key, item) ? [] : [[key, pruned(item, drop)]])));
 }
 
-const record = (value: object): JsonRecord => {
-  const compacted = compact(value);
-  return isRecord(compacted) ? compacted : {};
-};
+const asRecord = (value: unknown): JsonRecord => (isRecord(value) ? value : {});
+
+const isEmpty = (_key: string, item: unknown): boolean => item === null || item === undefined || (Array.isArray(item) && item.length === 0);
+
+/** The value without null, undefined or empty lists, at any depth. */
+const record = (value: object): JsonRecord => asRecord(pruned(value, isEmpty));
 
 /** The tool and arguments of each API call that `next` names. */
 const NEXT_TOOLS: Readonly<Record<string, readonly [string, JsonRecord]>> = {
@@ -81,7 +82,7 @@ const NEXT_TOOLS: Readonly<Record<string, readonly [string, JsonRecord]>> = {
 const API_CALL = /^(\w+)\("([^"]*)"(?:, (\d+))?(, \{ full: true \})?\)$/;
 
 /** `next` in tool syntax: `wait("task-1")` is `wait {"id":"task-1"}`; other steps stay as they are. */
-export function nextCalls(next: ReadonlyArray<string>): string[] {
+function nextCalls(next: ReadonlyArray<string>): string[] {
   return next.map((step) => {
     const [, method = "", id = "", entry, full] = API_CALL.exec(step) ?? [];
     const target = NEXT_TOOLS[method];
@@ -132,17 +133,9 @@ const DEFAULT_WORDS: Readonly<Record<string, unknown>> = {
   additionalProperties: true,
 };
 
-function withoutDefaults(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutDefaults);
-  if (!isRecord(value)) return value;
-  return Object.fromEntries(Object.entries(value).flatMap(([key, item]: [string, unknown]) =>
-    key in DEFAULT_WORDS && DEFAULT_WORDS[key] === item ? [] : [[key, withoutDefaults(item)]]));
-}
+const restatesDefault = (key: string, item: unknown): boolean => key in DEFAULT_WORDS && DEFAULT_WORDS[key] === item;
 
-function inputSchema(schema: Schema.Top): JsonRecord {
-  const json = withoutDefaults(Schema.toJsonSchemaDocument(schema).schema);
-  return isRecord(json) ? json : {};
-}
+const inputSchema = (schema: Schema.Top): JsonRecord => asRecord(pruned(Schema.toJsonSchemaDocument(schema).schema, restatesDefault));
 
 /** Struct fields that decode without services. */
 type InputFields = Readonly<Record<string, Schema.Top & { readonly DecodingServices: never }>>;
@@ -176,7 +169,6 @@ const flag = (description: string) => Schema.optionalKey(Schema.Boolean.annotate
 const seconds = (description: string) => Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description }));
 const cwd = optionalText("Repository folder (default: the project)");
 const jobId = Schema.String.annotate({ description: "Job id or unique prefix" });
-const optionalJobId = (description: string) => Schema.optionalKey(Schema.String.annotate({ description }));
 const waitFor = (fallback: number) => seconds(`Seconds to wait for the end (default ${fallback}, at most ${MAX_WAIT})`);
 
 const resumeOptions = (resume: string | undefined): Pick<oc.TaskOptions, "resumeJob" | "resumeLast"> =>
@@ -220,7 +212,7 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
   }, async ({ id, wait = MAX_WAIT, ...options }, { signal }) => resultShape(await oc.wait(id, { ...options, maxWait: bounded(wait), signal }))),
 
   tool("status", `A job's state, or without id the newest jobs (default ${LIST_LIMIT}).`, { readOnlyHint: true }, {
-    id: optionalJobId("Job id or unique prefix; omit to list jobs"),
+    id: optionalText("Job id or unique prefix; omit to list jobs"),
     cwd,
     all: flag("List every session's jobs in every workspace"),
     limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: "Jobs to list" })),
@@ -235,13 +227,13 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
   }),
 
   tool("result", "A finished job's result: a summary, or the full report with full. Without id, the newest finished job.", { readOnlyHint: true }, {
-    id: optionalJobId("Job id or unique prefix"),
+    id: optionalText("Job id or unique prefix"),
     cwd,
     full: flag("Include the full Markdown report"),
   }, async ({ id, full = false, ...options }, { signal }) => resultShape(await oc.result(id, { ...options, full, signal }), full)),
 
   tool("cancel", "Cancel a job and the jobs it started; without id, the only active job.", { destructiveHint: true, idempotentHint: true }, {
-    id: optionalJobId("Job id or unique prefix"),
+    id: optionalText("Job id or unique prefix"),
     cwd,
   }, async ({ id, ...options }, { signal }) => {
     const cancelled = await oc.cancel(id, { ...options, signal });
