@@ -15,6 +15,7 @@ import { describeActivity } from "./progress.ts";
 import { messageOf } from "./errors.ts";
 import { writeJson } from "./fs.ts";
 import { isActiveJob, type StoredJob } from "./job-control.ts";
+import { requestFlags } from "./jobs.ts";
 import { isRecord } from "./json.ts";
 import { connect, createClient, type CompanionClient, type SessionResult } from "./opencode-server.ts";
 import { isProcessAlive } from "./process.ts";
@@ -78,8 +79,7 @@ const UNVERIFIED_MESSAGE = "The companion worker stopped before the --verify com
  * session may be idle while the worker still ran the command or a retry.
  */
 function verifyUnfinished(job: StoredJob): boolean {
-  const request = job["request"];
-  const flags = isRecord(request) && isRecord(request["flags"]) ? request["flags"] : {};
+  const flags = requestFlags(job["request"]);
   const verify = job["verify"];
   return typeof flags["verify"] === "string" && !flags["plan-first"] && !(isRecord(verify) && verify["passed"] === true);
 }

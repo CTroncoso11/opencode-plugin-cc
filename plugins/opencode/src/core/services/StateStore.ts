@@ -16,6 +16,8 @@ export class StateStore extends Context.Service<StateStore, {
   readonly load: (workspace: string) => Effect.Effect<WorkspaceState>;
   /** A job record of the workspace; null when there is none. */
   readonly findJob: (workspace: string, jobId: string) => Effect.Effect<StoredJob | null>;
+  /** state.json as stored, records that do not decode included. */
+  readonly read: (workspace: string) => Effect.Effect<StateData>;
   /** Every workspace that has state, for job lookups across folders. */
   readonly listWorkspaces: Effect.Effect<ReadonlyArray<WorkspaceJobs>>;
   /** Every workspace that has state, `current` first even without state. */
@@ -56,6 +58,7 @@ export const StateStoreLive = Layer.effect(StateStore, Effect.gen(function* () {
   return {
     load: (workspace) => Effect.sync(() => decodeWorkspaceState(loadState(workspace))),
     findJob: (workspace, jobId) => Effect.sync(() => findJob(workspace, jobId)),
+    read: (workspace) => Effect.sync(() => loadState(workspace)),
     listWorkspaces: Effect.sync(() => toJobs(listWorkspaceStates())),
     workspacesWith: (current) => Effect.sync(() => toJobs(workspaceStatesWith(current))),
     setReviewGate: (workspace, enabled) =>

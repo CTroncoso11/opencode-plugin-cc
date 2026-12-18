@@ -1,6 +1,7 @@
 // The job hook contract (scripts/lib/job-hooks.mjs): packs add watchdogs,
 // verification, notification and audit to every task run.
 
+import type { Mutable } from "effect/Types";
 import type { CompanionClient, PromptOptions, SessionMessage, SessionResult } from "../../lib/opencode-server.ts";
 import type { JobRecord, JobRequest } from "./job.ts";
 
@@ -20,8 +21,8 @@ export interface JobContext {
   readonly directory: string;
   readonly client: CompanionClient;
   readonly sessionId: string;
-  /** The task request: taskText, agentName, isWrite, model, flags, ... */
-  readonly options: JobRequest;
+  /** The task request: taskText, agentName, isWrite, model, flags, ...; onBeforePrompt may change it. */
+  readonly options: Mutable<JobRequest>;
   /** The text that will be sent; onBeforePrompt may change it. */
   prompt: string;
   /** Absolute paths attached to the prompt; onBeforePrompt may add to it. */

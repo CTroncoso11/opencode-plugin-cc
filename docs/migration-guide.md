@@ -26,13 +26,15 @@ Migrated so far (`src/lib/`): `args`, `audit`, `auto-heal`, `change-output`,
 `job-control`, `job-filters`, `job-hooks`, `job-wait` (loads
 `src/core/job-wait.ts` on its first wait), `jobs`, `json`, `limits`,
 `local-day`, `model-routing`, `opencode-server`, `orphan-launcher`,
-`path-rules`, `plugin-paths`, `process`, `progress`, `progress-text`,
+`path-rules`, `plan-first`, `plugin-paths`, `process`, `progress`, `progress-text`,
 `prompt-template`, `prune`, `render`, `report-summary`, `review`,
 `review-gate`, `run-signal`, `secret-scan`, `session-diff`, `session-events`,
 `state`, `task-launch`, `task-options`, `task-runner` (loads
 `src/core/task-runner.ts` on its first run), `tracked-jobs`, `usage`,
-`version-check`, `workspace`, `worktree`; the `claude-efficiency`,
-`cost-limits`, `model-routing`, `review`, `runtime` and `safety` packs.
+`verify`, `version-check`, `workspace`, `worktree`; the `claude-efficiency`,
+`cost-limits`, `flows-verify` (its verify loop loads `src/core/verify.ts` once
+a task run has finished), `model-routing`, `review`, `runtime` and `safety`
+packs.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), job waits
@@ -41,7 +43,7 @@ In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 `task-resume-candidate`, `cancel`, `cost` (server statistics in
 `src/core/spend.ts`), `config`, `models`, `result`, `wait-and-result`,
 `review`, `heal`, `doctor`, `prune`, `apply`, `discard` and `undo` (on
-`src/core/isolation.ts`), the stop gate's review run
+`src/core/isolation.ts`), `approve` (plan approval in `src/core/approval.ts`), the stop gate's review run
 (`src/core/stop-gate.ts`, loaded by the Stop hook only when a stop needs a
 review), and the entry points `src/opencode-companion.ts`,
 `src/session-lifecycle-hook.ts`, `src/stop-review-gate-hook.ts` and

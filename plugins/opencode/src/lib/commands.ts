@@ -46,7 +46,7 @@ export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | Co
   // v3 commands (alphabetical)
   answer: () => import("../../scripts/commands/answer.mjs"),
   apply: () => core("apply"),
-  approve: () => import("../../scripts/commands/approve.mjs"),
+  approve: () => core("approve"),
   "best-of": () => import("../../scripts/commands/best-of.mjs"),
   cost: () => core("cost"),
   discard: () => core("discard"),

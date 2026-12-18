@@ -151,6 +151,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
     jobs: world.states?.[workspace]?.jobs ?? [],
   });
+  const stateDataOf = (workspace: string): StateData => ({ config: { ...stateOf(workspace).config }, jobs: stateOf(workspace).jobs.map((job) => ({ ...job })) });
   const logPath = (workspace: string, jobId: string) => `${workspace}/.state/jobs/${jobId}.log`;
   const entries = () => Object.keys(world.states ?? {}).map((workspace) => ({ workspace, jobs: stateOf(workspace).jobs }));
   const providers = (attempt: number) =>
@@ -273,6 +274,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         const job = stateOf(workspace).jobs.find((entry) => entry.id === jobId);
         return job ? readJob({ ...job }) : null;
       }),
+      read: (workspace) => Effect.sync(() => stateDataOf(workspace)),
       listWorkspaces: Effect.sync(entries),
       workspacesWith: (current) => Effect.sync(() => {
         const all = entries();
@@ -286,7 +288,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       readLogTail: (_workspace, jobId, lines) => Effect.succeed((world.logs?.[jobId] ?? []).slice(-lines)),
       modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>
         Effect.sync(() => {
-          const [result, state] = f({ config: { ...stateOf(workspace).config }, jobs: stateOf(workspace).jobs.map((job) => ({ ...job })) });
+          const [result, state] = f(stateDataOf(workspace));
           recorder.states.push({ workspace, state });
           return result;
         }),

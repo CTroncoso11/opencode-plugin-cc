@@ -1,7 +1,7 @@
 // Pure job helpers shared by the JavaScript companion and the Effect core.
 // No Effect import: the JavaScript subcommands and the hooks load this module.
 
-import { isRecord } from "./json.ts";
+import { isRecord, type JsonRecord } from "./json.ts";
 
 // "starting", "investigating" and "finalizing" are phases that older records
 // stored as statuses; they still mean the job has not finished.
@@ -125,10 +125,13 @@ export interface TitledJob {
   readonly request?: unknown;
 }
 
-const flagOf = (request: unknown, key: string): unknown => {
+/** The flags a job was started with (`job.request.flags`). */
+export function requestFlags(request: unknown): JsonRecord {
   const flags = isRecord(request) ? request["flags"] : undefined;
-  return isRecord(flags) ? flags[key] : undefined;
-};
+  return isRecord(flags) ? flags : {};
+}
+
+const flagOf = (request: unknown, key: string): unknown => requestFlags(request)[key];
 
 const text = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
 

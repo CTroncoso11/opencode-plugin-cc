@@ -7,7 +7,7 @@
 export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/cost-limits.ts": () => import("./report-sections/cost-limits.ts"),
   "report-sections/flows-parallel.mjs": () => import("../../scripts/lib/report-sections/flows-parallel.mjs"),
-  "report-sections/flows-verify.mjs": () => import("../../scripts/lib/report-sections/flows-verify.mjs"),
+  "report-sections/flows-verify.ts": () => import("./report-sections/flows-verify.ts"),
   "report-sections/interactive.mjs": () => import("../../scripts/lib/report-sections/interactive.mjs"),
   "report-sections/model-routing.ts": () => import("./report-sections/model-routing.ts"),
   "report-sections/review.ts": () => import("./report-sections/review.ts"),
@@ -16,7 +16,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/ux.mjs": () => import("../../scripts/lib/report-sections/ux.mjs"),
   "job-hooks/claude-efficiency.ts": () => import("./job-hooks/claude-efficiency.ts"),
   "job-hooks/cost-limits.ts": () => import("./job-hooks/cost-limits.ts"),
-  "job-hooks/flows-verify.mjs": () => import("../../scripts/lib/job-hooks/flows-verify.mjs"),
+  "job-hooks/flows-verify.ts": () => import("./job-hooks/flows-verify.ts"),
   "job-hooks/interactive.mjs": () => import("../../scripts/lib/job-hooks/interactive.mjs"),
   "job-hooks/model-routing.ts": () => import("./job-hooks/model-routing.ts"),
   "job-hooks/runtime.ts": () => import("./job-hooks/runtime.ts"),
