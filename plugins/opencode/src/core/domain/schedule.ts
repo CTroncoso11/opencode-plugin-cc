@@ -202,7 +202,7 @@ export function installation(scheduler: Scheduler, input: InstallInput): Install
         install: [
           `Claude Code, in a session open on ${input.workspace}: ask it to run this on a schedule with its scheduling tools (/loop, or CronCreate with the cron expression ${cronExpression(time, day)}) and give it this prompt:`,
           `Run \`sh ${quote(launcher)}\`, wait for the job with /opencode:status, and tell me the result.`,
-          "A Claude Code schedule runs only while that session is open. A cloud routine (/schedule) runs on Anthropic machines that have neither this OpenCode nor this repository folder: use cron, systemd or schtasks for work on this computer.",
+          "A Claude Code schedule lives only in that session (nothing is saved to disk), fires only while the session is idle, and a recurring one expires after 30 days. A cloud routine (/schedule) runs on Anthropic machines that have neither this OpenCode nor this repository folder: use cron, systemd or schtasks for work on this computer.",
         ],
         uninstall: ["Cancel the schedule with CronDelete, or end the /loop."],
       };

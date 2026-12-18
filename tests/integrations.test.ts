@@ -271,6 +271,7 @@ test("every scheduler gets an install and an uninstall recipe", () => {
   assert.match(installation("systemd", input).install.join("\n"), /OnCalendar=Mon \*-\*-\* 03:00:00/);
   assert.match(installation("systemd", { ...input, day: null }).install.join("\n"), /OnCalendar=\*-\*-\* 03:00:00/);
   assert.match(installation("claude", input).install.join("\n"), /0 3 \* \* 1/);
+  assert.match(installation("claude", input).install.join("\n"), /expires after 30 days/);
   assert.match(installation("schtasks", input).uninstall[0] ?? "", /\/Delete/);
   assert.deepEqual(Object.keys(PRESETS), ["deps-update", "flaky-hunt"]);
 });
