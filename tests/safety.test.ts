@@ -413,34 +413,39 @@ test("a cancelled in-place job can still be undone", async (t) => {
   assert.equal(fs.existsSync(path.join(repo, "c.txt")), false);
 });
 
-test("after apply --keep, undo and discard remove the kept worktree and branch", async (t) => {
+/** An isolated task applied with --keep: its job ID, its kept worktree, and a reader of its branch. */
+async function keptApply(t: TestContext) {
   const { baseUrl } = await editingServer(t, { "feature.txt": "new\n" });
   const run = cli(t, baseUrl);
   const repo = await createGitRepo(t);
-  const branchOf = async (jobId: string) => (await runCommand("git", ["branch", "--list", `opencode/${jobId}`], { cwd: repo })).stdout.trim();
+  const task = await run.exec({ cwd: repo }, "task", "--isolate", "Add a feature");
+  const jobId = jobIdOf(task.stdout);
+  const worktree = capture(task.stdout, /- \*\*Path\*\*: (.+)/).trim();
+  const kept = await run.exec({ cwd: repo }, "apply", jobId, "--keep");
+  assert.match(kept.stdout, /the worktree is kept at/);
+  assert.equal(fs.existsSync(worktree), true);
+  const branch = async () => (await runCommand("git", ["branch", "--list", `opencode/${jobId}`], { cwd: repo })).stdout.trim();
+  return { run, repo, jobId, worktree, branch };
+}
 
-  const first = await run.exec({ cwd: repo }, "task", "--isolate", "Add a feature");
-  const firstId = jobIdOf(first.stdout);
-  const firstPath = capture(first.stdout, /- \*\*Path\*\*: (.+)/).trim();
-  assert.match((await run.exec({ cwd: repo }, "apply", firstId, "--keep")).stdout, /the worktree is kept at/);
-  assert.equal(fs.existsSync(firstPath), true);
+test("after apply --keep, undo removes the kept worktree and branch", async (t) => {
+  const { run, repo, jobId: firstId, worktree: firstPath, branch } = await keptApply(t);
   const undo = await run.exec({ cwd: repo }, "undo", firstId);
   assert.equal(undo.exitCode, 0, undo.stderr);
   assert.equal(fs.existsSync(path.join(repo, "feature.txt")), false);
   assert.equal(fs.existsSync(firstPath), false, "undo removes the kept worktree");
-  assert.equal(await branchOf(firstId), "");
+  assert.equal(await branch(), "");
   assert.match((await run.exec({ cwd: repo }, "discard", firstId)).stderr, /already undone/);
+});
 
-  const second = await run.exec({ cwd: repo }, "task", "--isolate", "Add a feature");
-  const secondId = jobIdOf(second.stdout);
-  const secondPath = capture(second.stdout, /- \*\*Path\*\*: (.+)/).trim();
-  assert.equal((await run.exec({ cwd: repo }, "apply", secondId, "--keep")).exitCode, 0);
+test("after apply --keep, discard removes the kept worktree and branch and keeps the changes", async (t) => {
+  const { run, repo, jobId: secondId, worktree: secondPath, branch } = await keptApply(t);
   const discard = await run.exec({ cwd: repo }, "discard", secondId);
   assert.equal(discard.exitCode, 0, discard.stderr);
   assert.match(discard.stdout, /Removed job .* leftover worktree and branch .*; its changes stay applied in the workspace\./);
   assert.doesNotMatch(discard.stdout, /dropped/);
   assert.equal(fs.existsSync(secondPath), false);
-  assert.equal(await branchOf(secondId), "");
+  assert.equal(await branch(), "");
   assert.equal(fs.readFileSync(path.join(repo, "feature.txt"), "utf8"), "new\n");
   assert.match((await run.exec({ cwd: repo }, "discard", secondId)).stderr, /already applied/);
 });

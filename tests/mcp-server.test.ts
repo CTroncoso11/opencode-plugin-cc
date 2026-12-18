@@ -154,7 +154,7 @@ describe("MCP server: tools against a fake OpenCode", () => {
     assert.equal("workspace" in cost, false);
   });
 
-  it("applies one isolated task, discards another, and picks a best-of candidate", async (t) => {
+  it("applies one isolated task and discards another", async (t) => {
     const { repo, mcp } = await setup(t);
     const kept = ok(await mcp.call("task", { prompt: "write kept.txt=yes", isolate: true, wait: 60 }));
     const keptId = text(kept["id"]);
@@ -169,7 +169,10 @@ describe("MCP server: tools against a fake OpenCode", () => {
     const discarded = ok(await mcp.call("discard", { id: text(dropped["id"]) }));
     assert.deepEqual([discarded["files"], discarded["state"]], [["dropped.txt"], "pending"]);
     assert.equal(fs.existsSync(path.join(repo, "dropped.txt")), false);
+  });
 
+  it("picks a best-of candidate", async (t) => {
+    const { repo, mcp } = await setup(t);
     const best = await oc.bestOf("write best.txt=x", { cwd: repo, models: ["vendor/requested", "env/model"] });
     const compared = ok(await mcp.call("wait", { id: best.id, wait: 120 }));
     assert.equal(compared["status"], "completed");

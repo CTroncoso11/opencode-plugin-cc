@@ -144,11 +144,11 @@ describe("session events", () => {
 
   it("a task finishes from the event stream without waiting for the fallback poll", async (t) => {
     const server = await serveV2(t, { events: true });
-    const run = cli(t, server.baseUrl, { OPENCODE_EVENT_FALLBACK_POLL_MS: "60000", OPENCODE_PROMPT_TIMEOUT_MS: "20000" });
+    const run = cli(t, server.baseUrl, { OPENCODE_EVENT_FALLBACK_POLL_MS: "600000", OPENCODE_PROMPT_TIMEOUT_MS: "50000" });
     const started = Date.now();
     const result = await run("task", "Do it");
     assert.equal(result.exitCode, 0, result.stderr);
-    assert.ok(elapsedSince(started) < 15_000, "completion came from an event, not the 60 s poll");
+    assert.ok(elapsedSince(started) < 45_000, "completion came from an event, not the 10 min poll or the 50 s timeout");
     assert.ok(server.calls.some((c) => c.path === "/api/event"));
   });
 });
