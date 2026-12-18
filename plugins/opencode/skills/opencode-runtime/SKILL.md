@@ -17,6 +17,8 @@ Always start the companion through the launcher, which picks Bun 1.4+ when it is
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" <subcommand> [options]
 ```
 
+For a flow of several jobs (parallel tasks, polling, comparing candidates, applying the best), write one script instead of many calls: see the `opencode-code-mode` skill.
+
 Two rules for every call:
 
 - Pass `--cwd "<repo>"`, where `<repo>` is the absolute path of the repository the work is for. The Bash tool's working directory resets between calls and is often not the repository.
