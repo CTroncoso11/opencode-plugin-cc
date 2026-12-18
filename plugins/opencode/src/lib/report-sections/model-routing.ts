@@ -1,13 +1,11 @@
-import { registerReportSection } from "../render.mjs";
+import type { ReportJob } from "../../core/domain/report.ts";
+import { registerReportSection } from "../render.ts";
 
-/**
- * @param {object} job
- * @returns {string[]} the routing lines of the job: profile, escalation, chain
- */
-function routingLines(job) {
+/** The routing lines of a job: profile, escalation, chain. */
+function jobRoutingLines(job: ReportJob): string[] {
   const routing = job.routing;
   if (!routing) return [];
-  const lines = [];
+  const lines: string[] = [];
   if (routing.profile) lines.push(`- **Profile**: ${routing.profile} (${routing.source})`);
   if (routing.from) lines.push(`- **Escalated From**: ${routing.from}`);
   const escalation = routing.escalation;
@@ -28,8 +26,8 @@ registerReportSection({
   id: "model-routing",
   order: 160,
   render: (job) => {
-    const lines = routingLines(job);
+    const lines = jobRoutingLines(job);
     return lines.length > 0 ? ["### Model Routing", "", ...lines].join("\n") : null;
   },
-  summary: (job) => routingLines(job).join("\n") || null,
+  summary: (job) => jobRoutingLines(job).join("\n") || null,
 });

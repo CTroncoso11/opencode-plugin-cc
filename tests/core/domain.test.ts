@@ -88,3 +88,18 @@ test("state decoding keeps the extra keys of filesChanged and accepts it without
   const { jobs } = decodeWorkspaceState({ jobs: [{ id: "task-1", filesChanged }] });
   assert.deepEqual(jobs, [{ id: "task-1", filesChanged }]);
 });
+
+test("state decoding keeps the routing of a job when its escalation or chain does not decode", () => {
+  const { jobs } = decodeWorkspaceState({
+    jobs: [
+      { id: "task-1", routing: { profile: "fast", from: "task-0", root: "task-0", escalation: { to: 5 }, chain: { attempts: "two" } } },
+      { id: "task-2", routing: { profile: "fast", escalation: "bad", chain: { attempts: 2 } } },
+      { id: "task-3", routing: { escalation: { reason: "No stronger profile.", extra: true } } },
+    ],
+  });
+  assert.deepEqual(jobs, [
+    { id: "task-1", routing: { profile: "fast", from: "task-0", root: "task-0" } },
+    { id: "task-2", routing: { profile: "fast", chain: { attempts: 2 } } },
+    { id: "task-3", routing: { escalation: { reason: "No stronger profile.", extra: true } } },
+  ]);
+});

@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 const decodeRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
 
@@ -27,3 +27,7 @@ export function lenientDecoder<const Fields extends Readonly<Record<string, Fiel
     return whole(valid);
   };
 }
+
+/** An optional nested field that is left out when it does not decode, so its parent still decodes. */
+export const optionalLenient = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
+  Schema.optional(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));

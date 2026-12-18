@@ -193,8 +193,10 @@ API:
   `"config"` or `"agent default"`. The `gate` command reads only `gate.model`
   (`"config gate.model"`), then `commandModels.gate`, then the agent's model.
 
-`lib/model-routing.mjs` builds on it: `routeModel(explicit, workspace, command)`
-returns `{ model, routing }` for a job record, and `routingTable(workspace)`
+`lib/model-routing.mjs` (`src/lib/model-routing.ts`) builds on it:
+`routeModel(explicit, workspace, command)` returns `{ model, routing }` for a
+job record, and `routingTable(workspace)` (`src/core/model-routing-table.ts`, on
+the `Settings` service)
 lists the model of every command. Use `routeModel(undefined, workspace,
 "verify")` for the model of `--verify` retries; it rejects a bare name that is
 not a profile and lists the profiles. `runRoutedTask` wraps `runTask`

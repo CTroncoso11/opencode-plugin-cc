@@ -5,7 +5,7 @@
 
 import { Effect, Layer, Schedule } from "effect";
 import { recordStoppedJob } from "../../scripts/lib/isolation.mjs";
-import { escalationPending, latestAttempt } from "../../scripts/lib/model-routing.mjs";
+import { escalationPending, latestAttempt } from "../lib/model-routing.ts";
 import { activeChildJobs, findJob, isActiveJob, readJob, type StoredJob } from "../lib/job-control.ts";
 import { isRecord } from "../lib/json.ts";
 import { recordJobOutcome } from "../lib/tracked-jobs.ts";

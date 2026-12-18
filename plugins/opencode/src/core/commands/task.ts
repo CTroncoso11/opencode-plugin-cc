@@ -1,5 +1,5 @@
 import { Clock, Effect, Layer } from "effect";
-import { escalationChain, routeModel } from "../../../scripts/lib/model-routing.mjs";
+import { escalationChain, routeModel } from "../../lib/model-routing.ts";
 import { taskIsolation } from "../../../scripts/lib/isolation.mjs";
 import { startApproval } from "../../../scripts/lib/plan-first.mjs";
 import { readPrompt } from "../../lib/args.ts";

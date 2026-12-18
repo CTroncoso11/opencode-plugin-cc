@@ -39,6 +39,14 @@ const COMMANDS = {
     const { cancel, layer } = await import("./commands/cancel.ts");
     return runCommand("cancel", cancel(argv), layer);
   },
+  config: async (argv) => {
+    const { config, layer } = await import("./commands/config.ts");
+    return runCommand("config", config(argv), layer);
+  },
+  models: async (argv) => {
+    const { models, layer } = await import("./commands/models.ts");
+    return runCommand("models", models(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof COMMANDS;
