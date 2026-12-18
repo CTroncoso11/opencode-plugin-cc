@@ -83,6 +83,10 @@ describe("prompt pack options", () => {
     });
     const sticky = await lib.commandContext(["--cwd", workspace, "--topic", "auth", "Next step"], lib.TASK_SCHEMA, "task");
     assert.equal(sticky.options["resume-job"], "task-old");
+    assert.equal(sticky.options["sticky-job"], "task-old");
+    const explicit = await lib.commandContext(["--cwd", workspace, "--topic", "auth", "--resume-job", "task-x", "Next step"], lib.TASK_SCHEMA, "task");
+    assert.equal(explicit.options["resume-job"], "task-x");
+    assert.equal(explicit.options["sticky-job"], undefined);
     const fresh = await lib.commandContext(["--cwd", workspace, "--topic", "auth", "--fresh", "Next step"], lib.TASK_SCHEMA, "task");
     assert.equal(fresh.options["resume-job"], undefined);
     const other = await lib.commandContext(["--cwd", workspace, "--topic", "billing", "Next step"], lib.TASK_SCHEMA, "task");
@@ -169,6 +173,22 @@ describe("prompt pack runs", () => {
     fs.writeFileSync(path.join(workspace, "new.txt"), "changed tree");
     const third = lib.createJobRecord(workspace, "task", { request: readOnly });
     await lib.runRoutedTask(workspace, third.id, { ...readOnly, flags: { "no-reuse": true } });
+    assert.equal(prompts.length, 2);
+  });
+
+  it("does not reuse a result when an attached file outside the git tree changed", async (t) => {
+    const workspace = await createGitRepo(t);
+    lib.setConfigValue(workspace, "cache.resultTtlMs", 60_000);
+    const { prompts } = await fixture(t, { text: "Done." });
+    const note = path.join(workspace, "ignored.log");
+    fs.writeFileSync(path.join(workspace, ".gitignore"), "ignored.log\n");
+    fs.writeFileSync(note, "one");
+    const withFile = request({ file: [note] }, { agentName: "plan", isWrite: false });
+    for (const content of ["one", "one", "two"]) {
+      fs.writeFileSync(note, content);
+      const job = lib.createJobRecord(workspace, "task", { request: withFile });
+      await lib.runRoutedTask(workspace, job.id, withFile);
+    }
     assert.equal(prompts.length, 2);
   });
 

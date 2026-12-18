@@ -45,6 +45,8 @@ export const CodegraphOnProcess = Layer.effect(Codegraph, Effect.gen(function* (
       const result = yield* process.run(binary.value, args, { cwd: directory, env: { NO_COLOR: "1" } });
       return result.exitCode === 0 ? Option.some(result.stdout) : Option.none<string>();
     });
+  const positional = (directory: string, argv: (value: string) => ReadonlyArray<string>, value: string) =>
+    value.startsWith("-") ? Effect.succeed(Option.none<string>()) : output(directory, argv(value));
   return {
     status: (directory) =>
       Effect.gen(function* () {
@@ -52,8 +54,8 @@ export const CodegraphOnProcess = Layer.effect(Codegraph, Effect.gen(function* (
         const indexed = yield* Effect.sync(() => fs.existsSync(path.join(directory, ".codegraph")));
         return { cli: binary, indexed };
       }),
-    explore: (directory, query) => output(directory, ["explore", query, "--path", directory, "--max-files", MAX_EXPLORE_FILES]),
-    lookup: (directory, command, name) => output(directory, [command, name, "--path", directory]),
+    explore: (directory, query) => positional(directory, (value) => ["explore", value, "--path", directory, "--max-files", MAX_EXPLORE_FILES], query),
+    lookup: (directory, command, name) => positional(directory, (value) => [command, value, "--path", directory], name),
     sync: (directory) => output(directory, ["sync", "--quiet", directory]).pipe(Effect.map(Option.isSome)),
     affected: (directory, files) =>
       output(directory, ["affected", "--json", "--path", directory, ...files]).pipe(

@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
 
-export const PROMPT_PACK_FIELD = "promptPack";
+export * from "./prompt-helpers.ts";
 
 export const CodegraphMode = Schema.Literals(["server", "client", "none"]);
 export type CodegraphMode = typeof CodegraphMode.Type;
@@ -124,48 +124,18 @@ export function trimPrompt(prompt: string, maxChars: number): Trimmed {
 /** The tokens over a budget, or 0. */
 export const overBudget = (tokens: number, budget: number | undefined): number => (budget && budget > 0 ? Math.max(0, tokens - budget) : 0);
 
-/** The topic of a sticky task: --topic, else its first tag when `sessions.sticky` is on. */
-export function topicOf(flags: Readonly<Record<string, unknown>>, sticky: boolean): string | null {
-  const topic = flags["topic"];
-  if (typeof topic === "string" && topic.trim()) return topic.trim();
-  const tags = flags["tag"];
-  if (!sticky || !Array.isArray(tags)) return null;
-  const first: unknown = tags[0];
-  return typeof first === "string" && first.trim() ? first.trim() : null;
-}
+/** Flags that change nothing in what a run answers: bookkeeping, display and flow control. */
+const NEUTRAL_FLAGS: ReadonlySet<string> = new Set([
+  "no-reuse", "background", "wait", "quiet", "progress", "name", "title", "tag", "notify", "topic", "recipe", "max-wait", "prompt-file",
+  "resume-job", "sticky-job", "resume-last", "fresh", "approve", "verify", "verify-retries", "verify-related", "verify-full", "plan-first", "write",
+  "cwd", "workspace", "summary", "full",
+]);
 
-/** What sticky-session selection needs of a job record. */
-export interface StickyCandidate {
-  readonly id: string;
-  readonly type?: string | null | undefined;
-  readonly status?: string | null | undefined;
-  readonly opencodeSessionId?: string | null | undefined;
-  readonly completedAt?: string | null | undefined;
-  readonly worktree?: unknown;
-  readonly [key: string]: unknown;
-}
-
-const FINISHED = new Set(["completed", "failed", "cancelled"]);
-
-const topicOfJob = (job: StickyCandidate): string | undefined =>
-  decodePromptPack(job[PROMPT_PACK_FIELD]).pipe(Option.flatMap((record) => Option.fromNullishOr(record.topic)), Option.getOrUndefined);
-
-/**
- * The newest finished task job of a topic whose session may be resumed: it
- * ran in the workspace (no worktree) and finished less than `ttlMs` ago.
- */
-export function stickyJob(jobs: ReadonlyArray<StickyCandidate>, topic: string, nowMs: number, ttlMs: number): StickyCandidate | null {
-  let best: StickyCandidate | null = null;
-  let bestAt = -Infinity;
-  for (const job of jobs) {
-    if (job.type !== "task" || !job.opencodeSessionId || !FINISHED.has(job.status ?? "") || job.worktree) continue;
-    if (topicOfJob(job) !== topic) continue;
-    const at = Date.parse(job.completedAt ?? "");
-    if (!Number.isFinite(at) || nowMs - at > ttlMs || at <= bestAt) continue;
-    best = job;
-    bestAt = at;
-  }
-  return best;
+/** The flags of a request that may change a run's answer, in a stable order. */
+export function resultFlags(flags: Readonly<Record<string, unknown>> | undefined): ReadonlyArray<readonly [string, unknown]> {
+  return Object.entries(flags ?? {})
+    .filter(([name, value]) => !NEUTRAL_FLAGS.has(name) && value !== undefined && value !== false)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 /** What makes two task runs give the same result. */
@@ -174,10 +144,14 @@ export interface ResultKeyInput {
   readonly agentName: string;
   readonly model: string | null;
   readonly tree: string;
+  /** The request flags that may change the answer (see resultFlags). */
+  readonly flags?: ReadonlyArray<readonly [string, unknown]>;
+  /** One digest per attachment: the files may sit outside the git tree. */
+  readonly attachments?: ReadonlyArray<string>;
 }
 
-export const resultKey = ({ taskText, agentName, model, tree }: ResultKeyInput): string =>
-  createHash("sha256").update(JSON.stringify([taskText, agentName, model ?? "", tree])).digest("hex");
+export const resultKey = ({ taskText, agentName, model, tree, flags = [], attachments = [] }: ResultKeyInput): string =>
+  createHash("sha256").update(JSON.stringify([taskText, agentName, model ?? "", tree, flags, attachments])).digest("hex");
 
 export const CachedResult = Schema.Struct({
   jobId: Schema.String,
@@ -232,42 +206,3 @@ export const codegraphMap = (mentions: ReadonlyArray<string>, output: string): s
     "",
   ].join("\n");
 
-/** Whether a tool call is a codegraph query, from the server's MCP or from the companion's. */
-export const isCodegraphTool = (tool: string): boolean => /^codegraph[_-]/i.test(tool);
-
-const CODE_MODE_CALL = /\btools\.codegraph\.\w+\s*\(/g;
-const DIRECT_CALL = /\bcodegraph_\w+\s*\(/g;
-
-/**
- * The codegraph queries of one tool call: 1 for a codegraph tool; in code
- * mode (an `execute` call whose code runs `tools.codegraph.<tool>(...)`),
- * one per call in the code.
- */
-export function codegraphCalls(tool: string, input: unknown): number {
-  if (isCodegraphTool(tool)) return 1;
-  const code: unknown = typeof input === "object" && input !== null ? Reflect.get(input, "code") : undefined;
-  if (typeof code !== "string") return 0;
-  const viaTools = code.match(CODE_MODE_CALL)?.length ?? 0;
-  return viaTools > 0 ? viaTools : code.match(DIRECT_CALL)?.length ?? 0;
-}
-
-/** The longest prompt a queued task may have and still share a session with its neighbours. */
-export const SMALL_TASK_CHARS = 2_000;
-
-/** What batching reads of a queued task request. */
-export interface BatchCandidate {
-  readonly taskText?: unknown;
-  readonly resumeSessionId?: unknown;
-  readonly flags?: unknown;
-}
-
-const ISOLATING_FLAGS = ["isolate", "isolation", "worktree", "fresh", "resume-job", "resume-last", "topic"] as const;
-
-/** A queued task that may run in the session of the task before it. */
-export function batchable(request: BatchCandidate): boolean {
-  if (typeof request.taskText !== "string" || request.taskText.length > SMALL_TASK_CHARS || request.resumeSessionId) return false;
-  const flags = request.flags;
-  if (flags === undefined || flags === null) return true;
-  if (typeof flags !== "object") return false;
-  return ISOLATING_FLAGS.every((flag) => !(flag in flags) || !Reflect.get(flags, flag));
-}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Option } from "effect";
 import {
-  batchable, codegraphCalls, codegraphMap, codeMentions, freshEntries, isCodegraphTool, MAX_CACHED_RESULTS, overBudget, promptParts, resultKey, stickyJob, topicOf,
+  batchable, codegraphCalls, codegraphMap, codeMentions, freshEntries, isCodegraphTool, MAX_CACHED_RESULTS, overBudget, promptParts, readPromptPack, resultFlags, resultKey, stickyJob, topicOf,
   trimMiddle, trimPrompt, decodePromptPack, type StickyCandidate,
 } from "../../plugins/opencode/src/core/domain/prompt-pack.ts";
 import {
@@ -91,6 +91,22 @@ describe("result reuse", () => {
     assert.notEqual(resultKey(input), resultKey({ ...input, agentName: "build" }));
   });
 
+  it("keys on attachment digests and on the flags that change the run", () => {
+    assert.notEqual(resultKey(input), resultKey({ ...input, attachments: ["a"] }));
+    assert.notEqual(resultKey({ ...input, attachments: ["a"] }), resultKey({ ...input, attachments: ["b"] }));
+    assert.notEqual(resultKey(input), resultKey({ ...input, flags: resultFlags({ effort: "high" }) }));
+    assert.equal(resultKey(input), resultKey({ ...input, flags: resultFlags({ "no-reuse": false, background: true, topic: "x" }) }));
+    assert.deepEqual(resultFlags({ z: 1, a: true, off: false }), [["a", true], ["z", 1]]);
+  });
+
+  it("reads the promptPack field like its Schema, dropping fields of the wrong type", () => {
+    const full = { topic: "t", batch: { sessionId: "s", index: 1 }, codegraph: { mode: "client", mapped: true, queries: 2, synced: false }, droppedFiles: ["a"], inputTokens: 5 };
+    assert.deepEqual(readPromptPack(full), full);
+    assert.deepEqual(decodePromptPack(full).pipe((option) => (option._tag === "Some" ? option.value : null)), readPromptPack(full));
+    assert.deepEqual(readPromptPack({ topic: 3, codegraph: { mode: "x" }, droppedFiles: [1] }), {});
+    assert.deepEqual(readPromptPack(null), {});
+  });
+
   it("keeps fresh entries only, newest first, at most the cap", () => {
     const entries = Object.fromEntries(Array.from({ length: MAX_CACHED_RESULTS + 5 }, (_, i) => [`k${i}`, { jobId: `j${i}`, at: 1_000 + i, rendered: "r", summary: "s" }]));
     const fresh = freshEntries({ entries }, 1_000 + MAX_CACHED_RESULTS + 4, 1_000_000);
@@ -177,7 +193,9 @@ describe("related tests", () => {
   it("uses the runner's related-tests option for jest and vitest", () => {
     assert.equal(relatedOption("npx jest", {}, ["src/a.ts"]), "npx jest --findRelatedTests src/a.ts");
     assert.equal(relatedOption("npm run unit", scripts, ["src/a.ts"]), "npm run unit -- --findRelatedTests src/a.ts");
-    assert.equal(relatedOption("npx vitest run --coverage", {}, ["src/a.ts"]), "npx vitest related --run src/a.ts");
+    assert.equal(relatedOption("npx vitest run --coverage", {}, ["src/a.ts"]), "npx vitest related --run src/a.ts --coverage");
+    assert.equal(relatedOption("npx vitest --config web.config.ts", {}, ["src/a.ts"]), "npx vitest related --run src/a.ts --config web.config.ts");
+    assert.equal(relatedOption("npx vitest run src/b.test.ts", {}, ["src/a.ts"]), null);
     assert.equal(relatedOption("pnpm run web", scripts, ["src/a.ts"]), "pnpm exec vitest related --run src/a.ts");
     assert.equal(relatedOption("npm test", scripts, ["src/a.ts"]), null);
     assert.equal(relatedOption("npx jest", {}, []), null);

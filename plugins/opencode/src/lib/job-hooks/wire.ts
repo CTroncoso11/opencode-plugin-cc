@@ -6,8 +6,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { Effect, Exit, Layer, Scope } from "effect";
-import { codegraphCalls, type CodegraphRecord } from "../../core/domain/prompt-pack.ts";
+import type { Scope } from "effect";
+import { codegraphCalls } from "../../core/domain/prompt-helpers.ts";
+import type { CodegraphRecord } from "../../core/domain/prompt-pack.ts";
 import { displayPath } from "../attachments.ts";
 import { getConfig } from "../config.ts";
 import { messageOf } from "../errors.ts";
@@ -29,7 +30,9 @@ const codegraphRuns = new WeakMap<JobContext, CodegraphState>();
 const attachmentsDir = (ctx: JobContext): string => path.join(path.dirname(jobDataPath(ctx.workspace, ctx.job.id)), `${ctx.job.id}-attachments`);
 
 const layers = async () => {
-  const [{ CodegraphLive }, { SettingsLive }] = await Promise.all([import("../../core/services/Codegraph.ts"), import("../../core/services/Settings.ts")]);
+  const [{ Layer }, { CodegraphLive }, { SettingsLive }] = await Promise.all([
+    import("effect"), import("../../core/services/Codegraph.ts"), import("../../core/services/Settings.ts"),
+  ]);
   return Layer.mergeAll(CodegraphLive, SettingsLive);
 };
 
@@ -58,12 +61,15 @@ function unwatchQueries(): void {
 }
 
 async function startCodegraph(ctx: JobContext): Promise<void> {
-  const { prepareCodegraph } = await import("../../core/codegraph-run.ts");
+  const [{ Effect, Exit, Scope }, { prepareCodegraph }] = await Promise.all([import("effect"), import("../../core/codegraph-run.ts")]);
   const scope = await Effect.runPromise(Scope.make());
   const run = await Effect.runPromise(prepareCodegraph({ workspace: ctx.workspace, directory: ctx.directory, prompt: ctx.prompt }).pipe(
     Scope.provide(scope),
     Effect.provide(await layers()),
-  ));
+  )).catch(async (error: unknown) => {
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+    throw error;
+  });
   codegraphRuns.set(ctx, { scope, record: run.record });
   if (run.record.mode === "none") return;
   watchQueries();
@@ -76,6 +82,7 @@ async function finishCodegraph(ctx: JobContext): Promise<void> {
   const state = codegraphRuns.get(ctx);
   if (!state) return;
   codegraphRuns.delete(ctx);
+  const { Effect, Exit, Scope } = await import("effect");
   await Effect.runPromise(Scope.close(state.scope, Exit.void));
   if (state.record.mode === "none") return;
   unwatchQueries();
@@ -98,7 +105,7 @@ async function shape(ctx: JobContext): Promise<void> {
   const redact = !ctx.options.flags?.["allow-secrets"];
   if (!needsShaping(ctx, redact)) return;
   const config = getConfig(ctx.workspace);
-  const { shapePrompt, summarizerOn, NoSummarizer } = await import("../../core/prompt-shape.ts");
+  const [{ Effect }, { shapePrompt, summarizerOn, NoSummarizer }] = await Promise.all([import("effect"), import("../../core/prompt-shape.ts")]);
   const cheapModel = config.routing.cheapModel ?? null;
   const summarizer = config.prompt.inputTokenBudget && cheapModel ? summarizerOn(ctx.client, cheapModel) : NoSummarizer;
   const shaped = await Effect.runPromise(shapePrompt({

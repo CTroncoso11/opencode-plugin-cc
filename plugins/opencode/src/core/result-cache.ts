@@ -2,13 +2,14 @@
 // model and working tree as a finished one, within `cache.resultTtlMs`, gets
 // that job's result without a prompt (0 tokens).
 
+import { createHash, type Hash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
 import { stateRoot } from "../lib/state.ts";
 import { JobRequest } from "./domain/job.ts";
 import {
-  CachedResult, freshEntries, PROMPT_PACK_FIELD, ResultCacheFile, resultKey, type PromptPackRecord,
+  CachedResult, freshEntries, PROMPT_PACK_FIELD, ResultCacheFile, resultFlags, resultKey, type PromptPackRecord,
 } from "./domain/prompt-pack.ts";
 import type { CompanionFailure } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
@@ -70,8 +71,39 @@ export function notCacheable(request: Pick<JobRequest, "isWrite" | "resumeSessio
   return null;
 }
 
-const keyOf = (request: JobRequest, tree: string): string =>
-  resultKey({ taskText: request.taskText ?? "", agentName: request.agentName ?? "", model: request.model ?? null, tree });
+const digestPath = (hash: Hash, file: string): void => {
+  hash.update(file);
+  try {
+    const stat = fs.statSync(file);
+    if (stat.isFile()) {
+      hash.update(fs.readFileSync(file));
+      return;
+    }
+    for (const entry of fs.readdirSync(file, { recursive: true, encoding: "utf8" })) {
+      const inner = fs.statSync(path.join(file, entry), { throwIfNoEntry: false });
+      hash.update(`${entry}:${inner?.size ?? -1}:${inner?.mtimeMs ?? 0}`);
+    }
+  } catch {
+    hash.update("unreadable");
+  }
+};
+
+/** One digest per `--file` attachment: its path and content (a folder: its entries). */
+export const attachmentDigests = (flags: JobRequest["flags"]): string[] => {
+  const files: unknown = flags?.["file"];
+  const list = Array.isArray(files) ? files.filter((file): file is string => typeof file === "string") : [];
+  return list.map((file) => {
+    const hash = createHash("sha256");
+    digestPath(hash, file);
+    return hash.digest("hex");
+  });
+};
+
+const keyOf = (request: JobRequest, tree: string) =>
+  Effect.sync(() => resultKey({
+    taskText: request.taskText ?? "", agentName: request.agentName ?? "", model: request.model ?? null, tree,
+    flags: resultFlags(request.flags), attachments: attachmentDigests(request.flags),
+  }));
 
 const packOf = (fields: PromptPackRecord) => ({ [PROMPT_PACK_FIELD]: fields });
 
@@ -86,7 +118,7 @@ export const reuseResult = (workspace: string, jobId: string, request: JobReques
     if (notCacheable(request, ttlMs) !== null) return false;
     const tree = yield* (yield* Git).snapshot(directory);
     if (Option.isNone(tree)) return false;
-    const hit = yield* (yield* ResultCache).lookup(workspace, keyOf(request, tree.value), ttlMs);
+    const hit = yield* (yield* ResultCache).lookup(workspace, yield* keyOf(request, tree.value), ttlMs);
     if (Option.isNone(hit)) return false;
     const cached = hit.value;
     yield* (yield* StateStore).upsertJob(workspace, { id: jobId, worktreeBefore: tree.value, ...packOf({ reusedFrom: cached.jobId }) });
@@ -112,7 +144,7 @@ export const saveResult = ({ workspace, jobId, request, tree, text }: FinishedRu
     const ttlMs = (yield* (yield* Settings).get(workspace)).cache.resultTtlMs ?? 0;
     if (tree === null || notCacheable(request, ttlMs) !== null) return false;
     const at = yield* Clock.currentTimeMillis;
-    yield* (yield* ResultCache).save(workspace, keyOf(request, tree), { jobId, at, rendered: text, summary: text.slice(0, 500) }, ttlMs);
+    yield* (yield* ResultCache).save(workspace, yield* keyOf(request, tree), { jobId, at, rendered: text, summary: text.slice(0, 500) }, ttlMs);
     return true;
   });
 

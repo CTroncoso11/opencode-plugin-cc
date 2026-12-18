@@ -4,8 +4,7 @@
 // other packs changed it. Option validators are synchronous by contract, so
 // sticky-session lookup and redaction here use the promise-side helpers.
 
-import { Effect, Layer, Option } from "effect";
-import { batchable, stickyJob, topicOf } from "../../core/domain/prompt-pack.ts";
+import { batchable, stickyJob, topicOf } from "../../core/domain/prompt-helpers.ts";
 import { extendOptions, readPrompt, type ParsedOptions } from "../args.ts";
 import { getConfig } from "../config.ts";
 import { messageOf, usageError } from "../errors.ts";
@@ -18,6 +17,7 @@ import { registerRunShortcut } from "../run-shortcuts.ts";
 import { redactSecrets } from "../secret-scan.ts";
 import { verifyShell } from "../verify.ts";
 
+const STICKY_JOB_FLAG = "sticky-job";
 const RESUME_FLAGS = ["resume-last", "resume-job", "fresh", "approve"] as const;
 
 function validateTopic(options: ParsedOptions): void {
@@ -51,7 +51,9 @@ function stickySession(options: ParsedOptions, workspace: string): void {
   const topic = topicOf(options, sessions.sticky === true);
   if (topic === null) return;
   const job = stickyJob(workspaceJobs(workspace), topic, Date.now(), sessions.stickyTtlMs ?? 0);
-  if (job) options["resume-job"] = job.id;
+  if (!job) return;
+  options["resume-job"] = job.id;
+  options[STICKY_JOB_FLAG] = job.id;
 }
 
 extendOptions("task", {
@@ -96,7 +98,7 @@ function useRelatedVerify(ctx: JobContext): void {
 }
 
 const batchMark = async (request: Readonly<Record<string, unknown>>) => {
-  const { batchMarkOf } = await import("../../core/queue-batch.ts");
+  const [{ Option }, { batchMarkOf }] = await Promise.all([import("effect"), import("../../core/queue-batch.ts")]);
   return Option.getOrNull(batchMarkOf(request));
 };
 
@@ -105,7 +107,8 @@ registerJobHook({
   async onBeforePrompt(ctx) {
     const flags = ctx.options.flags ?? {};
     const topic = topicOf(flags, getConfig(ctx.workspace).sessions.sticky === true);
-    const resumed = typeof flags["resume-job"] === "string" && ctx.options.resumeSessionId ? flags["resume-job"] : null;
+    const sticky = flags[STICKY_JOB_FLAG];
+    const resumed = typeof sticky === "string" && ctx.options.resumeSessionId ? sticky : null;
     if (topic !== null) updatePack(ctx, { topic, ...(resumed ? { stickyFrom: resumed } : {}) });
     const batch = ctx.options["batch"] === undefined ? null : await batchMark(ctx.options);
     if (batch) updatePack(ctx, { batch });
@@ -120,8 +123,8 @@ registerJobHook({
 
 async function saveForReuse(ctx: JobContext, result: RunResult): Promise<void> {
   if ((getConfig(ctx.workspace).cache.resultTtlMs ?? 0) <= 0 || ctx.options.isWrite) return;
-  const [{ saveResult, ResultCacheLive }, { SettingsLive }] = await Promise.all([
-    import("../../core/result-cache.ts"), import("../../core/services/Settings.ts"),
+  const [{ Effect, Layer }, { saveResult, ResultCacheLive }, { SettingsLive }] = await Promise.all([
+    import("effect"), import("../../core/result-cache.ts"), import("../../core/services/Settings.ts"),
   ]);
   const saved = await Effect.runPromise(saveResult({
     workspace: ctx.workspace, jobId: ctx.job.id, request: ctx.options, tree: stringField(ctx.job, "worktreeBefore") ?? null, text: result.text ?? "",
@@ -132,8 +135,8 @@ async function saveForReuse(ctx: JobContext, result: RunResult): Promise<void> {
 async function chainQueued(ctx: JobContext): Promise<void> {
   if (!getConfig(ctx.workspace).batch.enabled || !ctx.job.parentJobId) return;
   if (findJob(ctx.workspace, ctx.job.parentJobId)?.type !== "queue") return;
-  const [{ chainNextQueued, batchMarkOf }, { FileLockLive }, { SettingsLive }] = await Promise.all([
-    import("../../core/queue-batch.ts"), import("../../core/services/FileLock.ts"), import("../../core/services/Settings.ts"),
+  const [{ Effect, Layer, Option }, { chainNextQueued, batchMarkOf }, { FileLockLive }, { SettingsLive }] = await Promise.all([
+    import("effect"), import("../../core/queue-batch.ts"), import("../../core/services/FileLock.ts"), import("../../core/services/Settings.ts"),
   ]);
   const index = Option.match(batchMarkOf(ctx.options), { onNone: () => 0, onSome: (mark) => mark.index });
   const shareable = ctx.directory === ctx.workspace && batchable({ taskText: ctx.options.taskText, flags: ctx.options.flags });

@@ -1,11 +1,10 @@
 // The `promptPack` field of a job record, read and merged by the prompt pack's hooks.
 
-import { Option } from "effect";
 import type { JobContext } from "../core/domain/hooks.ts";
-import { decodePromptPack, PROMPT_PACK_FIELD, type PromptPackRecord } from "../core/domain/prompt-pack.ts";
+import { PROMPT_PACK_FIELD, readPromptPack } from "../core/domain/prompt-helpers.ts";
+import type { PromptPackRecord } from "../core/domain/prompt-pack.ts";
 
-export const packOf = (job: Readonly<Record<string, unknown>>): PromptPackRecord =>
-  Option.getOrElse(decodePromptPack(job[PROMPT_PACK_FIELD]), (): PromptPackRecord => ({}));
+export const packOf = (job: Readonly<Record<string, unknown>>): PromptPackRecord => readPromptPack(job[PROMPT_PACK_FIELD]);
 
 /** Merge fields into the job's `promptPack`. */
 export function updatePack(ctx: JobContext, fields: PromptPackRecord): void {

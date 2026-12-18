@@ -80,8 +80,10 @@ export function relatedOption(command: string, scripts: Scripts, changed: Readon
   const runner = runnerOf(call ? call.body : command);
   if (runner === "jest") return call ? `${command} -- --findRelatedTests ${joinFiles(changed)}` : `${command} --findRelatedTests ${joinFiles(changed)}`;
   if (runner !== "vitest") return null;
-  const exec = call ? `${preScript(call, scripts)}${EXEC[call.manager]} vitest` : command.replace(/\bvitest\b.*$/, "vitest");
-  return `${exec} related --run ${joinFiles(changed)}`;
+  if (call) return `${preScript(call, scripts)}${EXEC[call.manager]} vitest related --run ${joinFiles(changed)}`;
+  const direct = /^(.*\bvitest)(?:\s+run)?(?:\s+(-.*))?\s*$/.exec(command);
+  if (!direct) return null;
+  return `${direct[1]} related --run ${joinFiles(changed)}${direct[2] ? ` ${direct[2]}` : ""}`;
 }
 
 export const RELATED_REASONS = ["codegraph", "runner", "full"] as const;

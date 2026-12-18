@@ -10,7 +10,7 @@ import { codegraphTools } from "../../plugins/opencode/src/core/codegraph-run.ts
 import { CONFIG_DEFAULTS, type Config } from "../../plugins/opencode/src/core/domain/config.ts";
 import { NoSummarizer, shapePrompt, Summarizer } from "../../plugins/opencode/src/core/prompt-shape.ts";
 import { chainNextQueued } from "../../plugins/opencode/src/core/queue-batch.ts";
-import { notCacheable, ResultCache, ResultCacheLive } from "../../plugins/opencode/src/core/result-cache.ts";
+import { attachmentDigests, notCacheable, ResultCache, ResultCacheLive } from "../../plugins/opencode/src/core/result-cache.ts";
 import { Codegraph, CodegraphOnProcess } from "../../plugins/opencode/src/core/services/Codegraph.ts";
 import { FileLockLive } from "../../plugins/opencode/src/core/services/FileLock.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
@@ -167,6 +167,17 @@ describe("Codegraph service", () => {
     assert.ok(Option.isNone(failed));
   });
 
+  it("never passes a query that starts with a dash to the CLI", async () => {
+    const calls: ProcessCall[] = [];
+    const program = Effect.gen(function* () {
+      const codegraph = yield* Codegraph;
+      return [yield* codegraph.explore("/repo", "--help"), yield* codegraph.lookup("/repo", "node", "-x")];
+    });
+    const result = await Effect.runPromise(program.pipe(Effect.provide(CodegraphOnProcess), Effect.provide(processLayer(() => ok("out"), calls))));
+    assert.ok(result.every(Option.isNone));
+    assert.equal(calls.length, 0);
+  });
+
   it("serves explore and lookups as client MCP tools", async () => {
     const calls: ProcessCall[] = [];
     const tools = await Effect.runPromise(codegraphTools("/repo").pipe(
@@ -246,6 +257,16 @@ describe("relatedPlan", () => {
 });
 
 describe("result cache", () => {
+  it("digests attachments by content, so changed files miss the cache", () => {
+    const file = path.join(dir, "log.txt");
+    fs.writeFileSync(file, "first");
+    const before = attachmentDigests({ file: [file] });
+    assert.deepEqual(attachmentDigests({ file: [file] }), before);
+    fs.writeFileSync(file, "second");
+    assert.notDeepEqual(attachmentDigests({ file: [file] }), before);
+    assert.deepEqual(attachmentDigests({}), []);
+  });
+
   it("saves and finds a result within the TTL only", async () => {
     const workspace = path.join(dir, "cache-ws");
     fs.mkdirSync(workspace, { recursive: true });
