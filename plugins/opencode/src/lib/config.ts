@@ -9,6 +9,7 @@ import {
 import { usageError } from "./errors.ts";
 import { isRecord, type JsonRecord } from "./json.ts";
 import { parseModel } from "./opencode-server.ts";
+import { enforceTeam, readTeamLayer, type TeamLayer } from "./team-config.ts";
 import { loadPluginConfig, loadState, updatePluginConfig, updateState } from "./state.ts";
 
 export { CONFIG_DEFAULTS, GLOBAL_SCOPE };
@@ -249,9 +250,34 @@ function typed(merged: Readonly<JsonRecord>): Config {
  * reads as the default.
  */
 export function getConfig(workspace?: string): Config {
-  const merged = deepMerge({ ...CONFIG_DEFAULTS }, globalSettings());
-  return typed(workspace ? deepMerge(merged, workspaceSettings(workspace)) : merged);
+  const global = globalSettings();
+  const own = workspace ? workspaceSettings(workspace) : undefined;
+  const team = workspace ? readTeamLayer(workspace, teamConfigFile(deepMerge(global, own))) : null;
+  if (team) warnTeamProblems(team);
+  const merged = deepMerge(deepMerge(deepMerge({ ...CONFIG_DEFAULTS }, team?.settings), global), own);
+  return typed(team ? enforceTeam(merged, team) : merged);
 }
+
+const warnedProblems = new Set<string>();
+
+function warnTeamProblems(team: TeamLayer): void {
+  for (const problem of team.problems) {
+    if (warnedProblems.has(problem)) continue;
+    warnedProblems.add(problem);
+    process.stderr.write(`opencode: team file ignored in part: ${problem}\n`);
+  }
+}
+
+export function teamConfigFile(settings: Readonly<JsonRecord>): string | undefined {
+  const file = isRecord(settings["team"]) ? settings["team"]["configFile"] : undefined;
+  return typeof file === "string" ? file : undefined;
+}
+
+const isConfigKey = (key: string): key is ConfigKey => Object.hasOwn(CONFIG_SCHEMA.keys, key);
+
+/** The settings of a record whose value has the wrong type; they read as the default. */
+export const invalidSettings = (settings: Readonly<JsonRecord>): string[] =>
+  Object.entries(settings).filter(([key, value]) => isConfigKey(key) && !isConfigValue(key, value)).map(([key]) => key);
 
 /** The values stored in one scope ("global" or a workspace path), without defaults. */
 export function getScopeConfig(scope: string): JsonRecord {

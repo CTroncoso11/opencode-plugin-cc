@@ -79,6 +79,10 @@ export const CORE_COMMANDS = {
     const { pool, layer } = await import("./commands/pool.ts");
     return runCommand("pool", pool(argv), layer);
   },
+  policy: async (argv) => {
+    const { policy, layer } = await import("./commands/policy.ts");
+    return runCommand("policy", policy(argv), layer);
+  },
   prune: async (argv) => {
     const { prune, layer } = await import("./commands/prune.ts");
     return runCommand("prune", prune(argv), layer);
