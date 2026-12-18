@@ -8,7 +8,11 @@ import {
 } from "../../plugins/opencode/src/core/commands/statusline.ts";
 import type { AuditEntry } from "../../plugins/opencode/src/core/domain/audit.ts";
 import { GLOBAL_SCOPE } from "../../plugins/opencode/src/core/domain/config.ts";
-import { jsonField } from "../support.ts";
+import { jsonField, useDataDir } from "../support.ts";
+import { AuditLogLive } from "../../plugins/opencode/src/core/services/AuditLog.ts";
+import { auditLogPath, spentSince, startOfDay } from "../../plugins/opencode/scripts/lib/audit.mjs";
+import { appendLine } from "../../plugins/opencode/scripts/lib/fs.mjs";
+import { createTmpDir } from "../helpers.mjs";
 import { job, makeWorld, run, WORKSPACE } from "./fakes.ts";
 
 const OTHER = "/work/other";
@@ -64,6 +68,23 @@ test("a workspace's own daily budget limits the spend to that workspace; --all c
   assert.equal(every.value.running, 3);
   assert.equal(every.value.dailyBudgetUSD, 3, "--all compares with the global budget");
   assert.equal(every.value.today.jobs, 3);
+});
+
+test("summarize counts audit lines that lack fields, like the daily budget check", async (t) => {
+  useDataDir(t, createTmpDir("opencode-statusline"));
+  const lines = [
+    entry({ ts: YESTERDAY, workspace: WORKSPACE, costUSD: 9 }),
+    entry({ ts: MORNING, workspace: WORKSPACE, jobId: "task-a", costUSD: 0.25 }),
+    { ts: MORNING, jobId: "task-b", type: "task", outcome: "failed", costUSD: 0.5 },
+    { ...entry({ ts: MORNING, workspace: WORKSPACE, jobId: "task-c", costUSD: 0.125 }), tokens: { input: 1, output: 2 } },
+    { ts: MORNING, jobId: null, type: "gate", costUSD: null },
+  ];
+  for (const line of lines) appendLine(auditLogPath(WORKSPACE), JSON.stringify(line));
+
+  const { layer } = makeWorld({ states, settings: { [GLOBAL_SCOPE]: { budgets: { dailyUSD: 1 } } } });
+  const { value } = await run(at(Effect.provide(summarize(WORKSPACE, false), AuditLogLive)), layer);
+  assert.deepEqual(value.today, { jobs: 3, failed: 1, costUSD: 0.875 });
+  assert.equal(value.today.costUSD, spentSince(startOfDay(NOW)));
 });
 
 test("statusline uses the folder from Claude Code's input unless --cwd is given", async () => {

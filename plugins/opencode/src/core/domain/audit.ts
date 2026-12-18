@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import { TokenTotals } from "./usage.ts";
 
 /** One line of a workspace's audit.jsonl: a finished job, or a stop review gate run. */
@@ -21,6 +21,14 @@ export const AuditEntry = Schema.Struct({
   opencodeSessionId: Schema.NullOr(Schema.String),
 });
 export type AuditEntry = typeof AuditEntry.Type;
+
+/**
+ * An audit line as readers see it: lines from older versions or edited by
+ * hand may lack fields or hold a field of the wrong shape, and still count,
+ * like they do in the daily budget check. Only `ts` is required.
+ */
+export const AuditLine = AuditEntry.mapFields(Struct.mapOmit(["ts"], Schema.optional));
+export type AuditLine = typeof AuditLine.Type;
 
 export interface AuditFilter {
   readonly workspace?: string;

@@ -2,7 +2,7 @@
 
 import { Duration, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
-import type { AuditEntry, AuditFilter } from "../../plugins/opencode/src/core/domain/audit.ts";
+import type { AuditFilter, AuditLine } from "../../plugins/opencode/src/core/domain/audit.ts";
 import { CONFIG_DEFAULTS, GLOBAL_SCOPE, type Config } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
@@ -46,7 +46,7 @@ export interface World {
   /** Stored settings by scope: GLOBAL_SCOPE or a workspace path. */
   readonly settings?: Readonly<Record<string, Partial<Config>>>;
   /** Audit log entries; `workspace` names the log each one is in. */
-  readonly audit?: ReadonlyArray<AuditEntry>;
+  readonly audit?: ReadonlyArray<AuditLine>;
 }
 
 export interface Recorder {

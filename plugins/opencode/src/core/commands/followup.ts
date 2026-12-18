@@ -52,7 +52,7 @@ export const followup = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, C
     }
 
     const requested = workspaceOption(parsed.options);
-    const baseDir = path.resolve(requested ?? process.cwd());
+    const baseDir = yield* Effect.sync(() => path.resolve(requested ?? process.cwd()));
     const cwdWorkspace = yield* (yield* Workspace).resolve(requested);
     const { job, workspace } = yield* legacy(() => requireJob(ref, cwdWorkspace));
     const rest = Object.fromEntries(Object.entries(parsed.options).filter(([key]) => !WORKSPACE_OPTIONS.has(key)));
@@ -65,7 +65,7 @@ export const followup = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, C
       ...inherited(rest, "title", job.title),
       ...(options.file ? { file: options.file.map((file) => path.resolve(baseDir, file)) } : {}),
     };
-    setCommandName("task");
+    yield* Effect.sync(() => setCommandName("task"));
     return yield* task([...toArgv(flags), "--cwd", workspace, "--resume-job", job.id, "--", ...message]);
   });
 
