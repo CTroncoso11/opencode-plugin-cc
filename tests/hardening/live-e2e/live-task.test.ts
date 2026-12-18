@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import { expectCode, jobId, LIVE, LIVE_TIMEOUT_MS, MODEL, readRepoFile, repoFileExists, sandbox, waitFor } from "./live-support.ts";
 
 const WORD = (file: string, word: string): string => `Create a file named ${file} containing exactly the word ${word}. Reply with the word done.`;
@@ -116,7 +117,7 @@ describe("live E2E: task lifecycle", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS * 3
     const sb = await sandbox(t, "task-limits");
     const files = "Create three files named a1.txt, a2.txt and a3.txt, each containing the word x. Reply done.";
     const tooMany = await sb.run(["task", "--wait", ...FLAGS, "--max-files", "1", "--max-lines", "1", "--max-steps", "1", "--max-cost", "5", files]);
-    assert.ok(tooMany.code === 0 || tooMany.code === 1, tooMany.stdout + tooMany.stderr);
+    assert.ok([EXIT.OK, EXIT.FAILED, EXIT.BUDGET].some((code) => code === tooMany.code), tooMany.stdout + tooMany.stderr);
     assert.match(tooMany.stdout + tooMany.stderr, /max|limit/i);
     const timeout = await sb.run(["task", "--wait", ...FLAGS, "--timeout", "2s", "Write a 800 word essay about the sea into sea.txt, then reply done."]);
     assert.equal(timeout.code, 1, timeout.stdout + timeout.stderr);
