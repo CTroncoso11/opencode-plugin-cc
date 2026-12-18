@@ -1,8 +1,9 @@
-// HTTP calls to provider APIs (batch, billing). The only place that uses fetch.
+// HTTP calls to provider APIs (batch, billing), webhooks and the release manifest. The only place that uses fetch.
 
-import { Context, Data, Effect, Layer } from "effect";
-import { messageOf } from "../errors.ts";
-import type { HttpRequest, HttpResponse } from "../domain/http.ts";
+import { Context, Data, Duration, Effect, Layer } from "effect";
+import { CommandFailedError, messageOf } from "../errors.ts";
+import { isOk, type HttpRequest, type HttpResponse } from "../domain/http.ts";
+import type { HttpRequest as PostRequest } from "../domain/remote-notify.ts";
 
 export class HttpError extends Data.TaggedError("HttpError")<{ readonly message: string; readonly cause?: unknown }> {}
 
@@ -28,3 +29,27 @@ export const HttpLive = Layer.succeed(Http, {
       orElse: () => Effect.fail(new HttpError({ message: `${request.method} ${new URL(request.url).host} timed out.` })),
     })),
 });
+
+const SHORT_TIMEOUT = Duration.seconds(10);
+
+/**
+ * A call whose failures never carry the URL: webhook URLs are secrets, so a
+ * message names only the status or the kind of failure.
+ */
+const quiet = (request: HttpRequest): Effect.Effect<HttpResponse, CommandFailedError, Http> =>
+  Effect.gen(function* () {
+    return yield* (yield* Http).send(request);
+  }).pipe(
+    Effect.mapError(() => new CommandFailedError({ message: "the request could not be sent" })),
+    Effect.timeoutOrElse({
+      duration: SHORT_TIMEOUT,
+      orElse: () => Effect.fail(new CommandFailedError({ message: "the request timed out" })),
+    }),
+    Effect.filterOrFail(isOk, (response) => new CommandFailedError({ message: `the server answered ${response.status}` })),
+  );
+
+export const post = (request: PostRequest): Effect.Effect<void, CommandFailedError, Http> =>
+  quiet({ method: "POST", ...request }).pipe(Effect.asVoid);
+
+export const getText = (url: string): Effect.Effect<string, CommandFailedError, Http> =>
+  quiet({ method: "GET", url, headers: { accept: "application/json" } }).pipe(Effect.map((response) => response.text));
