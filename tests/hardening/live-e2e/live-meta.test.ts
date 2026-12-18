@@ -50,6 +50,21 @@ describe("live E2E: meta commands", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS * 2 
     assert.ok(none.code === 0 || none.code === 1);
   });
 
+  it("shows the model routing, explains a task and lists success rates", async (t) => {
+    const sb = await sandbox(t, "route");
+    const status = await sb.run(["route"]);
+    assert.equal(status.code, 0);
+    assert.match(status.stdout, /Model Routing/);
+
+    const explain = await sb.run(["route", "explain", "fix the typo in the README"]);
+    assert.equal(explain.code, 0);
+    assert.match(explain.stdout, /Task type: docs \(trivial\)/);
+
+    const stats = await sb.run(["route", "stats", "--json"]);
+    assert.equal(stats.code, 0);
+    assert.doesNotThrow(() => JSON.parse(stats.stdout));
+  });
+
   it("shows, sets and unsets configuration in both scopes", async (t) => {
     const sb = await sandbox(t, "config");
     const show = await sb.run(["config"]);

@@ -119,6 +119,10 @@ export const CORE_COMMANDS = {
     const { costs, layer } = await import("./commands/costs.ts");
     return runCommand("costs", costs(argv), layer);
   },
+  route: async (argv) => {
+    const { route, layer } = await import("./commands/route.ts");
+    return runCommand("route", route(argv), layer);
+  },
   answer: async (argv) => {
     const { answer, layer } = await import("./commands/answer.ts");
     return runCommand("answer", answer(argv), layer);

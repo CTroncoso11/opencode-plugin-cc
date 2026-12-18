@@ -61,7 +61,7 @@ export async function serveV2(t, {
     finish: final ? "stop" : "tool-calls",
     ...(final && snapshotFiles ? { snapshot: { files: snapshotFiles } } : {}),
     content: final
-      ? [{ type: "reasoning", text: "private reasoning" }, { type: "text", text }]
+      ? [{ type: "reasoning", text: "private reasoning" }, { type: "text", text: typeof text === "function" ? text(prompts) : text }]
       : [{ type: "text", text: "Still working" }, { type: "tool", tool: "read", state: { status: "completed" } }],
   });
   const server = createServer(async (req, res) => {

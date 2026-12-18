@@ -213,7 +213,7 @@ test("review runs OpenCode's built-in /review command instead of a pasted diff",
   assert.match(working.stdout, /- \*\*Agent\*\*: plan/);
   const command = callWhere(dirty.calls, (c) => c.path.endsWith("/command")).body;
   assert.equal(field(command, "name"), "review");
-  assert.equal(field(command, "text"), "");
+  assert.match(String(field(command, "text")), /^\nEnd your answer.*`verdict`/s);
   assert.equal(field(command, "delivery") ?? "steer", "steer", "Immediate reviews must not be queued behind the Plan reminder");
   assert.equal(dirty.calls.filter((c) => c.path.endsWith("/prompt")).length, 0);
   const permissions = records(field(callWhere(dirty.calls, (c) => c.method === "PATCH").body, "permissions"));
@@ -226,12 +226,12 @@ test("review runs OpenCode's built-in /review command instead of a pasted diff",
   const branch = await cli(t, branched.baseUrl)("review", "--scope", "branch");
   assert.equal(branch.exitCode, 0, branch.stderr);
   assert.match(branch.stdout, /Target: branch diff against main/);
-  assert.equal(field(callWhere(branched.calls, (c) => c.path.endsWith("/command")).body, "text"), "main");
+  assert.match(String(field(callWhere(branched.calls, (c) => c.path.endsWith("/command")).body, "text")), /^main\nEnd your answer.*`verdict`/s);
 
   const explicit = await serveV2(t);
   const named = await cli(t, explicit.baseUrl)("review", "--base", "develop");
   assert.equal(named.exitCode, 0, named.stderr);
-  assert.equal(field(callWhere(explicit.calls, (c) => c.path.endsWith("/command")).body, "text"), "develop");
+  assert.match(String(field(callWhere(explicit.calls, (c) => c.path.endsWith("/command")).body, "text")), /^develop\nEnd your answer.*`verdict`/s);
   assert.equal(explicit.calls.some((c) => c.path.startsWith("/api/vcs")), false);
 
   const rejected = await serveV2(t);

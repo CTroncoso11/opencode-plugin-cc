@@ -4,6 +4,7 @@
 
 import { Effect, Layer, Option } from "effect";
 import { routeModel } from "../../lib/model-routing.ts";
+import { getConfig } from "../../lib/config.ts";
 import { usageForSession } from "../../lib/usage.ts";
 import { readPrompt } from "../../lib/args.ts";
 import { connectChecked, printJobReport } from "../../lib/cli.ts";
@@ -24,10 +25,12 @@ import { afterSpending, planBudget, refuseOverBudget, withBudgetWatch, type Budg
 import { ReviewOptions, type ReviewFlags } from "../domain/flags.ts";
 import type { AdversarialRecord, AdversarialResult, AdversaryChoice, ReviewRecord, ReviewTarget } from "../domain/review.ts";
 import { emptyUsage, usageOrNull } from "../domain/usage.ts";
+import { verdictRecord, withVerdictRequest } from "../domain/verdict.ts";
 import { attempt, attemptPromise, defectsAsFailures, legacyErrorOfFailure, UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { AuditLog, AuditLogLive } from "../services/AuditLog.ts";
 import { Git, GitLive } from "../services/Git.ts";
+import { routeReviewModel } from "../review-routing.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
 import { trackedJob } from "../task-runner.ts";
@@ -108,7 +111,7 @@ const adversarialReview = (run: ReviewRun, adversary: AdversaryChoice, target: R
     const challenge = Effect.gen(function* () {
       sessionId = yield* opencode.createSession(run.client, { title: `Adversarial Review ${run.jobId}`, ...REVIEW_SESSION });
       yield* save({});
-      const prompt = yield* attempt(() => buildAdversarialPrompt(target, run.settings.focus, firstReview));
+      const prompt = yield* attempt(() => withVerdictRequest(buildAdversarialPrompt(target, run.settings.focus, firstReview)));
       const watched = { ...watch, sessionId, recordUsage: false };
       const answer = yield* withBudgetWatch(watched, opencode.prompt(run.client, sessionId, prompt, { ...REVIEW_PROMPT, model: adversary.model }));
       const model = ("model" in answer ? formatModel(answer.model) : null) ?? adversary.model ?? null;
@@ -134,8 +137,11 @@ const firstReview = (run: ReviewRun, sessionId: string, target: ReviewTarget) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode;
     const options: PromptOptions = { ...REVIEW_PROMPT, model: run.model };
-    if (usesNativeReview(target, run.settings.focus)) return yield* opencode.command(run.client, sessionId, "review", target.commandText, options);
-    const prompt = yield* attempt(() => buildReviewPrompt(target, run.settings.focus));
+    if (usesNativeReview(target, run.settings.focus)) {
+      const text = yield* attempt(() => withVerdictRequest(target.commandText));
+      return yield* opencode.command(run.client, sessionId, "review", text, options);
+    }
+    const prompt = yield* attempt(() => withVerdictRequest(buildReviewPrompt(target, run.settings.focus)));
     return yield* opencode.prompt(run.client, sessionId, prompt, options);
   });
 
@@ -204,6 +210,8 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
       challenge = yield* adversarialReview(run, adversary, target, text, log, { ...watched, plan: afterSpending(plan, spent) });
     }
 
+    const verdict = verdictRecord(text, challenge?.text, getConfig(workspace).routing.warnDisagreement !== false);
+    if (verdict) yield* upsert({ verdict });
     const result = { rendered: yield* attempt(() => renderReview(text, target, { focus, adversarial: challenge })), summary: text.slice(0, 500) };
     if (key && !challenge?.error) {
       const finished = yield* attempt(() => findJob(workspace, jobId));
@@ -231,7 +239,8 @@ export const runReview = (
     const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, ReviewOptions, REVIEW_SCHEMA, "review");
     const settings = yield* reviewSettings(options, raw, positional);
     yield* legacyPromise(() => assertReviewBase(workspace, options.base));
-    const { model, routing } = yield* legacy(() => routeModel(options.model, workspace, "review"));
+    const routed = yield* legacy(() => routeModel(options.model, workspace, "review"));
+    const { model, routing } = yield* routeReviewModel(workspace, { base: options.base, scope: settings.scope }, routed);
     const adversary = settings.adversarial ? yield* legacy(() => adversarialModel(workspace, model)) : null;
     const adversaryModel = adversary?.model;
     if (adversaryModel) yield* legacy(() => parseModel(adversaryModel));

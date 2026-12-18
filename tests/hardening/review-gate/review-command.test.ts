@@ -56,7 +56,8 @@ describe("review targets and prompts", () => {
     await git(repo, "commit", "-q", "-m", "b");
     const { value } = await runReview(["--cwd", repo, "--base", "main"], layer);
     assert.equal(exitCodeOf(value), 0);
-    assert.deepEqual(recorder.commands.map((call) => [call.name, call.text]), [["review", "main"]]);
+    assert.deepEqual(recorder.commands.map((call) => call.name), ["review"]);
+    assert.match(recorder.commands[0]?.text ?? "", /^main\nEnd your answer.*`verdict`/s);
     assert.equal(field(storedJobs(repo)[0], "review", "target"), "branch diff against main");
   });
 

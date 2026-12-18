@@ -21,6 +21,7 @@ import { Inbox } from "../../plugins/opencode/src/core/services/Inbox.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
 import { JobHealer, type HealEntry } from "../../plugins/opencode/src/core/services/JobHealer.ts";
 import { JobPruner, type PruneReport, type PruneRequest } from "../../plugins/opencode/src/core/services/JobPruner.ts";
+import { LocalServers } from "../../plugins/opencode/src/core/services/LocalServers.ts";
 import { OpenCode, type ServerEvent } from "../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
@@ -162,7 +163,7 @@ export interface Recorder {
 }
 
 export type TestServices =
-  | AuditLog | CompanionConfig | Git | Inbox | JobHealer | JobPruner | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace | Worktree;
+  | AuditLog | CompanionConfig | Git | Inbox | JobHealer | JobPruner | LocalServers | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace | Worktree;
 
 const AGENT_DEFAULT: ModelChoice = { model: undefined, source: "agent default", profile: null };
 
@@ -188,6 +189,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     typeof world.providers === "function" ? world.providers(attempt) : world.providers ?? Effect.succeed([]);
 
   const layer = Layer.mergeAll(
+    Layer.succeed(LocalServers, { detect: () => Effect.succeed([]) }),
     Layer.succeed(AuditLog, {
       recordJob: (_workspace, jobId) => Effect.sync(() => {
         recorder.audited.push(jobId);

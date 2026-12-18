@@ -8,6 +8,7 @@ import { usageForSession } from "./usage.ts";
 import type { Config } from "../core/domain/config.ts";
 import type { Usage } from "../core/domain/usage.ts";
 import { configuredModel, getConfig, resolveProfile } from "./config.ts";
+import { escalationVeto } from "./escalation-gates.ts";
 import { EXIT, messageOf, usageError } from "./errors.ts";
 import { findJob, type StoredJob } from "./job-control.ts";
 import { isRecord, recordField, stringField, type JsonRecord } from "./json.ts";
@@ -137,6 +138,8 @@ const PERMISSION_ERROR = /^OpenCode needs permission for /;
 export function escalationBlocker(job: Readonly<JsonRecord> | null | undefined, error?: unknown): string | null {
   if (!job) return "the job record is gone";
   if (job["status"] === "cancelled") return "the job was cancelled";
+  const vetoed = escalationVeto(job, error);
+  if (vetoed) return vetoed;
   if (!job["opencodeSessionId"]) return "the run never reached OpenCode";
   const stopReason = job["stopReason"];
   if (stopReason && recordField(job, "verify")?.["passed"] !== false) return `the job was stopped: ${String(stopReason)}`;
