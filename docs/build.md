@@ -54,6 +54,7 @@ npm run typecheck   # tsc --noEmit for the plugin and for the build tooling
 npm run lint        # ESLint; fails on any `any`. Never run it with --fix.
 npm test            # build, then the node:test suite
 npm run test:bun    # build, then the same suite under bun test
+npm run coverage    # build, then the suite with line and branch coverage of plugins/opencode/src
 npm run check       # version check + typecheck + lint + build + test
 npm run bench       # build, then the cold-start benchmark
 npm run bench -- 40 --baseline main   # also time the build of another commit
@@ -61,8 +62,8 @@ npm run release:dry-run -- --out <dir>   # build, check and package a release lo
 ```
 
 `npm test` and `npm run test:bun` build first (`pretest` scripts), so the tests
-never run a stale bundle. `npm test` runs `tests/*.test.mjs`, `tests/*.test.ts`
-and `tests/core/*.test.ts`. `npm run test:bun` runs the same files in 4 worker
+never run a stale bundle. `npm test` runs `tests/*.test.mjs`, `tests/*.test.ts`,
+`tests/core/*.test.ts` and `tests/hardening/*/*.test.ts`. `npm run test:bun` runs the same files in 4 worker
 processes (`--parallel=4`, which isolates each file: the report-section and
 job-hook registries of one file do not leak into the next); set `OPENCODE_LIVE_SMOKE_DIR` to a throwaway folder to
 add the live smoke test against the local OpenCode service. The tests that start the companion CLI or the Stop hook

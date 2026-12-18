@@ -93,7 +93,13 @@ export const syncRules = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, 
     const changed = next !== existing;
     const write = changed && !options.check && !options["dry-run"] && next !== null;
     if (write) {
-      yield* legacy(() => (next === "" ? fs.rmSync(target) : fs.writeFileSync(target, next, "utf8")));
+      yield* legacy(() => {
+        if (next === "") fs.rmSync(target);
+        else {
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, next, "utf8");
+        }
+      });
     }
 
     const result: SyncResult = {
