@@ -11,6 +11,7 @@ import path from "node:path";
 import { resolveWorkspace } from "./lib/workspace.mjs";
 import { loadState } from "./lib/state.mjs";
 import { isActiveJob } from "./lib/job-control.mjs";
+import { WAITING_STATUS } from "./lib/inbox.mjs";
 import { isServerRunning, connect, extractResponseText, formatModel } from "./lib/opencode-server.mjs";
 import { dailyBudget } from "./lib/limits.mjs";
 import { appendAudit } from "./lib/audit.mjs";
@@ -26,11 +27,15 @@ function readHookInput() {
 }
 
 function runningTaskNote(state, sessionId) {
-  const jobs = state.jobs ?? [];
-  const running = jobs.find((job) => isActiveJob(job) && (!sessionId || job.sessionId === sessionId));
-  return running
-    ? `OpenCode task ${running.id} is still running. Check /opencode:status and use /opencode:cancel ${running.id} if you want to stop it before ending the session.`
-    : null;
+  const active = (state.jobs ?? []).filter((job) => isActiveJob(job) && (!sessionId || job.sessionId === sessionId));
+  const waiting = active.filter((job) => job.status === WAITING_STATUS);
+  const running = active.find((job) => job.status !== WAITING_STATUS);
+  const notes = waiting.map((job) =>
+    `OpenCode task ${job.id} is waiting for an answer. Check /opencode:status ${job.id} and reply with /opencode:answer ${job.id} <answer>, or use /opencode:cancel ${job.id} to stop it.`);
+  if (running) {
+    notes.push(`OpenCode task ${running.id} is still running. Check /opencode:status and use /opencode:cancel ${running.id} if you want to stop it before ending the session.`);
+  }
+  return notes.length > 0 ? notes.join(" ") : null;
 }
 
 function buildStopReviewPrompt(input) {

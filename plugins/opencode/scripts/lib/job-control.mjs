@@ -123,6 +123,7 @@ export function toJobView(job, workspacePath) {
     breadcrumb: job.breadcrumb ?? null,
     progress: job.progress ?? null,
     backgroundJobs: job.backgroundJobs ?? null,
+    inbox: isActiveJob(job) ? job.inbox ?? [] : [],
   };
 }
 

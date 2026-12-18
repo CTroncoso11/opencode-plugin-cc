@@ -80,6 +80,7 @@ Apply the routing selections above. `run` (the same as `task --wait`) starts a t
 - Exit 0: the job completed. Return stdout verbatim; it starts with `## Job:`.
 - Exit 1 with a `## Job:` report on stdout: the job failed or was cancelled. Return the report verbatim; the last stderr line has the reason.
 - Exit 2: the job is still running (the last stdout line is JSON with `status`, `elapsed`, `task_id`, `workspace`, `log_file`). Wait for it with `wait-and-result`, below.
+- Exit 5: OpenCode waits for input (see "Answering OpenCode" below). Answer, then wait with `wait-and-result` using the same task ID.
 - With `--escalate`, keep using the first task ID: `run` and `wait-and-result` follow the retry jobs and print the report of the last attempt, `result` prints the last attempt's report (exit code 2 while a retry runs), and `cancel` stops the attempt that runs now.
 - Exit 3 (bad arguments) or 4 (job not found), or no report: report `ERROR: companion dispatch failed (<stderr line>)`.
 
@@ -115,7 +116,24 @@ printf '%s\n' 'OpenCode task <task-id> is still running after 25 wait rounds; ch
 exit 2
 ```
 
-Return a brief started acknowledgement with the OpenCode task ID. Let Claude's background Bash completion notification bring the result back; no extra Monitor or Agent is needed. On completion, return the terminal `## Job:` report verbatim. A timeout or waiter failure is not job completion; check status/result for the same ID before retrying anything.
+Return a brief started acknowledgement with the OpenCode task ID. Let Claude's background Bash completion notification bring the result back; no extra Monitor or Agent is needed. On completion, return the terminal `## Job:` report verbatim. A timeout or waiter failure is not job completion; check status/result for the same ID before retrying anything. When the waiter ends with exit 5, OpenCode waits for input: answer it as below, then start the waiter again.
+
+## Answering OpenCode
+
+A background task may stop at an OpenCode question or permission request. The job status is then `waiting-input`, and `wait-and-result` and `result` exit with 5 and print the report with a `### Waiting for Input` block that lists each item: a question with its numbered options, or a permission request with its action and resources.
+
+Show that block to the user and ask for the answer (use `AskUserQuestion` with the listed options when it fits). Never answer on the user's behalf. Then reply:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" answer <task-id> "<answer>"
+```
+
+- A permission request takes `once`, `always` or `reject`, optionally followed by a reason. `always` saves the approval in OpenCode for this project, so it stays after the job; send it only when the user asks for it.
+- A question takes an option label, an option number, or free text when the question allows it (an option named by a number is matched by its name); a multi-select takes a comma-separated list; several fields take `--field <key>=<value>` each.
+- `--reject [reason]` refuses a permission request or dismisses a question; `--item <id>` picks one of several items.
+- Exit 0: the reply was sent. If it prints `Still waiting:`, ask the user about those items too; otherwise go back to waiting with the same task ID. Exit 3: the answer does not fit; the error names the options or fields.
+
+The user can also reply with `/opencode:answer <task-id> <answer>`. To keep OpenCode from asking questions at all, start the task with `--no-questions`; permission requests are still relayed. When nobody can answer (a script or an unattended run), start it with `--unattended`: the question tool stays denied and a permission request fails the job at once, as a foreground task does.
 
 ## Reviews of local changes
 
@@ -141,6 +159,7 @@ Return its `## Job:` report verbatim.
 | 2 | Job still running (`run` or `wait-and-result` reached `--max-wait`, `result` on an active job) |
 | 3 | Usage error: unknown option, bad `--cwd`, unreadable `--prompt-file`, bad model, a prompt that looks like it has secrets |
 | 4 | Job not found, or the ID prefix matches more than one job |
+| 5 | Job waits for input (`run`, `wait-and-result` or `result` on a `waiting-input` job); reply with `answer` |
 
 Errors are one line on stderr, prefixed with `opencode-companion <subcommand>:`.
 

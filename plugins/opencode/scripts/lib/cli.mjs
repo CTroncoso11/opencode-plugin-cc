@@ -8,6 +8,7 @@ import { jobDataPath } from "./state.mjs";
 import { enrichJob, findJob, locateJob } from "./job-control.mjs";
 import { formatJobReport } from "./report-summary.mjs";
 import { readJson } from "./fs.mjs";
+import { WAITING_STATUS } from "./inbox.mjs";
 
 let currentCommand = "";
 let currentOptions = {};
@@ -61,13 +62,17 @@ export async function connectChecked(workspace, model, { agent } = {}) {
  * Print the terminal report for a finished job.
  * @param {string} workspace
  * @param {string} jobId
- * @returns {number} 0 when the job completed, 1 when it failed or was cancelled
+ * @returns {number} 0 when the job completed, 5 when it waits for input, 1 when it failed or was cancelled
  */
 export function printJobReport(workspace, jobId) {
   const job = findJob(workspace, jobId);
   if (!job) throw new CompanionError(`Job ${jobId} is no longer in ${workspace}.`, EXIT.NOT_FOUND);
   console.log(formatJobReport(workspace, enrichJob(job, workspace), readJson(jobDataPath(workspace, job.id)), currentOptions));
   if (job.status === "completed") return EXIT.OK;
+  if (job.status === WAITING_STATUS) {
+    console.error(`opencode-companion ${currentCommand}: job ${job.id} is waiting for input; reply with answer ${job.id} <answer>.`);
+    return EXIT.WAITING;
+  }
   console.error(`opencode-companion ${currentCommand}: job ${job.id} ${job.status}: ${oneLine(job.errorMessage ?? "no details")}`);
   return EXIT.FAILED;
 }

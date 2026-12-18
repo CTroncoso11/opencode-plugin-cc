@@ -79,6 +79,7 @@ function markCancelled(workspace, id) {
     phase: "cancelled",
     completedAt: new Date().toISOString(),
     errorMessage: "Cancelled by user",
+    inbox: [],
   });
 }
 

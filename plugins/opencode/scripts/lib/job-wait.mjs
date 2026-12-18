@@ -9,6 +9,8 @@ import { jobLogPath } from "./state.mjs";
 import { findJob, isActiveJob } from "./job-control.mjs";
 import { healJobs } from "./auto-heal.mjs";
 import { escalationPending } from "./model-routing.mjs";
+import { WAITING_STATUS } from "./inbox.mjs";
+import { refreshInbox } from "./inbox-state.mjs";
 
 export const MAX_WAIT_LIMIT = 600;
 // run also starts the server and the worker inside the Bash 600 s limit.
@@ -31,8 +33,9 @@ export function parseMaxWait(value, fallback, limit = MAX_WAIT_LIMIT) {
 
 /**
  * Wait until the job ends or the deadline passes. A failed --escalate job
- * hands over to the job that retries it. A finished job prints its report; a
- * job still running prints one JSON line and returns EXIT.RUNNING.
+ * hands over to the job that retries it. A finished job, or one waiting for
+ * input, prints its report; a job still running prints one JSON line and
+ * returns EXIT.RUNNING.
  * @param {string} workspace
  * @param {string} jobId
  * @param {{ startedAt: number, deadline: number }} window - epoch milliseconds
@@ -49,12 +52,18 @@ export async function awaitJobReport(workspace, jobId, { startedAt, deadline }) 
       current = findJob(workspace, jobId);
       nextHeal = Date.now() + 30_000;
     }
+    // Without a worker nobody updates the inbox; ask the server whether the
+    // answer came from elsewhere, such as the OpenCode app.
+    if (current?.status === WAITING_STATUS && !isProcessAlive(current.pid)) {
+      await refreshInbox(workspace, current);
+      current = findJob(workspace, jobId);
+    }
     const retry = current?.routing?.escalation?.to && findJob(workspace, current.routing.escalation.to);
     if (retry) {
       jobId = retry.id;
       continue;
     }
-    if (!isActiveJob(current) && !escalationPending(current)) return printJobReport(workspace, jobId);
+    if (current?.status === WAITING_STATUS || (!isActiveJob(current) && !escalationPending(current))) return printJobReport(workspace, jobId);
     if (Date.now() >= deadline) break;
     await delay(250);
   }

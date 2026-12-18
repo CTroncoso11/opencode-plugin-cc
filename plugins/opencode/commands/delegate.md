@@ -1,6 +1,6 @@
 ---
 description: Delegate investigation, implementation, or follow-up work directly to OpenCode
-argument-hint: "[--background|--wait] [--summary|--full] [--resume|--resume-job <task-id>|--fresh] [--model <provider/model|profile>] [--escalate[=<profiles>]] [--agent <build|plan>] [--title <text>] [--recipe <name>] [--file <path>]... [--notify] [--isolate] [--allow-path <glob>]... [--allow-protected] [--allow-secrets] [--max-cost <usd>] [--max-steps <n>] [--max-files <n>] [--max-lines <n>] [--timeout <duration>] [what OpenCode should investigate, solve, or continue]"
+argument-hint: "[--background|--wait] [--summary|--full] [--no-questions|--unattended] [--resume|--resume-job <task-id>|--fresh] [--model <provider/model|profile>] [--escalate[=<profiles>]] [--agent <build|plan>] [--title <text>] [--recipe <name>] [--file <path>]... [--notify] [--isolate] [--allow-path <glob>]... [--allow-protected] [--allow-secrets] [--max-cost <usd>] [--max-steps <n>] [--max-files <n>] [--max-lines <n>] [--timeout <duration>] [what OpenCode should investigate, solve, or continue]"
 allowed-tools: Skill Read AskUserQuestion Bash
 ---
 

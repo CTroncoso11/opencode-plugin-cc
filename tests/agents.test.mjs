@@ -122,6 +122,8 @@ describe("forwarding skill commands", { skip: !SH && "sh is not on PATH" }, () =
     assert.deepEqual(fs.readdirSync(tmp), [], "the prompt file is deleted");
     const prompts = calls.filter((c) => c.path.endsWith("/prompt")).map((c) => c.body.text);
     assert.deepEqual(prompts, [task], "the task text reaches OpenCode unchanged");
+    const rules = calls.filter((c) => c.method === "PATCH").at(-1).body.permissions;
+    assert.ok(rules.some((p) => p.action === "question" && p.effect === "deny"), "the forwarded job runs unattended");
 
     const script = path.join(PLUGIN, "scripts", "opencode-companion.mjs");
     const started = await runCommand(process.execPath, [script, "task", "--background", "--cwd", folder, "Second task"], { env });

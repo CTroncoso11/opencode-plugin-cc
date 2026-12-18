@@ -42,7 +42,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 
 A job ID is found from any folder, so `--cwd` is not needed with an ID. Without an ID, pass `--cwd "<repo>"` to list that workspace's jobs of the current Claude session. `--all` lists every Claude session's jobs in every workspace. Filters: `--status <status[,status]>` (a status, or `active` / `finished`), `--title <text>` (case-insensitive part of the title) and `--limit <n>` (at most n jobs, newest first).
 
-The JSON shape is stable (`schemaVersion: 2`; version 2 added `title` and `parentJobId`):
+The JSON shape is stable (`schemaVersion: 2`; version 2 added `title`, `parentJobId`, `progress`, `backgroundJobs` and `inbox`):
 
 - `status <id> --json` prints `{ schemaVersion, workspaceRoot, job }`. When no job matches it prints `{ schemaVersion, workspaceRoot, job: null, error: "not_found" | "ambiguous" }` and exits 4.
 - `status --json` prints `{ schemaVersion, workspaceRoot, running: Job[], latestFinished: Job | null, recent: Job[] }`.
@@ -54,8 +54,8 @@ Every `Job` has all of these keys; unknown values are `null`:
 | `id`, `type` | Job ID and `task` or `review` |
 | `title` | `--title`, else `<recipe> recipe` for a recipe job, else `null` |
 | `parentJobId` | The job this one follows up (`followup` or `--resume-job`) |
-| `status` | `pending`, `queued`, `running`, `completed`, `failed`, `cancelled` |
-| `phase` | Last progress phase, such as `starting`, `investigating`, `finalizing` |
+| `status` | `pending`, `queued`, `running`, `waiting-input`, `completed`, `failed`, `cancelled` |
+| `phase` | Last progress phase, such as `starting`, `investigating`, `waiting-input`, `finalizing` |
 | `agent`, `model` | Agent and `provider/model#variant` used (requested model until OpenCode answers) |
 | `workspace` | Workspace root the job runs in |
 | `opencodeSessionId`, `claudeSessionId` | OpenCode session, and the Claude session that started the job |
@@ -68,6 +68,7 @@ Every `Job` has all of these keys; unknown values are `null`:
 | `breadcrumb` | Last tool call or text of a running OpenCode session |
 | `progress` | Task progress, measured at most every 2 s while it runs: `{ updatedAt, steps, tool, files, tokens: { input, output, reasoning, cacheRead, cacheWrite }, costUSD }`; `files` are the files its write tools touched. When the task ends it holds the final totals (`files` from `filesChanged`, `tool` null), or is `null` when they cannot be measured; any value may be `null` |
 | `backgroundJobs` | The session's OpenCode background jobs: `[{ id, kind, status, title, startedAt, completedAt, message }]`; `status` is `running`, `completed`, `error`, `cancelled` or `ended` (no longer listed) |
+| `inbox` | What a `waiting-input` job waits on (empty otherwise): `{ id, kind: "question" \| "form", title, fields: [{ key, type, title, description, required, options: [{ value, label, description }], custom }] }` or `{ id, kind: "permission", action, resources, save, message }` |
 
 The prompt text is never part of the status output.
 
@@ -85,6 +86,16 @@ Get `<sessionId>` from the status response's `job.opencodeSessionId`. The respon
 - `type: "tool"` → `part.tool`, `part.input`, and `part.state` describe the invocation
 
 A completed tool-call message does not mean the job finished. Use companion status for completion; V2 session outcomes are `succeeded`, `failed`, or `interrupted`.
+
+### Waiting for Input
+
+A job with status `waiting-input` is paused on an OpenCode question or permission request. `result` and `wait-and-result` exit with 5 and print the report with a `### Waiting for Input` block. Show that block to the user, ask for the answer, and send it with:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" answer <task-id> "<answer>"
+```
+
+Do not answer for the user. After the reply, wait for the result again with the same task ID.
 
 ## When to Ask the User
 

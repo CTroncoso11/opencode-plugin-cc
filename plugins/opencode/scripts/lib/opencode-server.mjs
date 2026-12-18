@@ -189,7 +189,7 @@ export function extractResponseText(message) {
 }
 
 function headlessPermissions(readOnly, allow = []) {
-  const rules = [{ action: "question", resource: "*", effect: "deny" }];
+  const rules = [{ action: "question", resource: "*", effect: allow.includes("question") ? "allow" : "deny" }];
   if (readOnly) {
     // A plan agent denies edits, but its shell permission can still mutate the
     // tree. Task sessions deny shell and subagents too. Review sessions opt
@@ -205,6 +205,7 @@ function allowedActions(options) {
   return [
     ...(options.allowShell ? ["shell"] : []),
     ...(options.allowSubagent ? ["subagent"] : []),
+    ...(options.allowQuestion ? ["question"] : []),
   ];
 }
 
@@ -252,6 +253,11 @@ export function createClient(baseUrl, opts = {}) {
     subscribeEvents: (options = {}) => native.event.subscribe(options),
     sessionStats: (input = {}) => native.experimental.session.stats(input, requestOptions()),
     listProjects: () => native.project.list({}, requestOptions()),
+    listForms: (sessionID) => native.session.form.list({ sessionID }, requestOptions()),
+    replyForm: (sessionID, formID, answer) => native.session.form.reply({ sessionID, formID, answer }, requestOptions()),
+    cancelForm: (sessionID, formID, message) => native.session.form.cancel({ sessionID, formID, message }, requestOptions()),
+    listPermissions: (sessionID) => native.permission.list({ sessionID }, requestOptions()),
+    replyPermission: (sessionID, requestID, decision, message) => native.permission.reply({ sessionID, requestID, decision, message }, requestOptions()),
 
     // Only an idle SESSION completes a job. A completed assistant tool-call
     // message is an intermediate step, not a terminal result in V2.
@@ -314,8 +320,9 @@ export function createClient(baseUrl, opts = {}) {
 
     // `signal` stops the wait early; `onProgress` sees every non-terminal poll;
     // `timeoutMs` replaces the default completion timeout. Session events wake
-    // the loop at once; polling stays as the fallback.
-    waitForSession: async (sessionID, startedAt, { signal: stop, onProgress, timeoutMs } = {}) => {
+    // the loop at once; polling stays as the fallback. With `relayInput` a
+    // pending permission request waits for an answer instead of failing the run.
+    waitForSession: async (sessionID, startedAt, { signal: stop, onProgress, timeoutMs, relayInput = false } = {}) => {
       const timeout = AbortSignal.timeout(timeoutMs || PROMPT_TIMEOUT_MS);
       const signal = stop ? AbortSignal.any([timeout, stop]) : timeout;
       const events = watchSession(client, sessionID, { signal });
@@ -330,9 +337,9 @@ export function createClient(baseUrl, opts = {}) {
             return result.message;
           }
           if (onProgress) await onProgress(result);
-          const pending = await native.permission.list({ sessionID }, { signal });
+          const pending = relayInput ? [] : await native.permission.list({ sessionID }, { signal });
           if (pending.length) {
-            throw new Error(`OpenCode needs permission for ${pending[0].action}: ${pending[0].resources.join(", ")}. Configure a narrow allow rule and retry; no global permissions were changed.`);
+            throw new Error(`OpenCode needs permission for ${pending[0].action}: ${pending[0].resources.join(", ")}. Configure a narrow allow rule and retry, or run the task with --background (without --unattended) to answer it with the answer subcommand; no global permissions were changed.`);
           }
           await events.next(POLL_MS, signal);
         }

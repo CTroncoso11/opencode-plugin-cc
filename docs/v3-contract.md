@@ -78,7 +78,7 @@ Add one line to `scripts/commands/index.mjs`, in alphabetical order inside the
   `opencode-companion <name>: <message>`.
 - `commandName()` (lib/cli.mjs) returns the running subcommand's name.
 - `printJobReport(workspace, jobId)` prints the standard report and returns
-  the exit code (0 completed, 1 failed or cancelled).
+  the exit code (0 completed, 5 waiting for input, 1 failed or cancelled).
 - `schema.listOptions` are repeatable: `--file a --file b` gives
   `options.file = ["a", "b"]`. `schema.validators` is an optional list of
   `(options, positional, workspace) => void` functions that may throw
@@ -316,7 +316,7 @@ left out.
 | id | order | content |
 | --- | --- | --- |
 | `header` | 100 | `## Job: <id>` and the field list |
-| `output` | 200 | `### Output` or `### Error` |
+| `output` | 200 | `### Output` or `### Error`; left out while the job waits for input |
 | `changed-files` | 300 | `### Changed Files` |
 
 A section may also have `summary(job, resultData) -> string|null`. A summary
@@ -372,6 +372,7 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 | `options` | the task request: `taskText`, `agentName`, `isWrite`, `model`, `resumeSessionId`, `flags` |
 | `prompt` | the text that will be sent |
 | `files` | absolute paths attached to the prompt (`--file`); `onBeforePrompt` may add to it |
+| `promptOptions` | extra `client.sendPrompt` options that `onBeforePrompt` may set: `allowQuestion` (allow the question tool), `relayInput` (wait on a permission request instead of failing) |
 | `signal` | an `AbortSignal`, aborted by `abort` |
 | `stopReason` | set by `abort` |
 | `abort(reason)` | stops the run: saves `job.stopReason`, interrupts the session, and the job fails with `reason` as its error. The first reason wins. |
@@ -402,11 +403,19 @@ records without the fields.
 | `stopReason` | string or null | `ctx.abort(reason)` |
 | `worktree` | `{ path, branch, base }` or null | `--isolate` |
 | `verify` | `{ cmd, passed, attempts, output }` or null | `--verify` |
-| `inbox` | list | questions waiting for `answer` |
+| `inbox` | list | questions waiting for `answer` (`lib/inbox.mjs`: `{ id, kind: "question"\|"form", title, fields }` or `{ id, kind: "permission", action, resources, save, message }`) |
 | `parentJobId` | string or null | `followup`, `fanout`, `best-of`, escalation |
 | `recipe` | string or null | `--recipe` |
 | `files` | list of paths | `--file` |
 | `routing` | `{ profile, source, from?, root?, escalation?, chain? }` or absent; `chain: { attempts, usage }` on the last attempt of an escalated task | `lib/model-routing.mjs` (task, review, `--escalate`) |
+
+A job paused on such an item has status `waiting-input` (an active status);
+`result`, `wait-and-result` and `printJobReport` exit with `EXIT.WAITING` (5)
+for it. Only detached task runs without `--unattended` relay input
+(`lib/job-hooks/interactive.mjs`). `lib/inbox-state.mjs` `saveInbox` checks and
+writes the inbox under the state lock and keeps the last answered item IDs in
+`answeredInput`, so a stale poll cannot bring an answered item back. `cancel`
+and the end of a run clear `inbox`.
 
 `status --json` (`toJobView`) has a fixed key list that a test checks. Adding a
 key there is a schema change: bump `STATUS_SCHEMA_VERSION` in
@@ -442,6 +451,8 @@ Flags (exact names):
 | `--all` | boolean | every job or workspace, not only this session's |
 | `--status` | job status | filter jobs by status |
 | `--limit` | count | how many jobs to list |
+| `--no-questions` | boolean | `task`: keep the question tool denied in a background run |
+| `--unattended` | boolean | `task`: relay nothing; questions denied, a permission request fails the job |
 
 `--model` also accepts a profile name (`configuredModel` resolves it).
 

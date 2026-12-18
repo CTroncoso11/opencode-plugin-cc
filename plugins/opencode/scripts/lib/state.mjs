@@ -13,7 +13,7 @@ import { withFileLock } from "./file-lock.mjs";
 const MAX_JOBS = 50;
 // "starting", "investigating" and "finalizing" are phases that older records
 // stored as statuses; they still mean the job has not finished.
-export const ACTIVE_STATUSES = new Set(["pending", "queued", "running", "starting", "investigating", "finalizing"]);
+export const ACTIVE_STATUSES = new Set(["pending", "queued", "running", "waiting-input", "starting", "investigating", "finalizing"]);
 
 /**
  * Fields every new job record starts with, besides id, type, status,

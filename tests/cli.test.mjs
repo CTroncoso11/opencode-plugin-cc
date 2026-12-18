@@ -14,7 +14,7 @@ const TRICKY_PROMPT = [
 const JOB_VIEW_KEYS = [
   "id", "type", "title", "parentJobId", "status", "phase", "agent", "model", "workspace", "opencodeSessionId", "claudeSessionId",
   "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage",
-  "logFile", "progressPreview", "breadcrumb", "progress", "backgroundJobs",
+  "logFile", "progressPreview", "breadcrumb", "progress", "backgroundJobs", "inbox",
 ];
 
 function sessionCalls(calls, suffix) {

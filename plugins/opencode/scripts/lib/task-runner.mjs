@@ -43,6 +43,7 @@ export async function runTask(workspace, jobId, request) {
       report("investigating", "Sending task to OpenCode...");
       log(`Agent: ${request.agentName}, Model: ${request.model ?? "agent default"}, Write: ${request.isWrite}, Prompt: ${ctx.prompt.length} chars`);
       const response = await client.sendPrompt(sessionId, ctx.prompt, {
+        ...ctx.promptOptions,
         agent: request.agentName,
         model: request.model ?? undefined,
         readOnly: !request.isWrite,

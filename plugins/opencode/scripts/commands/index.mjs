@@ -24,6 +24,7 @@ export const COMMANDS = {
   doctor: await import("./doctor.mjs"),
   config: await import("./config.mjs"),
   // v3 commands (alphabetical)
+  answer: await import("./answer.mjs"),
   apply: await import("./apply.mjs"),
   cost: await import("./cost.mjs"),
   discard: await import("./discard.mjs"),

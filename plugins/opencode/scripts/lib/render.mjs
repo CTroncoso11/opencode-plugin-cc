@@ -3,6 +3,7 @@
 import { statusLabel } from "./job-control.mjs";
 import { describeBackgroundJobs, describeProgress, hasRunningBackgroundJobs } from "./progress.mjs";
 import { jobTitle } from "./job-filters.mjs";
+import { WAITING_STATUS, isWaitingForInput, waitingInputLines } from "./inbox.mjs";
 
 function backgroundJobLines(jobs) {
   return describeBackgroundJobs(jobs).map((line) => `  Background: ${line}`);
@@ -31,9 +32,10 @@ export function renderStatus(snapshot, { showWorkspace = false, emptyMessage = "
   if (snapshot.running.length > 0) {
     lines.push("## Running Jobs\n");
     for (const job of snapshot.running) {
-      const phase = job.breadcrumb || job.phase || "running";
+      const phase = job.status === WAITING_STATUS ? "waiting for input" : job.breadcrumb || job.phase || "running";
       lines.push(`- **${job.id}** (${job.type})${jobLabel(job, showWorkspace)} — ${phase} — ${job.elapsed ?? "just started"}${escalationNote(job)}`);
-      if (!job.breadcrumb && job.progressPreview) {
+      lines.push(...waitingInputLines(job));
+      if (job.status !== WAITING_STATUS && !job.breadcrumb && job.progressPreview) {
         lines.push(`  > ${job.progressPreview.split("\n").join("\n  > ")}`);
       }
       const progress = describeProgress(job.progress);
@@ -146,6 +148,7 @@ registerReportSection({
   id: "output",
   order: 200,
   render: (job, resultData) => {
+    if (isWaitingForInput(job)) return null;
     if (job.status === "failed" || job.status === "cancelled") {
       return ["### Error", "", job.errorMessage ?? "Unknown error"].join("\n");
     }

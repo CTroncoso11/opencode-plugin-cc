@@ -38,6 +38,7 @@ The prompt you receive has routing controls and task text.
 | `--recipe <name>` | Start from a saved recipe (`tests`, `bugfix`, `refactor`, `docs` or a configured one) | `--recipe <name>` |
 | `--file <path>` (may repeat) | Attach a file or folder of the target folder to the prompt | `--file "<path>"` for each |
 | `--notify` | Desktop notification when the job ends | `--notify` |
+| `--interactive` | The caller answers OpenCode's questions and permission requests | leave out `--unattended` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - Put each `--allow-path` glob in single quotes (`--allow-path 'src/*.ts'`), or the shell expands `*` into file names before the companion sees it. If a glob itself contains `'`, do not run anything; return `ERROR: <your agent name> cannot pass a glob that contains a single quote.`
@@ -59,15 +60,18 @@ trap 'rm -f "$f"' EXIT
 cat > "$f" <<'OPENCODE_TASK_EOF'
 <task text>
 OPENCODE_TASK_EOF
-sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --cwd "<target folder>" <options> --prompt-file "$f"
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --unattended --cwd "<target folder>" <options> --prompt-file "$f"
 )
 ```
+
+- With `--interactive` in the prompt, remove `--unattended` from the command; otherwise keep it.
 
 The first stderr line is `OpenCode task started: <task-id>`.
 
 - Exit 0: the job completed. Go to "Return".
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
 - Exit 2: the job is still running. The last stdout line is JSON with `task_id`. Keep the task ID and go to step 2.
+- Exit 5 and stdout starts with `## Job:` (only with `--interactive`): OpenCode waits for an answer. Go to "Return".
 - Any other exit code (3, 4, or 1 without a report): return `ERROR: OpenCode task failed to start: <the last stderr line>` and stop. Do not retry, and never add `--allow-secrets` or `--allow-protected` to get past an error.
 - No exit code (the call failed or timed out): if stderr shows `OpenCode task started: <task-id>`, go to step 2 with that ID. Otherwise return `ERROR: the OpenCode run command gave no result; check /opencode:status before you start it again.` and stop.
 
@@ -83,6 +87,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 5
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".
 - With `--escalate`, a failed attempt hands over to a new job that retries it with the next profile. `wait-and-result`, `result` and `cancel` follow that new job by themselves; keep using the first task ID. Forward the list only as `--escalate=<profiles>`, with `=`.
 - Exit 2, or the call timed out: the job is still running. Run the same call again with the same task ID.
+- Exit 5 and stdout starts with `## Job:` (only with `--interactive`): OpenCode waits for an answer (a question or a permission request). You cannot answer it. Go to "Return"; the caller answers with the `answer` command shown in the report and waits for the job itself.
 - Any other result (exit 3 or 4, or exit 1 without a report): return `ERROR: waiting for OpenCode task <task-id> failed: <the stderr line>` and stop.
 
 Run step 2 at most 25 times (about 4 hours with step 1, the default job timeout). If the job is still running after the 25th call, return these two lines and stop (the job keeps running in OpenCode):
