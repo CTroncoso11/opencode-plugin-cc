@@ -60,6 +60,22 @@ describe("git", () => {
     assert.equal(stagedAfter, staged, "the user's index is untouched");
   });
 
+  it("snapshotWorktree sees a same-size edit made in the second the index was written", async () => {
+    const git = (...args: string[]) => runCommand("git", args, { cwd: tmpDir });
+    const file = path.join(tmpDir, "same.txt");
+    const stamp = new Date("2024-01-01T00:00:00Z");
+    await git("config", "core.trustctime", "false");
+    fs.writeFileSync(file, "one\n");
+    fs.utimesSync(file, stamp, stamp);
+    await git("add", "same.txt");
+    await git("commit", "-q", "-m", "same");
+    fs.writeFileSync(file, "two\n");
+    fs.utimesSync(file, stamp, stamp);
+    fs.utimesSync(path.join(tmpDir, ".git", "index"), stamp, stamp);
+    const head = (await git("rev-parse", "HEAD^{tree}")).stdout.trim();
+    assert.notEqual(await snapshotWorktree(tmpDir), head);
+  });
+
   it("worktreeChanges is null without a snapshot", async () => {
     assert.equal(await worktreeChanges(tmpDir, null), null);
   });

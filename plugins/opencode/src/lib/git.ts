@@ -29,6 +29,17 @@ export interface PrivateIndexEnv extends Env {
 }
 
 /**
+ * Copy an index file with its modification time. Git trusts the cached file
+ * stats only for files older than the index file; a fresh copy time would
+ * hide an edit that kept the size within the same second (racy git).
+ */
+function copyIndex(from: string, to: string): void {
+  fs.copyFileSync(from, to);
+  const { atime, mtime } = fs.statSync(from);
+  fs.utimesSync(to, atime, mtime);
+}
+
+/**
  * Run `fn` with a private copy of the repository's index, so git commands
  * that write the index (add, write-tree) never touch the user's index or
  * take its lock. Null outside a git repository.
@@ -39,7 +50,7 @@ export async function withPrivateIndex<T>(cwd: string, fn: (env: PrivateIndexEnv
   const realIndex = path.resolve(cwd, indexPath);
   const privateIndex = path.join(os.tmpdir(), `opencode-companion-index-${crypto.randomUUID()}`);
   try {
-    if (fs.existsSync(realIndex)) fs.copyFileSync(realIndex, privateIndex);
+    if (fs.existsSync(realIndex)) copyIndex(realIndex, privateIndex);
     return await fn({ GIT_INDEX_FILE: privateIndex });
   } finally {
     fs.rmSync(privateIndex, { force: true });
