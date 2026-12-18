@@ -8,11 +8,25 @@ import path from "node:path";
 const MANIFEST = path.join(".claude-plugin", "plugin.json");
 const DIST = "dist";
 
-function findPluginRoot(start: string): string {
+/** The folder with the plugin manifest at or above `start`. */
+export function findPluginRoot(start: string): string {
   for (let dir = start; ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, MANIFEST))) return dir;
     if (path.dirname(dir) === dir) throw new Error(`No ${MANIFEST} at or above ${start}.`);
   }
+}
+
+/** Whether code in `dir` belongs to the bundle in `<root>/dist`. */
+export function isBundledAt(root: string, dir: string): boolean {
+  const relative = path.relative(path.join(root, DIST), dir);
+  return !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/** The file that runs `entry` for a plugin at `root`, from the bundle or from source. */
+export function entryScriptAt(root: string, bundled: boolean, entry: string): string {
+  return bundled
+    ? path.join(root, DIST, path.basename(entry))
+    : path.join(root, "src", entry.replace(/\.mjs$/, ".ts"));
 }
 
 let root: string | undefined;
@@ -25,8 +39,7 @@ export function pluginRoot(): string {
 
 /** Whether this code runs from the bundle in dist/. */
 export function isBundled(): boolean {
-  const relative = path.relative(path.join(pluginRoot(), DIST), import.meta.dirname);
-  return !relative.startsWith("..") && !path.isAbsolute(relative);
+  return isBundledAt(pluginRoot(), import.meta.dirname);
 }
 
 /**
@@ -35,9 +48,7 @@ export function isBundled(): boolean {
  * such as "opencode-companion.mjs" or "lib/orphan-launcher.mjs".
  */
 export function entryScript(entry: string): string {
-  return isBundled()
-    ? path.join(pluginRoot(), DIST, path.basename(entry))
-    : path.join(pluginRoot(), "src", entry.replace(/\.mjs$/, ".ts"));
+  return entryScriptAt(pluginRoot(), isBundled(), entry);
 }
 
 /**

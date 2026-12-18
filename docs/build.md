@@ -22,6 +22,7 @@ at runtime.
 | `tests/*.test.mjs` | Tests of the tooling: agents, CI, install and release files |
 | `tests/core/` | Unit tests of the Effect core (TypeScript, node:test and bun test) |
 | `tests/hardening/<area>/` | Hardening tests per area (for example `safety`: worktrees, path rules, secret scan), run by `npm test`; `npm run coverage` prints line, branch and function coverage of the sources and fails below 90 / 80 / 85 %; `npm run coverage:safety` does the same for the safety sources (97 / 90 / 90 %) |
+| `tests/hardening/platform/` | Platform tests: Windows paths with spaces and unicode, Node and Bun, bundle and source, the launcher, concurrent companions, crash and kill recovery. `fixtures/` holds the scripts that run as their own processes. |
 | `tsconfig.json` | Type checking of the plugin (Node types only) |
 | `scripts/tsconfig.json` | Type checking of the build tooling (Bun types) |
 | `eslint.config.mjs` | Lint rules that forbid `any` |
@@ -55,7 +56,6 @@ npm run typecheck   # tsc --noEmit for the plugin and for the build tooling
 npm run lint        # ESLint; fails on any `any`. Never run it with --fix.
 npm test            # build, then the node:test suite
 npm run test:bun    # build, then the same suite under bun test
-npm run coverage    # build, then the suite with line and branch coverage of plugins/opencode/src
 npm run check       # version check + typecheck + lint + build + test
 npm run coverage    # the suite on the sources (not the bundles), with a line and branch report
 npm run bench       # build, then the cold-start benchmark
