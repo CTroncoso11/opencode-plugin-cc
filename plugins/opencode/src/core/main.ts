@@ -115,6 +115,10 @@ export const CORE_COMMANDS = {
     const { syncRules, layer } = await import("./commands/sync-rules.ts");
     return runCommand("sync-rules", syncRules(argv), layer);
   },
+  costs: async (argv) => {
+    const { costs, layer } = await import("./commands/costs.ts");
+    return runCommand("costs", costs(argv), layer);
+  },
   answer: async (argv) => {
     const { answer, layer } = await import("./commands/answer.ts");
     return runCommand("answer", answer(argv), layer);

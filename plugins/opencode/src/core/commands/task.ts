@@ -10,6 +10,7 @@ import { isRecord, stringField } from "../../lib/json.ts";
 import { blockingWait, launchTask, startTaskWorker } from "../../lib/task-launch.ts";
 import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { createJobRecord } from "../../lib/tracked-jobs.ts";
+import { previewRun } from "../costs/preview-gate.ts";
 import { layer as approvalLayer, startApproval } from "../approval.ts";
 import { TaskOptions, type TaskFlags } from "../domain/flags.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
@@ -99,6 +100,8 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
     const startedAt = yield* Clock.currentTimeMillis;
     const input = yield* taskInput(argv);
     const { options, raw, positional, workspace } = input;
+    const previewed = yield* previewRun({ raw, positional, workspace });
+    if (previewed !== null) return previewed;
     const wait = yield* legacy(() => blockingWait(raw, startedAt));
     if (options.approve) {
       return yield* startApproval({ workspace, ref: String(raw["resume-job"]), options: raw, noteWords: positional, wait });

@@ -15,6 +15,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/ux.ts": () => import("./report-sections/ux.ts"),
   "job-hooks/claude-efficiency.ts": () => import("./job-hooks/claude-efficiency.ts"),
   "job-hooks/cost-limits.ts": () => import("./job-hooks/cost-limits.ts"),
+  "job-hooks/costs.ts": () => import("./job-hooks/costs.ts"),
   "job-hooks/flows-verify.ts": () => import("./job-hooks/flows-verify.ts"),
   "job-hooks/interactive.ts": () => import("./job-hooks/interactive.ts"),
   "job-hooks/model-routing.ts": () => import("./job-hooks/model-routing.ts"),
