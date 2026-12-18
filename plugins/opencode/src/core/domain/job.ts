@@ -57,7 +57,14 @@ export const JobRequest = Loose({
 });
 export type JobRequest = typeof JobRequest.Type;
 
-export const PlanApproval = Loose({ status: Schema.String, approvedBy: Schema.optional(Schema.NullOr(Schema.String)) });
+/** The approval state of a --plan-first job: planning, pending, approved or superseded. */
+export const PlanApproval = Loose({
+  status: Schema.String,
+  approvedBy: Schema.optional(Schema.NullOr(Schema.String)),
+  approvedAt: Text,
+  supersededBy: Text,
+});
+export type PlanApproval = typeof PlanApproval.Type;
 export const EditRules = Loose({
   allow: Schema.optional(Schema.Array(Schema.String)),
   allowProtected: Schema.optional(Schema.Boolean),

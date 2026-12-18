@@ -25,12 +25,15 @@ Migrated so far (`src/lib/`): `args`, `auto-heal`, `claude-session`, `cli`,
 `job-filters`, `job-hooks`, `jobs`, `json`, `opencode-server`,
 `orphan-launcher`, `plugin-paths`, `process`, `progress-text`, `render`,
 `run-signal`, `state`, `task-launch`, `task-options`, `task-runner` (loads
-`src/core/task-runner.ts` on its first run), `tracked-jobs`, `workspace`.
+`src/core/task-runner.ts` on its first run), `tracked-jobs`, `verify`,
+`plan-first`, `workspace`; the packs `job-hooks/flows-verify` (its verify loop
+loads `src/core/verify.ts` once a task run has finished) and
+`report-sections/flows-verify`.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), the
-subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`
-and `cancel`, and the entry points `src/opencode-companion.ts` and
+subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`,
+`cancel` and `approve` (plan approval in `src/core/approval.ts`), and the entry points `src/opencode-companion.ts` and
 `src/session-lifecycle-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
 not migrated yet: `legacyPromise` passes the command's interruption on as a
 run signal (`src/lib/run-signal.ts`), so a task run started deep inside

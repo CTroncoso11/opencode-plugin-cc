@@ -35,6 +35,10 @@ const COMMANDS = {
     const { cancel, layer } = await import("./commands/cancel.ts");
     return runCommand("cancel", cancel(argv), layer);
   },
+  approve: async (argv) => {
+    const { approve, layer } = await import("./commands/approve.ts");
+    return runCommand("approve", approve(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof COMMANDS;

@@ -1,20 +1,22 @@
 import { Clock, Effect, Layer } from "effect";
 import { escalationChain, routeModel } from "../../../scripts/lib/model-routing.mjs";
 import { taskIsolation } from "../../../scripts/lib/isolation.mjs";
-import { startApproval } from "../../../scripts/lib/plan-first.mjs";
 import { readPrompt } from "../../lib/args.ts";
 import { connectChecked, requireJob } from "../../lib/cli.ts";
 import { getConfig } from "../../lib/config.ts";
-import { EXIT, type ExitCode } from "../../lib/errors.ts";
+import type { ExitCode } from "../../lib/errors.ts";
 import { isActiveJob, latestTaskSession, workspaceJobs } from "../../lib/job-control.ts";
 import { isRecord, stringField } from "../../lib/json.ts";
 import { blockingWait, launchTask } from "../../lib/task-launch.ts";
 import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { createJobRecord } from "../../lib/tracked-jobs.ts";
+import { layer as approvalLayer, startApproval } from "../approval.ts";
 import { TaskOptions, type TaskFlags } from "../domain/flags.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
+import type { Settings } from "../services/Settings.ts";
+import type { StateStore } from "../services/StateStore.ts";
 
 /**
  * The OpenCode session of an earlier task, for --resume-job. Unlike
@@ -44,15 +46,14 @@ const resumeSessionOf = (options: TaskFlags, workspace: string) =>
     return latestTaskSession(workspaceJobs(workspace), claudeSessionId)?.opencodeSessionId ?? null;
   });
 
-export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, CompanionConfig> =>
+export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, CompanionConfig | StateStore | Settings> =>
   Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
     yield* loadPacks;
     const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, TaskOptions, TASK_SCHEMA, "task");
     const wait = yield* legacy(() => blockingWait(raw, startedAt));
     if (options.approve) {
-      const code: unknown = yield* legacyPromise((): Promise<unknown> => startApproval(workspace, String(raw["resume-job"]), raw, positional, { wait }));
-      return Object.values(EXIT).find((exit) => exit === code) ?? EXIT.FAILED;
+      return yield* startApproval({ workspace, ref: String(raw["resume-job"]), options: raw, noteWords: positional, wait });
     }
 
     const taskText = yield* legacy(() => readPrompt(raw, positional));
@@ -86,4 +87,4 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
     return yield* legacyPromise(() => launchTask(workspace, job, { background: options.background === true, wait }));
   });
 
-export const layer = Layer.mergeAll(CompanionConfigLive);
+export const layer = Layer.mergeAll(CompanionConfigLive, approvalLayer);
