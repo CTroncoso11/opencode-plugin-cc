@@ -31,11 +31,11 @@ describe("workspaceDirectory", () => {
   it("resolves a relative --cwd against the process folder", (t) => {
     const previous = process.cwd();
     t.after(() => process.chdir(previous));
-    const parent = fs.realpathSync(trickyDir(t, "ws"));
+    const parent = fs.realpathSync.native(trickyDir(t, "ws"));
     process.chdir(parent);
     fs.mkdirSync(path.join(parent, "sub dir"));
-    assert.equal(fs.realpathSync(workspaceDirectory("sub dir")), path.join(parent, "sub dir"));
-    assert.equal(fs.realpathSync(workspaceDirectory(undefined)), parent);
+    assert.equal(workspaceDirectory("sub dir"), path.join(parent, "sub dir"));
+    assert.equal(workspaceDirectory(undefined), parent);
   });
 
   it("accepts a symlink or junction to a folder", (t) => {
@@ -49,7 +49,7 @@ describe("workspaceDirectory", () => {
       t.skip("links cannot be created here");
       return;
     }
-    assert.equal(fs.realpathSync(workspaceDirectory(link)), fs.realpathSync(target));
+    assert.equal(workspaceDirectory(link), fs.realpathSync.native(target));
   });
 
   it("keys the state of a folder by its real path, so a link or short path finds the same state", (t) => {
@@ -69,7 +69,7 @@ describe("workspaceDirectory", () => {
 
   it("uses the folder itself outside a git repository", async (t) => {
     const dir = trickyDir(t, "ws");
-    assert.equal(await resolveWorkspace(dir), path.resolve(dir));
+    assert.equal(await resolveWorkspace(dir), fs.realpathSync.native(dir));
   });
 });
 

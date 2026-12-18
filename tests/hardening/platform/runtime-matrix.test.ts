@@ -67,7 +67,7 @@ describe("the companion across runtimes and builds", { skip, concurrency: 4 }, (
       assert.equal(done.exitCode, 0, done.stderr);
       assert.match(done.stdout, /Final V2 output/);
       const status = parseObject((await run(["status", "--json", "--cwd", repo])).stdout);
-      assert.equal(fs.realpathSync(stringOf(status["workspaceRoot"]) ?? ""), repo);
+      assert.equal(stringOf(status["workspaceRoot"]), fs.realpathSync.native(repo));
       assert.deepEqual(records(status["recent"]).map((job) => job["status"]), ["completed"]);
     });
   }
