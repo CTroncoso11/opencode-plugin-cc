@@ -1,7 +1,7 @@
 // Plumbing shared by the companion subcommands.
 
 import { WAITING_STATUS } from "../../scripts/lib/inbox.mjs";
-import { formatJobReport } from "../../scripts/lib/report-summary.mjs";
+import { formatJobReport } from "./report-summary.ts";
 import { commandSchema, parseArgs, workspaceOption, type OptionSchema, type ParsedOptions } from "./args.ts";
 import { commandName, setCommandName } from "./command-name.ts";
 import { CompanionError, EXIT, oneLine, type ExitCode } from "./errors.ts";
@@ -55,7 +55,7 @@ export function printJobReport(workspace: string, jobId: string): ExitCode {
   const job = findJob(workspace, jobId);
   if (!job) throw new CompanionError(`Job ${jobId} is no longer in ${workspace}.`, EXIT.NOT_FOUND);
   const data = readJson(jobDataPath(workspace, jobId));
-  console.log(formatJobReport(workspace, enrichJob({ ...job, id: jobId }, workspace), isRecord(data) ? data : undefined, currentOptions));
+  console.log(formatJobReport(workspace, enrichJob(job, workspace), isRecord(data) ? data : undefined, currentOptions));
   const status = stringField(job, "status");
   if (status === "completed") return EXIT.OK;
   if (status === WAITING_STATUS) {

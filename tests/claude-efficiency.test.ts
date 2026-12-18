@@ -6,20 +6,28 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, it, test } from "node:test";
 import { cli, serveV2 } from "./v2-fixture.mjs";
-import { excerpt, renderSummary, reportMode } from "../plugins/opencode/scripts/lib/report-summary.mjs";
-import { isProcessAlive, spawnOrphan } from "../plugins/opencode/scripts/lib/process.mjs";
-import { registerReportSection, unregisterReportSection } from "../plugins/opencode/scripts/lib/render.mjs";
+import { field, jsonField } from "./support.ts";
+import type { ReportJob } from "../plugins/opencode/src/core/domain/report.ts";
+import { excerpt, renderSummary, reportMode } from "../plugins/opencode/src/lib/report-summary.ts";
+import { isProcessAlive, spawnOrphan } from "../plugins/opencode/src/lib/process.ts";
+import { registerReportSection, unregisterReportSection } from "../plugins/opencode/src/lib/render.ts";
 
 const LONG_OUTPUT = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");
-const fullReportPath = (stdout) => stdout.match(/- \*\*Full Report\*\*: (.+)/)?.[1];
+const fullReportPath = (stdout: string): string | undefined => /- \*\*Full Report\*\*: (.+)/.exec(stdout)?.[1];
+const lastLine = (stdout: string): string => stdout.trim().split("\n").pop() ?? "";
+/** The first capture of `pattern` in `text`; fails the test when it does not match. */
+const captured = (text: string, pattern: RegExp): string => {
+  const value = pattern.exec(text)?.[1];
+  assert.ok(value, text);
+  return value;
+};
 
 test("run starts a tracked task, blocks until it ends and prints the report", async (t) => {
   const { baseUrl } = await serveV2(t);
   const run = cli(t, baseUrl);
   const done = await run("run", "Reply with the final output");
   assert.equal(done.exitCode, 0, done.stderr);
-  const id = done.stderr.match(/OpenCode task started: (task-\S+)/)?.[1];
-  assert.ok(id, done.stderr);
+  const id = captured(done.stderr, /OpenCode task started: (task-\S+)/);
   assert.match(done.stdout, new RegExp(`^## Job: ${id}`));
   assert.match(done.stdout, /- \*\*Status\*\*: completed/);
   assert.match(done.stdout, /Final V2 output/);
@@ -34,11 +42,12 @@ test("run returns exit 2 with the task ID when --max-wait passes, and the job ke
   const run = cli(t, baseUrl);
   const started = await run("run", "--max-wait", "1", "Slow task");
   assert.equal(started.exitCode, 2, started.stderr);
-  const running = JSON.parse(started.stdout.trim().split("\n").pop());
-  assert.equal(running.status, "running");
-  assert.match(running.task_id, /^task-/);
+  const line = lastLine(started.stdout);
+  assert.equal(jsonField(line, "status"), "running");
+  const taskId = jsonField(line, "task_id");
+  assert.ok(typeof taskId === "string" && /^task-/.test(taskId), line);
 
-  const waited = await run("wait-and-result", running.task_id, "--max-wait", "30");
+  const waited = await run("wait-and-result", taskId, "--max-wait", "30");
   assert.equal(waited.exitCode, 0, waited.stderr);
   assert.match(waited.stdout, /- \*\*Status\*\*: completed/);
 });
@@ -74,7 +83,7 @@ test("--summary writes the full report to a file and prints a short summary with
   assert.match(full, /^## Job: task-/);
   assert.match(full, /line 40/);
 
-  const id = summary.stdout.match(/^## Job: (\S+)/)[1];
+  const id = captured(summary.stdout, /^## Job: (\S+)/);
   const again = await run("result", id);
   assert.ok(fullReportPath(again.stdout), "result keeps the mode the task was started with");
   const result = await run("result", id, "--full");
@@ -87,7 +96,7 @@ test("a task started with --summary keeps it in later wait-and-result calls", as
   const run = cli(t, baseUrl);
   const started = await run("task", "--background", "--summary", "Print forty lines");
   assert.equal(started.exitCode, 0, started.stderr);
-  const id = started.stdout.match(/task-\S+/)[0];
+  const id = captured(started.stdout, /(task-\S+)/);
   const waited = await run("wait-and-result", id, "--max-wait", "30");
   assert.equal(waited.exitCode, 0, waited.stderr);
   assert.ok(fullReportPath(waited.stdout), waited.stdout);
@@ -103,20 +112,21 @@ test("the run worker is not in the caller's process tree and survives a tree kil
   const caller = spawn(process.execPath, [script, "run", "Slow task"], { cwd: run.dataDir, env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
   t.after(() => caller.kill());
   let stderr = "";
-  const id = await new Promise((resolve, reject) => {
-    caller.stderr.on("data", (chunk) => {
-      stderr += chunk;
+  const id = await new Promise<string>((resolve, reject) => {
+    caller.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
       const found = /OpenCode task started: (task-\S+)/.exec(stderr);
-      if (found) resolve(found[1]);
+      if (found?.[1]) resolve(found[1]);
     });
     caller.once("exit", () => reject(new Error(`run exited early: ${stderr}`)));
   });
 
-  const workerPid = () => {
+  const workerPid = (): number | null => {
     const stateDir = path.join(run.dataDir, "state");
     for (const dir of fs.readdirSync(stateDir)) {
-      const job = JSON.parse(fs.readFileSync(path.join(stateDir, dir, "state.json"), "utf8")).jobs?.find((j) => j.id === id);
-      if (job?.pid) return job.pid;
+      const jobs: unknown = jsonField(fs.readFileSync(path.join(stateDir, dir, "state.json"), "utf8"), "jobs");
+      const pid = Array.isArray(jobs) ? field(jobs.find((job: unknown) => field(job, "id") === id), "pid") : undefined;
+      if (typeof pid === "number") return pid;
     }
     return null;
   };
@@ -133,7 +143,10 @@ test("the run worker is not in the caller's process tree and survives a tree kil
     assert.notEqual(Number(parent), caller.pid);
     caller.kill("SIGKILL");
   }
-  await new Promise((resolve) => (caller.exitCode !== null ? resolve() : caller.once("exit", resolve)));
+  await new Promise<void>((resolve) => {
+    if (caller.exitCode !== null) resolve();
+    else caller.once("exit", () => resolve());
+  });
   assert.ok(isProcessAlive(pid), "the worker keeps running");
 
   const waited = await run("wait-and-result", id, "--max-wait", "30");
@@ -155,7 +168,7 @@ test("the reportMode setting selects summary reports, and --full overrides it", 
   const done = await run("task", "Print forty lines");
   assert.equal(done.exitCode, 0, done.stderr);
   assert.ok(fullReportPath(done.stdout), done.stdout);
-  const id = done.stdout.match(/^## Job: (\S+)/)[1];
+  const id = captured(done.stdout, /^## Job: (\S+)/);
 
   const full = await run("result", id, "--full");
   assert.match(full.stdout, /line 40/);
@@ -189,11 +202,11 @@ describe("summary rendering", () => {
   });
 
   it("shows only the header, the section summaries and the output excerpt", (t) => {
-    registerReportSection({ id: "test-extra", order: 250, render: () => "long", summary: (job) => `- **Usage**: ${job.usage.costUSD}` });
+    registerReportSection({ id: "test-extra", order: 250, render: () => "long", summary: (job) => `- **Usage**: ${job.usage?.costUSD}` });
     t.after(() => unregisterReportSection("test-extra"));
-    const job = {
+    const job: ReportJob = {
       id: "task-1", type: "task", status: "failed", errorMessage: "budget exceeded", stopReason: "budget",
-      usage: { tokens: { input: 1, output: 2 }, costUSD: 0.5, steps: 2 },
+      usage: { tokens: { input: 1, output: 2, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, costUSD: 0.5, steps: 2, cacheHitRatio: null },
     };
     const text = renderSummary(job, undefined, "C:\\data\\task-1.report.md");
     assert.match(text, /^## Job: task-1/);

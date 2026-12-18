@@ -8,7 +8,7 @@ import type { FilesChanged, JobRecord } from "./job.ts";
 /** A job as the renderers see it: the stored record plus the display values. */
 export interface ReportJob extends JobRecord, Enrichment {
   readonly breadcrumb?: string;
-  readonly result?: string;
+  readonly result?: string | null | undefined;
 }
 
 /** The job's data file (jobs/<id>.json): what the run returned. */

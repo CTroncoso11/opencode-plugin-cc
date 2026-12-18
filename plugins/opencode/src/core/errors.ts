@@ -109,6 +109,20 @@ export function fromLegacy(error: unknown): CompanionFailure {
   }
 }
 
+/**
+ * The error JavaScript expects from a program that failed: what JavaScript
+ * threw, else a CompanionError with the failure's exit code.
+ */
+export function legacyErrorOf(cause: Cause.Cause<CompanionFailure>): Error {
+  const failure = Cause.findErrorOption(cause);
+  if (Option.isSome(failure)) {
+    const original: unknown = failure.value.cause;
+    return original instanceof Error ? original : new CompanionError(failure.value.message, exitCodeOf(failure.value));
+  }
+  const defect = Cause.squash(cause);
+  return defect instanceof Error ? defect : new Error(messageOf(defect));
+}
+
 export interface Outcome {
   readonly exitCode: ExitCode;
   /** One line for stderr; undefined when the command already reported. */

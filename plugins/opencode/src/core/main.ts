@@ -31,6 +31,18 @@ const COMMANDS = {
     const { taskResumeCandidate, layer } = await import("./commands/task-resume-candidate.ts");
     return runCommand("task-resume-candidate", taskResumeCandidate(argv), layer);
   },
+  run: async (argv) => {
+    const { run, layer } = await import("./commands/run.ts");
+    return runCommand(entryCommandName(), run(argv), layer);
+  },
+  result: async (argv) => {
+    const { result, layer } = await import("./commands/result.ts");
+    return runCommand("result", result(argv), layer);
+  },
+  "wait-and-result": async (argv) => {
+    const { waitAndResult, layer } = await import("./commands/wait-and-result.ts");
+    return runCommand("wait-and-result", waitAndResult(argv), layer);
+  },
   cancel: async (argv) => {
     const { cancel, layer } = await import("./commands/cancel.ts");
     return runCommand("cancel", cancel(argv), layer);

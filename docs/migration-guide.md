@@ -19,18 +19,21 @@ imported `effect`, every one of them would load Effect: about 400 ms per
 process from source, and a bigger bundle. `import type` is erased, so it is
 free.
 
-Migrated so far (`src/lib/`): `args`, `auto-heal`, `claude-session`, `cli`,
-`command-name`, `commands` (the subcommand registry), `config`, `errors`,
-`extensions` (the pack list), `file-lock`, `fs`, `hook-input`, `job-control`,
-`job-filters`, `job-hooks`, `jobs`, `json`, `opencode-server`,
-`orphan-launcher`, `plugin-paths`, `process`, `progress-text`, `render`,
+Migrated so far (`src/lib/`): `args`, `auto-heal`, `change-output`,
+`claude-session`, `cli`, `command-name`, `commands` (the subcommand registry),
+`config`, `errors`, `extensions` (the pack list), `file-lock`, `fs`,
+`hook-input`, `job-control`, `job-filters`, `job-hooks`,
+`job-hooks/claude-efficiency`, `job-wait` (loads `src/core/job-wait.ts` on
+its first wait), `jobs`, `json`, `opencode-server`, `orphan-launcher`,
+`plugin-paths`, `process`, `progress-text`, `render`, `report-summary`,
 `run-signal`, `state`, `task-launch`, `task-options`, `task-runner` (loads
 `src/core/task-runner.ts` on its first run), `tracked-jobs`, `workspace`.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
-(`src/core/job-cancel.ts`, with promise wrappers for JavaScript), the
-subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`
-and `cancel`, and the entry points `src/opencode-companion.ts` and
+(`src/core/job-cancel.ts`, with promise wrappers for JavaScript), job waits
+(`src/core/job-wait.ts`: the poller, `runJobs` and `awaitJobReport` on
+`Schedule`), the subcommands `setup`, `status`, `task`, `run`, `task-worker`,
+`task-resume-candidate`, `cancel`, `result` and `wait-and-result`, and the entry points `src/opencode-companion.ts` and
 `src/session-lifecycle-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
 not migrated yet: `legacyPromise` passes the command's interruption on as a
 run signal (`src/lib/run-signal.ts`), so a task run started deep inside
