@@ -1,3 +1,4 @@
+import { previewRun } from "../costs/preview-gate.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
@@ -166,6 +167,8 @@ export const fanout = (argv: ReadonlyArray<string>) =>
         message: `Unknown action "${first}". Pass tasks with --task, --tasks-file or --prompt-file, or use apply, discard or diff <fanout-id>.`,
       });
     }
+    const previewed = yield* previewRun({ command: "fanout", raw, positional, workspace });
+    if (previewed !== null) return previewed;
     return yield* startParent(workspace, "fanout", yield* fanoutPlan(input, yield* legacy(() => readTasks(raw))));
   });
 
