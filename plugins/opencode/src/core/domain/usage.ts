@@ -9,6 +9,18 @@ export const TokenTotals = Schema.Struct({
 });
 export type TokenTotals = typeof TokenTotals.Type;
 
+const Count = Schema.optional(Schema.NullOr(Schema.Number));
+
+/** Token counts as the server reports them (`cache.read`) or as the companion stores them (`cacheRead`). */
+export const TokenCounts = Schema.Struct({
+  input: Count,
+  output: Count,
+  reasoning: Count,
+  cacheRead: Count,
+  cacheWrite: Count,
+  cache: Schema.optional(Schema.NullOr(Schema.Struct({ read: Count, write: Count }))),
+});
+
 /** Tokens, cost and steps of one run (`job.usage`, `usageForSession`). */
 export const Usage = Schema.Struct({
   tokens: TokenTotals,

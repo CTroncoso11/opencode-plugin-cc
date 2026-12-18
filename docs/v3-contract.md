@@ -209,7 +209,11 @@ CLI (`config` subcommand): `--set <key>=<value>`, `--unset <key>`,
 `settings` (merged) and `overrides: { global, workspace }`. The text output
 lists the stored values of each scope.
 
-## lib/audit.mjs and lib/cost.mjs
+## Audit log and cost (src/lib/audit.ts, src/lib/cost.ts)
+
+JavaScript imports them through the shims `scripts/lib/audit.mjs`
+(`appendAudit`, `readAudit`, `recordAudit`, `startOfDay`) and
+`scripts/lib/cost.mjs` (`sessionUsage`).
 
 - `recordAudit(workspace, jobId)` appends a finished job to
   `<state root>/audit.jsonl` once (the job gets `auditedAt`); it never throws.
@@ -226,26 +230,34 @@ lists the stored values of each scope.
   tests set it low.
 - `readAudit({ workspace?, sinceMs?, untilMs? })` reads one workspace's log, or
   every workspace's without `workspace`; `spentSince(ms)` sums `costUSD` of all
-  workspaces; `startOfDay()` is local midnight.
+  workspaces with `totalCostUSD`, which the `cost` report also uses;
+  `startOfDay()` is local midnight. The `AuditLog` service reads the same lines
+  as `AuditSpend` (a field of the wrong type is left out, the line is kept).
 - `sessionUsage(client, sessionID, sinceMs, model, messages?)` is
   `usageForSession` (or `sumUsage(messages)` when the messages were already
   read) plus `cacheSavingsUSD` (null when prices are unknown); `recordOutcome`
   uses it.
-- `formatUSD`, `formatCount`, `modelPrice`, `serverSpend` (per-day
-  `client.sessionStats`), `serverSpendByProject`, `workspaceProjects`
-  (`client.listProjects`).
+- `src/lib/cost.ts`: `formatUSD`, `formatCount`, `modelPrice`, `totalTokens`,
+  `summarizeAudit`.
+- `src/core/spend.ts` returns Effects that fail with `OpenCodeError`:
+  `serverSpend` (per-day `client.sessionStats`), `serverSpendByProject`,
+  `workspaceProjects` (`client.listProjects`). At most `STATS_CONCURRENCY` (6)
+  requests run at once. Responses are decoded leniently: a field of the wrong
+  type counts as missing, a model that is not a model reference is `unknown`,
+  and only a response that is not an object (a list for projects) fails.
 - `lib/session-diff.mjs`: `jobChanges({ directory, before, client, sessionId,
   sinceMs, messages? })` returns `{ files, stat, lines, source }` (`source` is `git`,
   `session` or `tools`); `job.filesChanged` has this shape.
-- `lib/limits.mjs`: `parseDuration`, `resolveLimits(flags, config)`,
-  `measureChanges` (= `jobChanges`), `limitBreaches`, `dailyBudget(workspace)`
-  (`{ dailyUSD, spentUSD, reason }`; task, review and the stop gate check it).
+- `src/lib/limits.ts` (shim `scripts/lib/limits.mjs` exports `dailyBudget`):
+  `parseDuration`, `resolveLimits(flags, config)`, `limitBreaches`,
+  `dailyBudget(workspace)` (`{ dailyUSD, spentUSD, reason }`; task, review and
+  the stop gate check it). Measure changes with `jobChanges` directly.
   Watchdog stop reasons start with `budget:`, `size:` or `timeout:`
   (`watchdogStopKind` and `statusLabel` in lib/job-control.mjs); limits passed
   after the last check are saved as `job.limitWarnings`. `limits.timeoutMs` and
   `--timeout` are at most `MAX_TIMEOUT_MS` (24 days, lib/config.mjs).
 
-## lib/usage.mjs
+## Usage (src/lib/usage.ts, shim scripts/lib/usage.mjs)
 
 - `usageForSession(client, sessionID, sinceMs = 0)` returns
 

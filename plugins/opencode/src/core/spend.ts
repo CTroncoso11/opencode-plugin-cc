@@ -1,11 +1,13 @@
 // Spend from the OpenCode server's session statistics: per day, model and project.
 
 import path from "node:path";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { byCost, totalTokens } from "../lib/cost.ts";
 import { messageOf } from "../lib/errors.ts";
 import type { DayRange } from "../lib/local-day.ts";
 import { formatModel } from "../lib/opencode-server.ts";
+import { lenientDecoder } from "./domain/decode.ts";
+import { TokenCounts } from "./domain/usage.ts";
 import { OpenCodeError } from "./errors.ts";
 
 /** Statistics requests in flight at once. */
@@ -27,28 +29,17 @@ export interface SpendClient {
 
 const Count = Schema.optional(Schema.NullOr(Schema.Number));
 const Text = Schema.optional(Schema.NullOr(Schema.String));
-const Tokens = Schema.optional(Schema.NullOr(Schema.Struct({
-  input: Count,
-  output: Count,
-  reasoning: Count,
-  cacheRead: Count,
-  cacheWrite: Count,
-  cache: Schema.optional(Schema.NullOr(Schema.Struct({ read: Count, write: Count }))),
-})));
-const SessionStats = Schema.Struct({
-  sessions: Count,
+const Tokens = Schema.optional(Schema.NullOr(TokenCounts));
+const List = Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown)));
+const ModelUsage = Schema.Struct({
+  model: Schema.optional(Schema.NullOr(Schema.Struct({ providerID: Text, id: Text, variant: Text }))),
   steps: Count,
   cost: Count,
   tokens: Tokens,
-  models: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({
-    model: Schema.optional(Schema.NullOr(Schema.Struct({ providerID: Text, id: Text, variant: Text }))),
-    steps: Count,
-    cost: Count,
-    tokens: Tokens,
-  })))),
 });
+const SessionStats = Schema.Struct({ sessions: Count, steps: Count, cost: Count, tokens: Tokens, models: List });
 type SessionStats = typeof SessionStats.Type;
-const Projects = Schema.Array(Schema.Struct({ id: Text, canonical: Text }));
+const Project = Schema.Struct({ id: Text, canonical: Text });
 
 /** Spend of one day or one project. */
 export interface ServerGroup {
@@ -80,16 +71,26 @@ export const NO_SERVER_SPEND: ServerSpend = { costUSD: 0, sessions: 0, steps: 0,
 
 const toOpenCodeError = (cause: unknown) => new OpenCodeError({ message: messageOf(cause), cause });
 
-const fetched = <A, E>(run: () => Promise<unknown>, decode: (raw: unknown) => Effect.Effect<A, E>): Effect.Effect<A, OpenCodeError> =>
-  Effect.tryPromise({ try: run, catch: toOpenCodeError }).pipe(Effect.flatMap((raw) => Effect.mapError(decode(raw), toOpenCodeError)));
+const decodeModelUsage = lenientDecoder(ModelUsage.fields);
+const decodeStats = lenientDecoder(SessionStats.fields);
+const decodeProject = lenientDecoder(Project.fields);
+const decodeList = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 
-const decodeStats = Schema.decodeUnknownEffect(SessionStats);
-const decodeProjects = Schema.decodeUnknownEffect(Projects);
+/** A response decoded leniently: fields of the wrong type are left out; a response of the wrong shape fails. */
+const fetched = <A>(what: string, run: () => Promise<unknown>, decode: (raw: unknown) => Option.Option<A>): Effect.Effect<A, OpenCodeError> =>
+  Effect.tryPromise({ try: run, catch: toOpenCodeError }).pipe(Effect.flatMap((raw) => Option.match(decode(raw), {
+    onNone: () => Effect.fail(new OpenCodeError({ message: `the OpenCode server sent ${what} of an unexpected shape` })),
+    onSome: Effect.succeed,
+  })));
 
-const projectsOf = (client: SpendClient) => fetched(() => client.listProjects(), decodeProjects);
+const decodeAll = <A>(decode: (raw: unknown) => Option.Option<A>) => (list: ReadonlyArray<unknown> | null | undefined): A[] =>
+  (list ?? []).flatMap((item) => Option.toArray(decode(item)));
+
+const projectsOf = (client: SpendClient) =>
+  fetched("projects", () => client.listProjects(), (raw) => Option.map(decodeList(raw), decodeAll(decodeProject)));
 
 const statsOf = (client: SpendClient, from: number, to: number, project: string | undefined, timezone: string | undefined) =>
-  fetched(() => client.sessionStats({ from, to, tools: "none", ...(project ? { project } : {}), ...(timezone ? { timezone } : {}) }), decodeStats);
+  fetched("session statistics", () => client.sessionStats({ from, to, tools: "none", ...(project ? { project } : {}), ...(timezone ? { timezone } : {}) }), decodeStats);
 
 function groupOf(key: string, info: SessionStats): ServerGroup {
   return { key, costUSD: info.cost ?? 0, sessions: info.sessions ?? 0, steps: info.steps ?? 0, tokens: totalTokens(info.tokens) };
@@ -145,7 +146,7 @@ export const serverSpend = (client: SpendClient, { days, projects = null, timezo
       for (const info of dayStats) {
         const add = groupOf(day.date, info);
         total = { key: day.date, costUSD: total.costUSD + add.costUSD, sessions: total.sessions + add.sessions, steps: total.steps + add.steps, tokens: total.tokens + add.tokens };
-        for (const usage of info.models ?? []) {
+        for (const usage of decodeAll(decodeModelUsage)(info.models)) {
           const key = formatModel(usage.model) ?? "unknown";
           const group = models.get(key) ?? { key, costUSD: 0, steps: 0, tokens: 0 };
           models.set(key, { key, costUSD: group.costUSD + (usage.cost ?? 0), steps: group.steps + (usage.steps ?? 0), tokens: group.tokens + totalTokens(usage.tokens) });

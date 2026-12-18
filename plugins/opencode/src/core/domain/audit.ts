@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { TokenTotals } from "./usage.ts";
+import { TokenCounts, TokenTotals } from "./usage.ts";
 
 /** One line of a workspace's audit.jsonl: a finished job, or a stop review gate run. */
 export const AuditEntry = Schema.Struct({
@@ -21,6 +21,22 @@ export const AuditEntry = Schema.Struct({
   opencodeSessionId: Schema.NullOr(Schema.String),
 });
 export type AuditEntry = typeof AuditEntry.Type;
+
+const Text = Schema.optional(Schema.NullOr(Schema.String));
+
+/**
+ * The fields of an audit line that spend reports read, from any companion
+ * version or a hand edit. `costUSD` is kept as written and counted like the
+ * daily budget counts it.
+ */
+export const AuditSpend = Schema.Struct({
+  ts: Schema.String,
+  model: Text,
+  workspace: Text,
+  costUSD: Schema.optional(Schema.Unknown),
+  tokens: Schema.optional(Schema.NullOr(TokenCounts)),
+});
+export type AuditSpend = typeof AuditSpend.Type;
 
 export interface AuditFilter {
   readonly workspace?: string;

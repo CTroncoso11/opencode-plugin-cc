@@ -2,7 +2,7 @@ import { describe, it, before, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { Effect } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 import { field, jsonField } from "./support.ts";
 import type { cli as Cli, serveV2 as ServeV2, V2Options } from "./v2-fixture.mjs";
@@ -32,6 +32,7 @@ const load = async () => {
     ...await import("../plugins/opencode/scripts/lib/session-diff.mjs"),
     ...await import("../plugins/opencode/src/lib/auto-heal.ts"),
     ...await import("../plugins/opencode/src/core/spend.ts"),
+    ...await import("../plugins/opencode/src/core/services/AuditLog.ts"),
   };
   await import("../plugins/opencode/src/lib/job-hooks/cost-limits.ts");
   return modules;
@@ -229,6 +230,43 @@ describe("cost helpers", () => {
     const byProject = await Effect.runPromise(lib.serverSpendByProject(client, { from: 1, to: 2 }));
     assert.deepEqual(byProject.map((g) => [g.key, g.costUSD, g.sessions]), [["/other", 0.5, 1], ["/repo/", 0.5, 1]]);
   });
+
+  it("reads server statistics leniently, fails on a response of the wrong shape and bounds the requests in flight", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const client = {
+      sessionStats: async () => {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        return {
+          sessions: "1", steps: 2, cost: 0.5, tokens: { input: 1, output: "x" },
+          models: [{ model: "p/m", steps: 2, cost: 0.5 }, null, { model: { providerID: "p", id: "m" }, cost: "0.5", steps: 1 }],
+        };
+      },
+      listProjects: async () => [{ id: "prj_1", canonical: 7 }, "junk", { id: "prj_2", canonical: "/other" }],
+    };
+    const days = lib.dayRanges(new Date(2026, 0, 1).getTime(), new Date(2026, 0, 21).getTime());
+    const spend = await Effect.runPromise(lib.serverSpend(client, { days }));
+    assert.equal(most, lib.STATS_CONCURRENCY);
+    assert.equal(spend.costUSD, 10);
+    assert.equal(spend.sessions, 0);
+    assert.equal(spend.tokens, 0);
+    assert.deepEqual(spend.byModel, [{ key: "unknown", costUSD: 10, steps: 40, tokens: 0 }, { key: "p/m", costUSD: 0, steps: 20, tokens: 0 }]);
+    const byProject = await Effect.runPromise(lib.serverSpendByProject(client, { from: 1, to: 2 }));
+    assert.deepEqual(byProject.map((g) => g.key), ["/other", "prj_1"]);
+
+    const broken = { sessionStats: async () => null, listProjects: async () => ({ data: [] }) };
+    for (const effect of [Effect.asVoid(lib.serverSpend(broken, { days })), Effect.asVoid(lib.workspaceProjects(broken, "/repo"))]) {
+      const exit = await Effect.runPromiseExit(effect);
+      assert.ok(Exit.isFailure(exit));
+      const error = Cause.findErrorOption(exit.cause);
+      assert.ok(Option.isSome(error));
+      assert.equal(error.value._tag, "OpenCodeError");
+      assert.match(error.value.message, /^the OpenCode server sent (session statistics|projects) of an unexpected shape$/);
+    }
+  });
 });
 
 describe("audit log", () => {
@@ -255,6 +293,29 @@ describe("audit log", () => {
     assert.ok(Math.abs(lib.spentSince(lib.startOfDay()) - spentBefore - 0.25) < 1e-9);
     fs.appendFileSync(lib.auditLogPath(workspace), "not json\n");
     assert.equal(auditOf(workspace).length, 1);
+  });
+
+  it("reads every line with a timestamp for spend reports, as the daily budget counts it", async (t) => {
+    const workspace = workspaceDir(t);
+    const ts = new Date().toISOString();
+    const lines = [
+      { ts, jobId: "task-1", type: "task", workspace, costUSD: 0.25, tokens: { input: 1, output: 2, cache: { read: 3, write: 4 } } },
+      { ts, jobId: "task-2", type: "task", workspace, costUSD: 0.1 },
+      { ts, jobId: "task-3", workspace, model: 5, costUSD: "0.05", tokens: "many" },
+    ];
+    const spentBefore = lib.spentSince(lib.startOfDay());
+    fs.mkdirSync(path.dirname(lib.auditLogPath(workspace)), { recursive: true });
+    fs.appendFileSync(lib.auditLogPath(workspace), `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+    const read = Effect.gen(function* () {
+      return yield* (yield* lib.AuditLog).read({ workspace });
+    });
+    const entries = await Effect.runPromise(read.pipe(Effect.provide(lib.AuditLogLive)));
+    const summary = lib.summarizeAudit(entries);
+    assert.equal(summary.jobs, 3);
+    assert.equal(summary.tokens, 10);
+    assert.deepEqual(summary.byModel.map((g) => g.key), ["agent default"]);
+    assert.ok(Math.abs(summary.costUSD - 0.4) < 1e-9);
+    assert.ok(Math.abs(lib.spentSince(lib.startOfDay()) - spentBefore - summary.costUSD) < 1e-9);
   });
 });
 

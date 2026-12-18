@@ -1,5 +1,5 @@
 import { Clock, Console, Effect, Layer } from "effect";
-import { auditLogPath } from "../../lib/audit.ts";
+import { auditLogPath, totalCostUSD } from "../../lib/audit.ts";
 import { formatCount, formatUSD, summarizeAudit } from "../../lib/cost.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { dayRanges, localDate } from "../../lib/local-day.ts";
@@ -88,11 +88,10 @@ export const cost = (argv: ReadonlyArray<string>) =>
     const { server, serverError } = yield* serverReport(workspace, all, fromMs, toMs);
 
     const { budgets } = yield* (yield* Settings).get(workspace);
-    const spentToday = yield* audit.read({ sinceMs: yield* startOfDay });
     const budget = {
       dailyUSD: budgets.dailyUSD ?? null,
       perJobUSD: budgets.perJobUSD ?? null,
-      spentTodayUSD: spentToday.reduce((sum, entry) => sum + (Number(entry.costUSD) || 0), 0),
+      spentTodayUSD: totalCostUSD(yield* audit.read({ sinceMs: today })),
     };
 
     if (options.json) {

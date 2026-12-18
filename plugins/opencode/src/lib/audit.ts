@@ -132,7 +132,20 @@ export function readAudit({ workspace, sinceMs = 0, untilMs = Infinity }: AuditF
   });
 }
 
+/** The fields of an audit line that its cost reads. */
+export interface CostLine {
+  readonly ts: string;
+  readonly costUSD?: unknown;
+}
+
+/** The cost of one audit line in USD; a cost that is not a number counts as 0. */
+export const costOf = (entry: CostLine): number => Number(entry.costUSD) || 0;
+
+/** The cost of audit lines in USD. */
+export const totalCostUSD = (entries: ReadonlyArray<CostLine>): number =>
+  entries.reduce((sum, entry) => sum + costOf(entry), 0);
+
 /** What the plugin's finished jobs cost since `sinceMs`, in every workspace, in USD. */
 export function spentSince(sinceMs: number): number {
-  return readAudit({ sinceMs }).reduce((sum, entry) => sum + (Number(entry["costUSD"]) || 0), 0);
+  return totalCostUSD(readAudit({ sinceMs }));
 }

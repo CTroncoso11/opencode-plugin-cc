@@ -1,5 +1,6 @@
 // Cost helpers: amounts, price lookups, cache savings and audit spend groups.
 
+import { costOf, totalCostUSD } from "./audit.ts";
 import { localDate } from "./local-day.ts";
 import { parseModel, type ModelReference } from "./opencode-server.ts";
 import { sumUsage, usageForSession, type MessagePager, type TokenCounts, type Usage, type UsageMessage } from "./usage.ts";
@@ -89,7 +90,7 @@ export interface SpendEntry {
   readonly ts: string;
   readonly model?: string | null | undefined;
   readonly workspace?: string | null | undefined;
-  readonly costUSD?: number | null | undefined;
+  readonly costUSD?: unknown;
   readonly tokens?: TokenCounts | null | undefined;
 }
 
@@ -108,8 +109,6 @@ export interface SpendSummary {
   readonly byModel: ReadonlyArray<SpendGroup>;
   readonly byWorkspace: ReadonlyArray<SpendGroup>;
 }
-
-const costOf = (entry: SpendEntry): number => Number(entry.costUSD) || 0;
 
 function addGroup(groups: Map<string, SpendGroup>, key: string, entry: SpendEntry): void {
   const group = groups.get(key) ?? { key, costUSD: 0, jobs: 0, tokens: 0 };
@@ -131,7 +130,7 @@ export function summarizeAudit(entries: ReadonlyArray<SpendEntry>): SpendSummary
     addGroup(byWorkspace, entry.workspace ?? "unknown", entry);
   }
   return {
-    costUSD: entries.reduce((sum, entry) => sum + costOf(entry), 0),
+    costUSD: totalCostUSD(entries),
     jobs: entries.length,
     tokens: entries.reduce((sum, entry) => sum + totalTokens(entry.tokens), 0),
     byDay: [...byDay.values()].sort((a, b) => a.key.localeCompare(b.key)),
