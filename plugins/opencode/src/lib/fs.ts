@@ -82,20 +82,24 @@ export const jsonText = (data: unknown): string => JSON.stringify(data, null, 2)
 export const temporaryPath = (filePath: string): string => `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
 
 /**
- * Write a JSON file atomically: write a uniquely named temporary file, then
- * rename it over the target. Readers see the old or the new file, never a
- * partial one.
+ * Write a file atomically: write a uniquely named temporary file, then rename
+ * it over the target. Readers see the old or the new file, never a partial one.
  */
-export function writeJson(filePath: string, data: unknown): void {
+export function writeTextAtomic(filePath: string, text: string): void {
   ensureDir(path.dirname(filePath));
   const tmp = temporaryPath(filePath);
   try {
-    fs.writeFileSync(tmp, jsonText(data), "utf8");
+    fs.writeFileSync(tmp, text, "utf8");
     retryTransient(() => fs.renameSync(tmp, filePath));
   } catch (err) {
     fs.rmSync(tmp, { force: true });
     throw err;
   }
+}
+
+/** Write a JSON file atomically (see writeTextAtomic). */
+export function writeJson(filePath: string, data: unknown): void {
+  writeTextAtomic(filePath, jsonText(data));
 }
 
 export function appendLine(filePath: string, line: string): void {

@@ -6,8 +6,10 @@ import { describe, it, type TestContext } from "node:test";
 import * as oc from "../plugins/opencode/src/api.ts";
 import { isRecord, type JsonRecord } from "../plugins/opencode/src/lib/json.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
 import { startMcpServer } from "../scripts/mcp-client.mjs";
 import { serveFake, useRepo, writingAgent } from "./hardening/flows/helpers.ts";
+import { createGitRepo } from "./helpers.mjs";
 import { resultOf, startMcp, type Mcp, type ToolOutcome } from "./mcp-support.ts";
 import { field } from "./support.ts";
 import type { V2Options } from "./v2-fixture.mjs";
@@ -45,7 +47,7 @@ function errorKind(outcome: ToolOutcome): unknown {
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 describe("MCP server: protocol", () => {
-  it("initializes and lists eight tools with their annotations, within the definition budget", async (t) => {
+  it("initializes and lists nine tools with their annotations, within the definition budget", async (t) => {
     const mcp = await startMcp(t);
     const manifest: unknown = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8"));
     assert.deepEqual(mcp.initialized["serverInfo"], { name: "opencode", version: field(manifest, "version") });
@@ -55,12 +57,13 @@ describe("MCP server: protocol", () => {
     const listed = resultOf(await mcp.client.request("tools/list"));
     const tools = Array.isArray(listed["tools"]) ? listed["tools"].filter(isRecord) : [];
     assert.deepEqual(tools.map((tool) => [tool["name"], tool["annotations"]]), [
-      ["task", { openWorldHint: true }],
+      ["task", { destructiveHint: true, openWorldHint: true }],
       ["wait", { readOnlyHint: true, openWorldHint: true }],
       ["status", { readOnlyHint: true }],
       ["result", { readOnlyHint: true }],
       ["cancel", { destructiveHint: true, idempotentHint: true }],
-      ["changes", { destructiveHint: true }],
+      ["apply", { destructiveHint: true }],
+      ["discard", { destructiveHint: true }],
       ["review", { readOnlyHint: false, destructiveHint: false, openWorldHint: true }],
       ["cost", { readOnlyHint: true }],
     ]);
@@ -98,8 +101,8 @@ describe("MCP server: protocol", () => {
     assert.equal(errorKind(extra), "usage");
     assert.match(extra.text, /color/);
     assert.equal(errorKind(await mcp.call("wait", { id: "x", wait: -1 })), "usage");
-    assert.equal(errorKind(await mcp.call("changes", { id: "x", action: "merge" })), "usage");
-    assert.equal(errorKind(await mcp.call("changes", { id: "x", action: "pick" })), "usage");
+    assert.equal(errorKind(await mcp.call("apply", { id: "x", pick: 0 })), "usage");
+    assert.equal(errorKind(await mcp.call("status", { all: true })), "usage", "the tools do not list other workspaces");
     assert.equal(errorKind(await mcp.call("status", { id: "task-nothing" })), "not_found");
     const unknown = await mcp.client.request("tools/call", { name: "nothing", arguments: {} });
     assert.equal(unknown.error?.code, -32602);
@@ -151,33 +154,74 @@ describe("MCP server: tools against a fake OpenCode", () => {
     assert.equal("workspace" in cost, false);
   });
 
-  it("applies one isolated task, discards another, and picks a best-of candidate", async (t) => {
+  it("applies one isolated task and discards another", async (t) => {
     const { repo, mcp } = await setup(t);
     const kept = ok(await mcp.call("task", { prompt: "write kept.txt=yes", isolate: true, wait: 60 }));
     const keptId = text(kept["id"]);
     assert.equal(field(kept, "worktree", "state"), "pending");
-    assert.deepEqual(kept["next"], [`changes {"id":"${keptId}","action":"apply"}`, `changes {"id":"${keptId}","action":"discard"}`]);
-    const applied = await mcp.call("changes", { id: keptId, action: "apply" });
+    assert.deepEqual(kept["next"], [`apply {"id":"${keptId}"}`, `discard {"id":"${keptId}"}`]);
+    const applied = await mcp.call("apply", { id: keptId });
     assert.deepEqual(ok(applied), { id: keptId, applied: true, files: ["kept.txt"], kept: false });
     assert.equal(applied.text, `${keptId} applied: kept.txt`);
     assert.equal(fs.readFileSync(path.join(repo, "kept.txt"), "utf8"), "yes\n");
 
     const dropped = ok(await mcp.call("task", { prompt: "write dropped.txt=no", isolate: true, wait: 60 }));
-    const discarded = ok(await mcp.call("changes", { id: text(dropped["id"]), action: "discard" }));
+    const discarded = ok(await mcp.call("discard", { id: text(dropped["id"]) }));
     assert.deepEqual([discarded["files"], discarded["state"]], [["dropped.txt"], "pending"]);
     assert.equal(fs.existsSync(path.join(repo, "dropped.txt")), false);
+  });
 
+  it("picks a best-of candidate", async (t) => {
+    const { repo, mcp } = await setup(t);
     const best = await oc.bestOf("write best.txt=x", { cwd: repo, models: ["vendor/requested", "env/model"] });
     const compared = ok(await mcp.call("wait", { id: best.id, wait: 120 }));
     assert.equal(compared["status"], "completed");
     assert.deepEqual(compared["next"], [
-      `changes {"id":"${best.id}","action":"pick","entries":[1]}`,
-      `changes {"id":"${best.id}","action":"pick","entries":[2]}`,
-      `changes {"id":"${best.id}","action":"discard"}`,
+      `apply {"id":"${best.id}","pick":1}`,
+      `apply {"id":"${best.id}","pick":2}`,
+      `discard {"id":"${best.id}"}`,
     ]);
-    const picked = ok(await mcp.call("changes", { id: best.id, action: "pick", entries: [2] }));
+    assert.equal(errorKind(await mcp.call("apply", { id: best.id, pick: 2, entries: [2] })), "usage");
+    const picked = ok(await mcp.call("apply", { id: best.id, pick: 2 }));
     assert.deepEqual([picked["applied"], picked["files"], field(picked, "entries", "applied")], [true, ["best.txt"], [2]]);
     assert.equal((await runCommand("git", ["worktree", "list"], { cwd: repo })).stdout.trim().split("\n").length, 1);
+  });
+
+  it("works only in the project: refuses a cwd or a job of another repository", async (t) => {
+    const { repo, mcp } = await setup(t);
+    const other = await createGitRepo(t);
+    const outside = await mcp.call("task", { prompt: "write a.txt=1", cwd: other });
+    assert.equal(errorKind(outside), "usage");
+    assert.match(outside.text, /outside the project/);
+    assert.equal(errorKind(await mcp.call("cost", { cwd: path.dirname(repo) })), "usage");
+    assert.deepEqual(ok(await mcp.call("status", { cwd: path.join(repo, ".") }))["jobs"], []);
+
+    const foreign = await oc.task("write f.txt=1", { cwd: other });
+    for (const [name, args] of [["status", {}], ["wait", { wait: 1 }], ["result", {}], ["cancel", {}], ["apply", {}], ["discard", {}]] as const) {
+      const refused = await mcp.call(name, { id: foreign.id, ...args });
+      assert.equal(errorKind(refused), "usage", name);
+      assert.match(refused.text, new RegExp(`Job ${foreign.id} .*outside the project`), name);
+    }
+    assert.equal(errorKind(await mcp.call("task", { prompt: "go on", resume: foreign.id })), "usage");
+    await oc.wait(foreign.id, { cwd: other, maxWait: 60 });
+  });
+
+  it("reports a job that waits for input, and an apply that conflicts as a tool error", async (t) => {
+    const { repo, mcp } = await setup(t);
+    const asking = createJobRecord(repo, "task", { status: "waiting-input", pid: process.pid });
+    const waiting = ok(await mcp.call("wait", { id: asking.id, wait: 60 }));
+    assert.deepEqual([waiting["done"], waiting["waiting"], waiting["exitCode"]], [false, true, 5]);
+    const shown = await mcp.call("status", { id: asking.id });
+    assert.match(shown.text, /\(waiting for input\)$/);
+
+    const isolated = ok(await mcp.call("task", { prompt: "write README.md=theirs", isolate: true, wait: 60 }));
+    fs.writeFileSync(path.join(repo, "README.md"), "# ours\n");
+    const conflicted = await mcp.call("apply", { id: text(isolated["id"]) });
+    assert.equal(conflicted.isError, true, conflicted.text);
+    assert.equal(conflicted.data["applied"], false);
+    assert.deepEqual(conflicted.data["conflicts"], ["README.md"]);
+    assert.match(conflicted.text, /not applied.*conflicts: README\.md/);
+    assert.equal(fs.readFileSync(path.join(repo, "README.md"), "utf8"), "# ours\n");
   });
 
   it("returns a job that outlasts the call with done: false, refuses its result, and cancels it", async (t) => {

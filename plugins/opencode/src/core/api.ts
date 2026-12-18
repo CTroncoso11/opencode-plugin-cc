@@ -23,6 +23,7 @@ import { currentJob, jobView, listJobs as listedJobs, snapshotViews, layer as st
 import { layer as taskLayer, startTask as startTaskJob } from "./commands/task.ts";
 import type { JobView } from "./domain/job-view.ts";
 import type { ParallelApplyOutcome, ParallelEntry } from "./domain/parallel.ts";
+import { WAITING_STATUS } from "./domain/inbox.ts";
 import { failureInfo, NotFoundError, type CompanionFailure } from "./errors.ts";
 import { applyJobRef, discardJobRef } from "./isolation.ts";
 import { layer as waitLayer, waitForJob } from "./job-wait.ts";
@@ -67,6 +68,33 @@ function call<A, R>(program: Effect.Effect<A, CompanionFailure, R>, services: La
     return { ok: false, kind: KIND_BY_TAG[tag], exitCode, message };
   });
 }
+
+type Started<J> = (job: J) => Effect.Effect<void>;
+
+/**
+ * Run a program that starts a job. The start (job records, worktrees, the
+ * worker) runs uninterrupted once it begins, and it calls `started` with the
+ * job; when the signal aborts after that, the call still gives the job (or
+ * names it in the "interrupted" failure), so no started job is lost.
+ */
+function startCall<J, A, R>(
+  program: (started: Started<J>) => Effect.Effect<A, CompanionFailure, R>,
+  services: Layer.Layer<R>,
+  signal: AbortSignal | undefined,
+  recover: (job: J) => Outcome<A>,
+): Promise<Outcome<A>> {
+  let job: { readonly value: J } | null = null;
+  const started = (value: J) => Effect.sync(() => {
+    job = { value };
+  });
+  return call(program(started), services, signal).then((outcome) => (!outcome.ok && outcome.kind === "interrupted" && job ? recover(job.value) : outcome));
+}
+
+const succeeded = <A>(value: A): Outcome<A> => ({ ok: true, value });
+
+const keptRunning = (id: string): Outcome<never> => ({
+  ok: false, kind: "interrupted", exitCode: EXIT.FAILED, message: `The call was interrupted; job ${id} keeps running.`,
+});
 
 type FlagValue = string | number | boolean | ReadonlyArray<string> | undefined;
 
@@ -165,6 +193,7 @@ function summaryOf(view: JobView, stored: StoredJob | null): Api.JobSummary {
     status: view.status,
     phase: view.phase,
     done: !isActiveJob(view),
+    waiting: view.status === WAITING_STATUS,
     workspace: view.workspace,
     parentJobId: view.parentJobId,
     model: view.model,
@@ -216,7 +245,7 @@ const resultOf = (jobId: string, cwdWorkspace: string, { full = false, running =
     const { job, data } = yield* legacy(() => readJobReport(workspace, view.id));
     const reportJob = enrichJob(job, workspace);
     const report = renderResult(reportJob, data);
-    const reportFile = yield* legacy(() => writeFullReport(workspace, view.id, report));
+    const reportFile = summary.waiting ? null : yield* legacy(() => writeFullReport(workspace, view.id, report));
     const shown = outputExcerpt(reportJob, data);
     const waiting = summary.questions.map((question) => question.text).join("; ");
     const result: Api.JobResult = {
@@ -230,9 +259,9 @@ const resultOf = (jobId: string, cwdWorkspace: string, { full = false, running =
     return result;
   });
 
-const waitFor = (jobId: string, workspace: string, options: Api.WaitOptions) =>
+const waitFor = (jobId: string, workspace: string, options: Api.WaitOptions, since?: number) =>
   Effect.gen(function* () {
-    const startedAt = yield* Clock.currentTimeMillis;
+    const startedAt = since ?? (yield* Clock.currentTimeMillis);
     const maxWait = options.maxWait ?? DEFAULT_MAX_WAIT_SECONDS;
     const outcome = yield* waitForJob(workspace, jobId, { startedAt, deadline: startedAt + Math.max(0, maxWait) * 1000 });
     return yield* resultOf(outcome.jobId, workspace, { full: options.full === true, running: outcome.kind === "running" });
@@ -248,8 +277,15 @@ const startedJob = (workspace: string, jobId: string): Api.StartedJob => ({
 
 const resultServices = Layer.mergeAll(statusLayer, waitLayer);
 
+/** Start the task; `started` gets the job once its worker runs. */
+const startTaskWith = (prompt: string, options: Api.TaskOptions, started: Started<Api.StartedJob>) =>
+  Effect.map(
+    startTaskJob(taskArgv(prompt, options), ({ workspace, job }) => started(startedJob(workspace, job.id))),
+    ({ workspace, job }) => startedJob(workspace, job.id),
+  );
+
 export const startTask = (prompt: string, options: Api.TaskOptions): Promise<Outcome<Api.StartedJob>> =>
-  call(Effect.map(startTaskJob(taskArgv(prompt, options)), ({ workspace, job }) => startedJob(workspace, job.id)), taskLayer, options.signal);
+  startCall((started: Started<Api.StartedJob>) => startTaskWith(prompt, options, started), taskLayer, options.signal, succeeded);
 
 export const waitJob = (id: string, options: Api.WaitOptions): Promise<Outcome<Api.JobResult>> =>
   call(Effect.gen(function* () {
@@ -259,10 +295,11 @@ export const waitJob = (id: string, options: Api.WaitOptions): Promise<Outcome<A
   }), resultServices, options.signal);
 
 export const runTask = (prompt: string, options: Api.RunOptions): Promise<Outcome<Api.JobResult>> =>
-  call(Effect.gen(function* () {
-    const { workspace, job } = yield* startTaskJob(taskArgv(prompt, options));
-    return yield* waitFor(job.id, workspace, options);
-  }), Layer.mergeAll(taskLayer, resultServices), options.signal);
+  startCall((started: Started<Api.StartedJob>) => Effect.gen(function* () {
+    const startedAt = yield* Clock.currentTimeMillis;
+    const job = yield* startTaskWith(prompt, options, started);
+    return yield* waitFor(job.id, job.workspace, options, startedAt);
+  }), Layer.mergeAll(taskLayer, resultServices), options.signal, (job) => keptRunning(job.id));
 
 export const jobStatus = (id: string, options: Api.CallOptions): Promise<Outcome<Api.JobSummary>> =>
   call(Effect.gen(function* () {
@@ -372,12 +409,12 @@ export const runReview = (options: Api.ReviewOptions): Promise<Outcome<Api.JobRe
     return yield* resultOf(jobId, workspace, { full: options.full === true });
   }), Layer.mergeAll(reviewLayer, statusLayer), options.signal);
 
-/** Create the parent and its children, then start its coordinator. */
-const launch = (type: "fanout" | "best-of", workspace: string, plan: ParentPlan) =>
-  Effect.gen(function* () {
+/** Create the parent and its children, then start its coordinator, uninterrupted; `started` gets the parent. */
+const launch = (type: "fanout" | "best-of", workspace: string, plan: ParentPlan, started: Started<Api.StartedParent>) =>
+  Effect.uninterruptible(Effect.gen(function* () {
     const { parentId, entries } = yield* createParentJobs(workspace, type, plan);
     yield* spawnCoordinator(workspace, parentId, type);
-    const started: Api.StartedParent = {
+    const parent: Api.StartedParent = {
       id: parentId,
       type,
       workspace,
@@ -386,8 +423,9 @@ const launch = (type: "fanout" | "best-of", workspace: string, plan: ParentPlan)
       children: entries.map((entry) => ({ n: entry.n, jobId: entry.jobId, label: entry.label })),
       next: [apiCall(parentId, "wait"), apiCall(parentId, "status"), apiCall(parentId, "cancel")],
     };
-    return started;
-  });
+    yield* started(parent);
+    return parent;
+  }));
 
 const parentArgv = (options: Api.ParentOptions): string[] => [...cwdArgs(options), ...flagArgs(escalation(options), PARENT_FLAGS)];
 
@@ -395,18 +433,18 @@ const taskInputOf = (task: string | Api.FanoutTask): TaskInput =>
   typeof task === "string" ? { prompt: task.trim() } : { ...task, prompt: task.prompt.trim() };
 
 export const startFanout = (tasks: ReadonlyArray<string | Api.FanoutTask>, options: Api.FanoutOptions): Promise<Outcome<Api.StartedParent>> =>
-  call(Effect.gen(function* () {
+  startCall((started: Started<Api.StartedParent>) => Effect.gen(function* () {
     const own = flagArgs(options, { concurrency: "concurrency", apply: "apply" });
     const input = yield* fanoutInput([...parentArgv(options), ...own]);
     const checked = yield* legacy(() => checkTasks(tasks.map(taskInputOf)));
-    return yield* launch("fanout", input.workspace, yield* fanoutPlan(input, checked));
-  }), parentLayer, options.signal);
+    return yield* launch("fanout", input.workspace, yield* fanoutPlan(input, checked), started);
+  }), parentLayer, options.signal, succeeded);
 
 export const startBestOf = (prompt: string, options: Api.BestOfOptions): Promise<Outcome<Api.StartedParent>> =>
-  call(Effect.gen(function* () {
+  startCall((started: Started<Api.StartedParent>) => Effect.gen(function* () {
     const input = yield* bestOfInput([...parentArgv(options), ...flagArgs({ models: options.models }, { models: "models" }), ...textArgs(prompt)]);
-    return yield* launch("best-of", input.workspace, yield* bestOfPlan(input));
-  }), parentLayer, options.signal);
+    return yield* launch("best-of", input.workspace, yield* bestOfPlan(input), started);
+  }), parentLayer, options.signal, succeeded);
 
 export const costReport = (options: Api.CostOptions): Promise<Outcome<Api.CostReport>> =>
   call(Effect.gen(function* () {

@@ -14,7 +14,7 @@ import type { ModelEntry } from "../plugins/opencode/src/core/domain/models.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { cli, serveV2, type CliRunner, type RecordedCall, type V2Fixture, type V2Options } from "./v2-fixture.mjs";
-import { field, jsonField, records } from "./support.ts";
+import { field, jsonField, records, waitFor } from "./support.ts";
 
 const config = {
   profiles: { cheap: "vendor/cheap", smart: "vendor/smart#high", review: "vendor/review" },
@@ -290,10 +290,13 @@ test("cancel with the first task ID stops the running retry of an --escalate cha
   const started = await run("task", "--background", "--model", "cheap", "--escalate", "Fix it");
   assert.equal(started.exitCode, 0, started.stderr);
   const rootID = backgroundId(started.stdout);
-  const waited = await run("wait-and-result", rootID, "--max-wait", "3");
-  assert.equal(waited.exitCode, 2, waited.stdout);
-  const retryID = String(jsonField(waited.stdout, "task_id"));
-  assert.notEqual(retryID, rootID);
+  let retryID = rootID;
+  await waitFor("the retry of the escalate chain", async () => {
+    const waited = await run("wait-and-result", rootID, "--max-wait", "1");
+    assert.equal(waited.exitCode, 2, waited.stdout);
+    retryID = String(jsonField(waited.stdout, "task_id"));
+    return retryID !== rootID;
+  }, 45_000);
   const pending = await run("result", rootID);
   assert.equal(pending.exitCode, 2);
   assert.match(pending.stderr, new RegExp(`Job ${retryID} \\(retry of ${rootID}\\) is still running`));

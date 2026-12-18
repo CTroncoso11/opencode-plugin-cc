@@ -53,8 +53,8 @@ export function jsonField(text: string, ...keys: ReadonlyArray<string>): unknown
 }
 
 /** Poll until `done` holds (default: up to 20 s); fails the test with `what` otherwise. */
-export async function waitFor(what: string, done: () => boolean, timeoutMs = 20_000): Promise<void> {
-  for (const start = Date.now(); !done(); await sleep(25)) {
+export async function waitFor(what: string, done: () => boolean | Promise<boolean>, timeoutMs = 20_000): Promise<void> {
+  for (const start = Date.now(); !(await done()); await sleep(25)) {
     if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${what}`);
   }
 }

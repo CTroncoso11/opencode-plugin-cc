@@ -4,11 +4,10 @@
 // made of `- **Name**: value` lines joins the header's field list, any other
 // summary is a block before or after the output excerpt, by its order.
 
-import fs from "node:fs";
-import path from "node:path";
 import type { ReportMode } from "../core/domain/config.ts";
 import type { ReportJob, ResultData } from "../core/domain/report.ts";
 import { getConfig } from "./config.ts";
+import { writeTextAtomic } from "./fs.ts";
 import { isRecord } from "./json.ts";
 import { listReportSections, renderResult } from "./render.ts";
 import { jobReportPath } from "./state.ts";
@@ -127,7 +126,6 @@ export function formatJobReport(workspace: string, job: ReportJob, resultData: R
 /** Write a job's full report to `jobReportPath`; the file's path. */
 export function writeFullReport(workspace: string, jobId: string, report: string): string {
   const file = jobReportPath(workspace, jobId);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${report}\n`);
+  writeTextAtomic(file, `${report}\n`);
   return file;
 }

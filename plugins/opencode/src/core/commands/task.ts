@@ -107,16 +107,26 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
     return yield* legacyPromise(() => launchTask(workspace, job, { background: options.background === true, wait }));
   });
 
-/** Record a task job from `task` arguments and start its detached worker; the job does not wait. */
-export const startTask = (argv: ReadonlyArray<string>): Effect.Effect<CreatedTask, CompanionFailure, CompanionConfig> =>
+/**
+ * Record a task job from `task` arguments and start its detached worker; the
+ * job does not wait. Recording and starting are not interrupted, so a job
+ * never stays pending without a worker; `started` runs in that region too.
+ */
+export const startTask = (
+  argv: ReadonlyArray<string>,
+  started: (created: CreatedTask) => Effect.Effect<void> = () => Effect.void,
+): Effect.Effect<CreatedTask, CompanionFailure, CompanionConfig> =>
   Effect.gen(function* () {
     const input = yield* taskInput(argv);
     if (input.options.approve || input.options.wait) {
       return yield* new UsageError({ message: "A started task runs in the background; --approve and --wait are not available here." });
     }
-    const created = yield* createTaskJob(input);
-    yield* legacyPromise(() => startTaskWorker(created.workspace, created.job.id));
-    return created;
+    return yield* Effect.uninterruptible(Effect.gen(function* () {
+      const created = yield* createTaskJob(input);
+      yield* legacyPromise(() => startTaskWorker(created.workspace, created.job.id));
+      yield* started(created);
+      return created;
+    }));
   });
 
 export const layer = Layer.mergeAll(CompanionConfigLive, approvalLayer);

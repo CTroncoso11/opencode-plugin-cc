@@ -5,7 +5,11 @@ import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import * as oc from "../plugins/opencode/src/api.ts";
 import { OpenCodeApiError, type ErrorKind } from "../plugins/opencode/src/api.ts";
+import { writeTextAtomic } from "../plugins/opencode/src/lib/fs.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { jobReportPath } from "../plugins/opencode/src/lib/state.ts";
+import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
+import { cleanupTmpDir, createTmpDir } from "./helpers.mjs";
 import { serveFake, useRepo, writingAgent } from "./hardening/flows/helpers.ts";
 import type { V2Options } from "./v2-fixture.mjs";
 
@@ -53,6 +57,7 @@ describe("code mode API: tasks", () => {
     const done = await oc.wait(started.id, { cwd: repo, maxWait: 60 });
     assert.equal(done.status, "completed");
     assert.equal(done.done, true);
+    assert.equal(done.waiting, false);
     assert.equal(done.exitCode, 0);
     assert.equal(done.title, "First");
     assert.equal(done.summary, "Final V2 output");
@@ -111,6 +116,31 @@ describe("code mode API: tasks", () => {
     const again = await oc.cancel(started.id, { cwd: repo });
     assert.deepEqual([again.cancelled, again.alreadyStopped], [[], "cancelled"]);
     assert.deepEqual(await oc.cancel(undefined, { cwd: repo }), { id: null, cancelled: [], children: [], alreadyStopped: null, keptWorktrees: 0 });
+  });
+
+  it("returns a job that waits for input at once, with waiting: true and no report file", async (t) => {
+    const repo = await setup(t);
+    const job = createJobRecord(repo, "task", { status: "waiting-input", pid: process.pid, title: "Asks" });
+    const waiting = await oc.wait(job.id, { cwd: repo, maxWait: 60 });
+    assert.deepEqual([waiting.done, waiting.waiting, waiting.exitCode, waiting.reportFile], [false, true, 5, null]);
+    assert.equal(waiting.next[0], `sh "$CLAUDE_PLUGIN_ROOT/scripts/run.sh" answer ${job.id} <answer>`);
+    assert.equal(fs.existsSync(jobReportPath(repo, job.id)), false);
+  });
+
+  it("gives the started job when the signal aborts during the start, and never leaves a job without its worker", async (t) => {
+    const repo = await setup(t);
+    for (const delay of [0, 5, 20, 60, 150]) {
+      const controller = new AbortController();
+      const starting = oc.task(`write d${delay}.txt=1`, { cwd: repo, signal: controller.signal });
+      setTimeout(() => controller.abort(), delay);
+      const outcome = await starting.then((job) => job.id, (error: unknown) => (error instanceof OpenCodeApiError ? error.kind : String(error)));
+      if (outcome !== "interrupted") assert.match(outcome, /^task-/);
+    }
+    const jobs = await oc.list({ cwd: repo, limit: 50 });
+    for (const job of jobs) {
+      const done = await oc.wait(job.id, { cwd: repo, maxWait: 60 });
+      assert.equal(done.status, "completed", `${job.id}: ${done.summary}`);
+    }
   });
 
   it("fails with the kind and exit code of the CLI", async (t) => {
@@ -193,6 +223,18 @@ describe("code mode API: isolated jobs", () => {
     const discarded = await oc.discard(started.id, { cwd: repo });
     assert.deepEqual([discarded.entries, discarded.files], [[1, 2], ["gone.txt"]]);
     assert.equal(await worktrees(repo), 1);
+  });
+});
+
+describe("atomic report files", () => {
+  it("replaces a file whole and leaves no temporary file", (t) => {
+    const folder = createTmpDir("opencode-atomic");
+    t.after(() => cleanupTmpDir(folder));
+    const file = path.join(folder, "nested", "job.report.md");
+    writeTextAtomic(file, "first\n");
+    writeTextAtomic(file, "second\n");
+    assert.equal(fs.readFileSync(file, "utf8"), "second\n");
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["job.report.md"]);
   });
 });
 

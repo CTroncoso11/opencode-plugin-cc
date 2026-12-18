@@ -3,16 +3,20 @@
 // result: compact structured content (what Claude Code shows the model) and a
 // short text. Definitions are sent in every session, so they stay small.
 
+import path from "node:path";
 import { Result, Schema } from "effect";
 import * as oc from "../api.ts";
 import { OpenCodeApiError, type ErrorKind } from "../api.ts";
+import { realPathOrResolved } from "../lib/fs.ts";
 import { isRecord, type JsonRecord } from "../lib/json.ts";
+import { resolveWorkspace } from "../lib/workspace.ts";
 import type { CallContext, ToolAnnotations, ToolDefinition, ToolResult } from "./json-rpc.ts";
 
 const MAX_WAIT_ENV = "OPENCODE_MCP_MAX_WAIT";
 const DEFAULT_MAX_WAIT_SECONDS = 240;
 const LIST_LIMIT = 10;
 const USAGE_EXIT = 3;
+const FAILED_EXIT = 1;
 
 /** The longest a call blocks, in seconds: OPENCODE_MCP_MAX_WAIT (1 to 3600), else 240. */
 function maxWaitSeconds(): number {
@@ -26,15 +30,19 @@ const bounded = (seconds: number): number => Math.min(seconds, MAX_WAIT);
 interface Shaped {
   readonly text: string;
   readonly data: JsonRecord;
+  /** The call did what it could but its goal failed (an apply that conflicted). */
+  readonly isError?: boolean;
 }
+
+const ANSWER_STEP = "ask the user (never invent an answer), then run sh \"$CLAUDE_PLUGIN_ROOT/scripts/run.sh\" answer <id> <answer>";
 
 const HINTS = {
   usage: "Fix the arguments and call again.",
   not_found: "Call status without an id to list the jobs.",
   running: "The job still runs: call wait with its id.",
-  waiting: "The job waits for an answer: status shows the questions; answer with /opencode:answer.",
+  waiting: `The job waits for input: status shows its questions; ${ANSWER_STEP}.`,
   budget: "A budget stopped it: raise maxCost or the daily budget (/opencode:config).",
-  failed: "OpenCode unreachable: check it with /opencode:setup. A failed job: call result with full: true.",
+  failed: "A companion step failed: read the message; when OpenCode cannot be reached, check it with /opencode:setup.",
   opencode: "OpenCode failed or is not running: check it with /opencode:setup.",
   state: "The plugin state could not be read or written: call again, or run /opencode:setup.",
   git: "A git command failed: check the repository with git status.",
@@ -43,9 +51,9 @@ const HINTS = {
   size: "The job changed more than its limits allow: narrow the prompt.",
   conflict: "The changes conflict with the workspace: resolve them, or discard the job.",
   verify: "The verify command failed: call result with full: true for its output.",
-  permission: "The job needs a permission: answer it with /opencode:answer.",
+  permission: `The job waits for a permission: ${ANSWER_STEP}.`,
   capability: "The OpenCode server is too old for this call: update OpenCode (opencode upgrade); /opencode:setup shows the versions.",
-  interrupted: "The call was cancelled; a started job keeps running: call wait with its id.",
+  interrupted: "The call was cancelled; a job it started keeps running: call wait with the id in the message.",
   internal: "Unexpected failure: run /opencode:setup, or report it with the message.",
 } as const satisfies Record<ErrorKind, string>;
 
@@ -70,15 +78,9 @@ const isEmpty = (_key: string, item: unknown): boolean => item === null || item 
 /** The value without null, undefined or empty lists, at any depth. */
 const record = (value: object): JsonRecord => asRecord(pruned(value, isEmpty));
 
-/** The tool and arguments of each API call that `next` names. */
-const NEXT_TOOLS: Readonly<Record<string, readonly [string, JsonRecord]>> = {
-  wait: ["wait", {}],
-  status: ["status", {}],
-  cancel: ["cancel", {}],
-  result: ["result", {}],
-  apply: ["changes", { action: "apply" }],
-  discard: ["changes", { action: "discard" }],
-  pick: ["changes", { action: "pick" }],
+/** The tool of each API call that `next` names; `pick("<id>", n)` is apply with `pick: n`. */
+const NEXT_TOOLS: Readonly<Record<string, string>> = {
+  wait: "wait", status: "status", cancel: "cancel", result: "result", apply: "apply", discard: "discard", pick: "apply",
 };
 const API_CALL = /^(\w+)\("([^"]*)"(?:, (\d+))?(, \{ full: true \})?\)$/;
 
@@ -86,10 +88,9 @@ const API_CALL = /^(\w+)\("([^"]*)"(?:, (\d+))?(, \{ full: true \})?\)$/;
 function nextCalls(next: ReadonlyArray<string>): string[] {
   return next.map((step) => {
     const [, method = "", id = "", entry, full] = API_CALL.exec(step) ?? [];
-    const target = NEXT_TOOLS[method];
-    if (!target) return step;
-    const [name, extra] = target;
-    const args = { id, ...extra, ...(entry ? { entries: [Number(entry)] } : {}), ...(full ? { full: true } : {}) };
+    const name = NEXT_TOOLS[method];
+    if (!name) return step;
+    const args = { id, ...(entry ? { pick: Number(entry) } : {}), ...(full ? { full: true } : {}) };
     return `${name} ${JSON.stringify(args)}`;
   });
 }
@@ -102,7 +103,8 @@ function jobData(job: oc.JobSummary, full = false): JsonRecord {
   return record(Object.fromEntries(shown));
 }
 
-const headline = (job: oc.JobSummary): string => `${job.id} ${job.status ?? "unknown"}${job.done ? "" : " (still running)"}`;
+const state = (job: oc.JobSummary): string => (job.done ? "" : job.waiting ? " (waiting for input)" : " (still running)");
+const headline = (job: oc.JobSummary): string => `${job.id} ${job.status ?? "unknown"}${state(job)}`;
 
 const summaryShape = (job: oc.JobSummary): Shaped => ({ text: headline(job), data: jobData(job) });
 
@@ -117,9 +119,37 @@ const startedShape = (job: oc.StartedJob): Shaped => ({
 });
 
 /** A result without its workspace, which the caller named. */
-function plainShape<T extends { readonly workspace?: string }>(text: string, value: T): Shaped {
+function plainShape<T extends { readonly workspace?: string }>(text: string, value: T, isError = false): Shaped {
   const { workspace: _, ...rest } = value;
-  return { text, data: record(rest) };
+  return { text, data: record(rest), ...(isError ? { isError } : {}) };
+}
+
+let projectRoot: Promise<string> | null = null;
+
+/** The workspace of the folder the server runs in (Claude Code starts it in the project). */
+const project = (): Promise<string> => (projectRoot ??= resolveWorkspace().then(realPathOrResolved));
+
+const within = (root: string, target: string): boolean => {
+  const relative = path.relative(root, realPathOrResolved(target));
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+};
+
+const outside = (what: string, root: string): OpenCodeApiError =>
+  new OpenCodeApiError("usage", `${what} is outside the project ${root}; these tools work only in the project the server runs in.`, USAGE_EXIT);
+
+/** Reject a cwd outside the project. */
+async function confine(cwd: string | undefined): Promise<void> {
+  if (cwd === undefined) return;
+  const root = await project();
+  if (!within(root, path.resolve(cwd))) throw outside(`cwd ${cwd}`, root);
+}
+
+/** The job `id` names, when it belongs to the project; a job of another workspace is refused. */
+async function ownJob(id: string, options: oc.CallOptions): Promise<oc.JobSummary> {
+  const job = await oc.status(id, options);
+  const root = await project();
+  if (!within(root, job.workspace)) throw outside(`Job ${job.id} (${job.workspace})`, root);
+  return job;
 }
 
 interface Tool {
@@ -156,8 +186,10 @@ function tool<const Fields extends InputFields>(
       const decoded = decode(args);
       if (Result.isFailure(decoded)) return failure("usage", USAGE_EXIT, `Invalid arguments for ${name}: ${decoded.failure.message}`);
       try {
-        const { text, data } = await run(decoded.success, context);
-        return { content: [{ type: "text", text }], structuredContent: data };
+        const given: unknown = decoded.success;
+        await confine(isRecord(given) && typeof given["cwd"] === "string" ? given["cwd"] : undefined);
+        const { text, data, isError } = await run(decoded.success, context);
+        return { content: [{ type: "text", text }], structuredContent: data, ...(isError ? { isError } : {}) };
       } catch (error) {
         return error instanceof OpenCodeApiError ? failure(error.kind, error.exitCode, error.message) : failure("internal", 1, describe(error));
       }
@@ -168,65 +200,104 @@ function tool<const Fields extends InputFields>(
 const optionalText = (description: string) => Schema.optionalKey(Schema.String.annotate({ description }));
 const flag = (description: string) => Schema.optionalKey(Schema.Boolean.annotate({ description }));
 const seconds = (description: string) => Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description }));
-const cwd = optionalText("Repository folder (default: the project)");
-const JOB_REFERENCE = "Job id, unique prefix, last, @failed, @running, @latest-<type> or @<name>";
+const cwd = optionalText("Repository folder");
+const JOB_REFERENCE = "Job id or reference";
 const jobId = Schema.String.annotate({ description: JOB_REFERENCE });
-const jobName = optionalText("Job name for @<name> references");
+const jobName = optionalText("Name for @<name> references");
 const tags = (description: string) => Schema.optionalKey(Schema.Array(Schema.String).annotate({ description }));
-const waitFor = (fallback: number) => seconds(`Seconds to wait for the end (default ${fallback}, at most ${MAX_WAIT})`);
+const entryNumbers = Schema.optionalKey(Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))).annotate({ description: "Fanout or best-of entry numbers" }));
+const waitFor = (fallback: number) => seconds(`Seconds to wait (default ${fallback}, max ${MAX_WAIT})`);
 
 const resumeOptions = (resume: string | undefined): Pick<oc.TaskOptions, "resumeJob" | "resumeLast"> =>
   resume === undefined ? {} : resume === "last" ? { resumeLast: true } : { resumeJob: resume };
 
-/** The review's result once it ends within `waitSeconds`, else the job as it runs; the review goes on in this server. */
+/** The reviews that run in this server, by job id: cancel stops them here, since their job's pid is the server's. */
+const reviews = new Map<string, AbortController>();
+
+const after = (seconds: number): Promise<null> => new Promise((resolve) => setTimeout(() => resolve(null), seconds * 1000).unref());
+
+/**
+ * The review's result once it ends within `waitSeconds`, else its job as it
+ * runs; the review goes on in this server. A review whose job does not exist
+ * within the server's limit (its start still resolves the target or reaches
+ * OpenCode) is stopped, so the call never blocks longer than that.
+ */
 async function review(options: Omit<oc.ReviewOptions, "onJob">, waitSeconds: number, context: CallContext): Promise<Shaped> {
-  let started: (id: string) => void = () => undefined;
+  const own = new AbortController();
+  let created: (id: string) => void = () => undefined;
   const job = new Promise<string>((resolve) => {
-    started = resolve;
+    created = resolve;
   });
-  const running = oc.review({ ...options, onJob: (id) => started(id), signal: AbortSignal.any([context.signal, context.shutdown]) });
+  const running = oc.review({
+    ...options,
+    onJob: (id) => {
+      reviews.set(id, own);
+      created(id);
+    },
+    signal: AbortSignal.any([context.signal, context.shutdown, own.signal]),
+  });
+  void job.then((id) => running.finally(() => reviews.delete(id)).catch(() => undefined));
   running.catch(() => undefined);
-  const deadline = new Promise<void>((resolve) => setTimeout(resolve, waitSeconds * 1000).unref());
-  const outcome = await Promise.race([running, deadline.then(() => job)]);
+  const ended = await Promise.race([running, after(waitSeconds)]);
+  if (ended !== null) return resultShape(ended);
+  const outcome = await Promise.race([running, job, after(MAX_WAIT - waitSeconds)]);
+  if (outcome === null) {
+    own.abort();
+    throw new OpenCodeApiError("opencode", `The review did not start within ${MAX_WAIT} s; it was stopped.`, FAILED_EXIT);
+  }
   if (typeof outcome !== "string") return resultShape(outcome);
   return resultShape(await oc.wait(outcome, { ...(options.cwd === undefined ? {} : { cwd: options.cwd }), maxWait: 0 }));
 }
 
+/** Apply an isolated job, a fanout's or best-of's entries, or one best-of candidate; a conflict is a tool error. */
+async function applyChanges(id: string, options: oc.ApplyOptions, pick: number | undefined): Promise<Shaped> {
+  if (pick !== undefined && (options.entries !== undefined || options.keep !== undefined)) {
+    throw new OpenCodeApiError("usage", "pick takes no entries or keep.", USAGE_EXIT);
+  }
+  const call: oc.CallOptions = { ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...(options.signal ? { signal: options.signal } : {}) };
+  const applied = pick === undefined ? await oc.apply(id, options) : await oc.pick(id, pick, call);
+  const conflicts = applied.conflicts.length > 0 ? `; conflicts: ${applied.conflicts.join(", ")}. ${HINTS.conflict}` : "";
+  return plainShape(`${applied.id} ${applied.applied ? "applied" : "not applied"}: ${applied.files.join(", ") || "no files"}${conflicts}`, applied, !applied.applied);
+}
+
 const TOOLS: ReadonlyMap<string, Tool> = new Map([
-  tool("task", "Start an OpenCode task in a background worker. Returns its id, or its result when it ends within wait seconds.", { openWorldHint: true }, {
+  tool("task", "Start an OpenCode task in a background worker; it may edit files, and verify runs as a shell command. Returns its id, or its result when it ends within wait seconds.", { destructiveHint: true, openWorldHint: true }, {
     prompt: Schema.String.annotate({ description: "What OpenCode should do" }),
     cwd,
     wait: waitFor(0),
-    model: optionalText("provider/model or a profile name"),
-    agent: optionalText("OpenCode agent, such as build or plan (read-only)"),
+    model: optionalText("provider/model or profile"),
+    agent: optionalText("OpenCode agent: build, or plan (read-only)"),
     title: optionalText("Short name shown by status"),
     name: jobName,
-    tags: tags("Labels that status can filter by"),
-    isolate: flag("Work in a git worktree; then apply or discard it with changes"),
-    verify: optionalText("Shell command that must pass at the end"),
+    tags: tags("Labels for status filters"),
+    isolate: flag("Work in a git worktree; then apply or discard it"),
+    verify: optionalText("Shell command run in the workspace at the end; it must pass"),
     maxCost: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: "Budget in USD" })),
-    resume: optionalText("Continue a finished task's session: its id, or last"),
+    resume: optionalText("Finished task whose session to continue, or last"),
   }, async ({ prompt, wait = 0, resume, ...options }, { signal }) => {
+    if (resume !== undefined && resume !== "last") await ownJob(resume, { ...options, signal });
     const taskOptions: oc.TaskOptions = { ...options, ...resumeOptions(resume), signal };
     return wait > 0 ? resultShape(await oc.run(prompt, { ...taskOptions, maxWait: bounded(wait) })) : startedShape(await oc.task(prompt, taskOptions));
   }),
 
-  tool("wait", "Wait for a job to end; a job that still runs comes back with done: false.", { readOnlyHint: true, openWorldHint: true }, {
+  tool("wait", "Wait for a job to end; it returns done: false while the job runs, waiting: true when it needs input.", { readOnlyHint: true, openWorldHint: true }, {
     id: jobId,
     cwd,
     wait: waitFor(MAX_WAIT),
-  }, async ({ id, wait = MAX_WAIT, ...options }, { signal }) => resultShape(await oc.wait(id, { ...options, maxWait: bounded(wait), signal }))),
+  }, async ({ id, wait = MAX_WAIT, ...options }, { signal }) => {
+    await ownJob(id, { ...options, signal });
+    return resultShape(await oc.wait(id, { ...options, maxWait: bounded(wait), signal }));
+  }),
 
-  tool("status", `A job's state, or without id the newest jobs (default ${LIST_LIMIT}).`, { readOnlyHint: true }, {
+  tool("status", `A job's state, or without id this session's newest jobs (default ${LIST_LIMIT}).`, { readOnlyHint: true }, {
     id: optionalText(`${JOB_REFERENCE}; omit to list jobs`),
     cwd,
-    all: flag("List every session's jobs in every workspace"),
-    name: optionalText("List only jobs with this name"),
-    tags: tags("List only jobs with all these tags"),
+    name: optionalText("Only jobs with this name"),
+    tags: tags("Only jobs with all these tags"),
     limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: "Jobs to list" })),
-  }, async ({ id, all, limit = LIST_LIMIT, ...options }, { signal }) => {
-    if (id !== undefined) return summaryShape(await oc.status(id, { ...options, signal }));
-    const jobs = await oc.list({ ...options, ...(all === undefined ? {} : { all }), limit, signal });
+  }, async ({ id, limit = LIST_LIMIT, ...options }, { signal }) => {
+    if (id !== undefined) return summaryShape(await ownJob(id, { ...options, signal }));
+    const jobs = await oc.list({ ...options, limit, signal });
     const listed = jobs.map((job) => {
       const { next: _, ...data } = jobData(job);
       return data;
@@ -238,54 +309,59 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
     id: optionalText(JOB_REFERENCE),
     cwd,
     full: flag("Include the full Markdown report"),
-  }, async ({ id, full = false, ...options }, { signal }) => resultShape(await oc.result(id, { ...options, full, signal }), full)),
+  }, async ({ id, full = false, ...options }, { signal }) => {
+    if (id !== undefined) await ownJob(id, { ...options, signal });
+    return resultShape(await oc.result(id, { ...options, full, signal }), full);
+  }),
 
   tool("cancel", "Cancel a job and the jobs it started; without id, the only active job.", { destructiveHint: true, idempotentHint: true }, {
     id: optionalText(JOB_REFERENCE),
     cwd,
   }, async ({ id, ...options }, { signal }) => {
+    if (id !== undefined) await ownJob(id, { ...options, signal });
     const cancelled = await oc.cancel(id, { ...options, signal });
+    for (const stopped of [...cancelled.cancelled, ...cancelled.children]) reviews.get(stopped)?.abort();
     const text = cancelled.id ? `cancelled: ${[...cancelled.cancelled, ...cancelled.children].join(", ") || "nothing"}` : "No active job.";
     return { text, data: record(cancelled) };
   }),
 
-  tool("changes", "Apply or discard the worktree of an isolated job, fanout or best-of; pick applies one best-of entry and removes the rest.", { destructiveHint: true }, {
+  tool("apply", "Apply an isolated job's worktree, or the done entries of a fanout or best-of; pick applies one best-of candidate and drops the rest.", { destructiveHint: true }, {
     id: jobId,
-    action: Schema.Literals(["apply", "discard", "pick"]),
     cwd,
-    entries: Schema.optionalKey(Schema.Array(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))).annotate({ description: "Fanout or best-of entry numbers; pick takes one" })),
-    keep: flag("apply: keep the worktree"),
-  }, async ({ id, action, entries, keep, ...options }, { signal }) => {
-    const call = { ...options, signal };
-    if (action === "discard") {
-      const discarded = await oc.discard(id, { ...call, ...(entries ? { entries } : {}) });
-      return plainShape(`${discarded.id} discarded: ${discarded.files.join(", ") || "no files"}`, discarded);
-    }
-    if (action === "pick" && entries?.length !== 1) throw new OpenCodeApiError("usage", "pick needs one entry number: entries: [n].", USAGE_EXIT);
-    const applied = action === "pick" && entries?.[0] !== undefined
-      ? await oc.pick(id, entries[0], call)
-      : await oc.apply(id, { ...call, ...(entries ? { entries } : {}), ...(keep === undefined ? {} : { keep }) });
-    const conflicts = applied.conflicts.length > 0 ? `; conflicts: ${applied.conflicts.join(", ")}` : "";
-    return plainShape(`${applied.id} ${applied.applied ? "applied" : "not applied"}: ${applied.files.join(", ") || "no files"}${conflicts}`, applied);
+    entries: entryNumbers,
+    pick: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: "Best-of candidate to apply" })),
+    keep: flag("Keep the worktree of an isolated job"),
+  }, async ({ id, pick, ...options }, { signal }) => {
+    await ownJob(id, { ...options, signal });
+    return applyChanges(id, { ...options, signal }, pick);
   }),
 
-  tool("review", "Run a read-only OpenCode code review of the git changes and return it; a longer review comes back with done: false.", { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, {
+  tool("discard", "Remove an isolated job's worktree, or the unapplied entries of a fanout or best-of; their changes are lost.", { destructiveHint: true }, {
+    id: jobId,
+    cwd,
+    entries: entryNumbers,
+  }, async ({ id, ...options }, { signal }) => {
+    await ownJob(id, { ...options, signal });
+    const discarded = await oc.discard(id, { ...options, signal });
+    return plainShape(`${discarded.id} discarded: ${discarded.files.join(", ") || "no files"}`, discarded);
+  }),
+
+  tool("review", "Review the git changes with OpenCode (it does not edit files) and return the review; a longer review comes back with done: false.", { readOnlyHint: false, destructiveHint: false, openWorldHint: true }, {
     cwd,
     scope: Schema.optionalKey(Schema.Literals(["auto", "working-tree", "branch", "staged"])),
     base: optionalText("Base ref of a branch review"),
     focus: optionalText("One concern to focus on"),
     adversarial: flag("A second model challenges the review"),
-    model: optionalText("provider/model or a profile name"),
+    model: optionalText("provider/model or profile"),
     name: jobName,
-    tags: tags("Labels that status can filter by"),
+    tags: tags("Labels for status filters"),
     wait: waitFor(MAX_WAIT),
   }, async ({ wait = MAX_WAIT, ...options }, context) => review(options, bounded(wait), context)),
 
-  tool("cost", "Spend of the plugin's jobs and of the OpenCode server, and the budget.", { readOnlyHint: true }, {
+  tool("cost", "Spend of this project's jobs and of the OpenCode server, and the budget.", { readOnlyHint: true }, {
     cwd,
     days: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: "Days back from today" })),
     since: optionalText("First day, YYYY-MM-DD"),
-    all: flag("Every workspace"),
   }, async (options, { signal }) => {
     const report = await oc.cost({ ...options, signal });
     return plainShape(`plugin: $${report.plugin.costUSD.toFixed(4)} in ${report.plugin.jobs} job(s) since ${report.range.from.slice(0, 10)}`, report);

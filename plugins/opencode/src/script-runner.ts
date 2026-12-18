@@ -2,12 +2,15 @@
 // OPENCODE_API holds the file URL of the API module next to this file
 // (dist/api.mjs, or src/api.ts from source), so the script loads it with
 // `await import(process.env.OPENCODE_API)`. The script sees its own arguments
-// in process.argv.slice(2). A rejected OpenCodeApiError ends the process with
-// its exit code.
+// in process.argv.slice(2). The process ends once the script's top-level code
+// and every API call it started have ended, so `run(...).then(print)` without
+// await works too. An OpenCodeApiError that escapes the script, awaited or
+// not, ends the process with its exit code.
 
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { apiIdle } from "./lib/api-activity.ts";
 
 const API_ENV = "OPENCODE_API";
 const USAGE_EXIT = 3;
@@ -25,10 +28,19 @@ function describe(error: unknown): string {
   return `${error.message}${kind}`;
 }
 
+let finished = false;
+
 function finish(code: number): void {
+  if (finished) return;
+  finished = true;
   process.exitCode = code;
   // An idle keep-alive socket must not hold the process open.
   setTimeout(() => process.exit(code), 1000).unref();
+}
+
+function fail(error: unknown): void {
+  console.error(`opencode script: ${describe(error)}`);
+  finish(exitCodeOf(error));
 }
 
 async function main(): Promise<number> {
@@ -40,10 +52,9 @@ async function main(): Promise<number> {
   }
   process.env[API_ENV] = apiModule;
   await import(pathToFileURL(path.resolve(file)).href);
+  await apiIdle();
   return typeof process.exitCode === "number" ? process.exitCode : 0;
 }
 
-main().then(finish, (error: unknown) => {
-  console.error(`opencode script: ${describe(error)}`);
-  finish(exitCodeOf(error));
-});
+process.on("unhandledRejection", fail);
+main().then(finish, fail);
