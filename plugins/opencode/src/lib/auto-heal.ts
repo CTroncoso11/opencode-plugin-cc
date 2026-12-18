@@ -18,7 +18,6 @@ import { findJob, isActiveJob, readJob, type StoredJob } from "./job-control.ts"
 import { requestFlags } from "./jobs.ts";
 import { isRecord } from "./json.ts";
 import { connect, createClient, type CompanionClient, type SessionResult } from "./opencode-server.ts";
-import { isProcessAlive } from "./process.ts";
 import { jobDataPath, upsertJobWhen, type JobData } from "./state.ts";
 import { recordJobOutcome } from "./tracked-jobs.ts";
 
@@ -169,15 +168,6 @@ export async function autoHealJob(workspace: string, job: StoredJob, opts: HealO
   };
 }
 
-/**
- * Jobs that may have finished on the server without the companion noticing.
- * A job whose worker is alive is left to it: after the session goes idle the
- * worker may still run hooks (verify, retries) before it records the outcome.
- */
-export function healableJobs<J extends StoredJob>(jobs: ReadonlyArray<J> | null | undefined): J[] {
-  return (jobs ?? []).filter((job) => job.opencodeSessionId && isActiveJob(job) && !isProcessAlive(job.pid));
-}
-
 export interface HealAll {
   readonly jobs: StoredJob[];
   readonly actions: Array<{ readonly id: string; readonly action: HealAction; readonly details: HealResult["details"] }>;
@@ -197,10 +187,4 @@ export async function autoHealJobs(workspace: string, jobs: ReadonlyArray<Stored
     }
   }
   return result;
-}
-
-/** Reconcile jobs whose worker may have exited after the server finished. */
-export async function healJobs(workspace: string, jobs: ReadonlyArray<StoredJob> | null | undefined): Promise<void> {
-  const stuck = healableJobs(jobs);
-  if (stuck.length > 0) await autoHealJobs(workspace, stuck);
 }

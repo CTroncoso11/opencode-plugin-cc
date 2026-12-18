@@ -6,6 +6,7 @@ import {
   sortNewestFirst, statusLabel, watchdogStopKind, type Enrichment, type JobMatch,
 } from "./jobs.ts";
 import { isRecord } from "./json.ts";
+import { isProcessAlive } from "./process.ts";
 import { jobLogPath, listWorkspaceStates, loadState, type JobData } from "./state.ts";
 
 export { formatDuration, isActiveJob, isFinishedJob, matchJobReference, sortNewestFirst, statusLabel, watchdogStopKind };
@@ -162,4 +163,19 @@ export function latestTaskSession<J extends StoredJob>(
     job.type === "task" && job.opencodeSessionId && !isFlowChild(job, byId)
     && (!claudeSessionId || job.sessionId === claudeSessionId) && accept(job));
   return sortNewestFirst(candidates)[0] ?? null;
+}
+
+/**
+ * Jobs that may have finished on the server without the companion noticing.
+ * A job whose worker is alive is left to it: after the session goes idle the
+ * worker may still run hooks (verify, retries) before it records the outcome.
+ */
+export function healableJobs<J extends StoredJob>(jobs: ReadonlyArray<J> | null | undefined): J[] {
+  return (jobs ?? []).filter((job) => job.opencodeSessionId && isActiveJob(job) && !isProcessAlive(job.pid));
+}
+
+/** Reconcile jobs whose worker may have exited after the server finished; the server client loads only when there is one. */
+export async function healJobs(workspace: string, jobs: ReadonlyArray<StoredJob> | null | undefined): Promise<void> {
+  const stuck = healableJobs(jobs);
+  if (stuck.length > 0) await (await import("./auto-heal.ts")).autoHealJobs(workspace, stuck);
 }

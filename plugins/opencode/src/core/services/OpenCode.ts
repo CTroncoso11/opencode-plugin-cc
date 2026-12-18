@@ -1,6 +1,4 @@
 import { Context, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
-import { fetchBackgroundJobs } from "../../lib/progress.ts";
-import { getSessionLastActivity } from "../../lib/auto-heal.ts";
 import { errorText } from "../../lib/errors.ts";
 import { eventSessionId, WAKE_TYPES } from "../../lib/session-events.ts";
 import { sessionMessages, usageForSession } from "../../lib/usage.ts";
@@ -174,7 +172,7 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
       Effect.map((list) => list.data.map((provider) => provider.id)),
     ),
   lastActivity: (sessionId, directory) =>
-    Effect.promise((): Promise<unknown> => getSessionLastActivity(sessionId, { cwd: directory })).pipe(
+    Effect.promise(async (): Promise<unknown> => (await import("../../lib/auto-heal.ts")).getSessionLastActivity(sessionId, { cwd: directory })).pipe(
       Effect.map(Schema.decodeUnknownOption(Activity)),
     ),
   backgroundJobs: (directory, sessionIds) =>
@@ -183,7 +181,7 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
       const connected = yield* Effect.option(client(directory, { start: false }));
       if (Option.isNone(connected)) return new Map();
       const entries = yield* Effect.forEach(sessionIds, (sessionId) =>
-        Effect.promise((): Promise<unknown> => fetchBackgroundJobs(connected.value, sessionId)).pipe(
+        Effect.promise(async (): Promise<unknown> => (await import("../../lib/progress.ts")).fetchBackgroundJobs(connected.value, sessionId)).pipe(
           Effect.map((raw) => Option.map(decodeBackgroundJobs(raw), (jobs) => [sessionId, jobs] as const)),
         ), { concurrency: "unbounded" });
       return new Map(entries.flatMap(Option.toArray));

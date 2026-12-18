@@ -18,7 +18,7 @@ const FROM_SOURCE = process.env["OPENCODE_COMPANION_FROM_SOURCE"] === "1";
 /** Only Node reports the scripts a process loaded (NODE_V8_COVERAGE). */
 const NODE = process.versions.bun ? resolveExecutable("node") : process.execPath;
 
-/** The bundled commands load about 320 KiB; all of `effect` in one chunk made it 680 KiB. */
+/** The bundled commands load about 300 KiB; all of `effect` in one chunk made it 680 KiB. */
 const MAX_BUNDLE_BYTES = 400 * 1024;
 
 const HOOK_MODULES = [
@@ -33,15 +33,14 @@ const COMMAND_MODULES = [
   "core/domain/decode.ts", "core/domain/flags.ts", "core/domain/inbox.ts", "core/domain/job.ts", "core/domain/limits.ts", "core/domain/options.ts",
   "core/domain/progress.ts", "core/domain/usage.ts", "core/domain/verify.ts", "core/domain/worktree.ts",
   "core/services/FileLock.ts", "core/services/Git.ts", "core/services/StateStore.ts", "core/services/Workspace.ts",
-  "lib/args.ts", "lib/attachments.ts", "lib/attempts.ts", "lib/audit.ts", "lib/command-name.ts", "lib/commands.ts", "lib/local-day.ts",
+  "lib/args.ts", "lib/attachments.ts", "lib/attempts.ts", "lib/command-name.ts", "lib/commands.ts",
   "lib/log-rotation.ts", "lib/opencode-server.ts", "lib/queue.ts", "lib/session-events.ts", "lib/usage.ts",
 ];
 
 const SERVER_COMMAND_MODULES = [
   ...COMMAND_MODULES,
   "core/promise.ts", "core/domain/models.ts", "core/domain/report.ts", "core/services/CompanionConfig.ts", "core/services/OpenCode.ts",
-  "lib/auto-heal.ts", "lib/claude-session.ts", "lib/cost.ts", "lib/job-labels.ts", "lib/progress-text.ts", "lib/progress.ts", "lib/render.ts",
-  "lib/session-diff.ts", "lib/tracked-jobs.ts",
+  "lib/claude-session.ts", "lib/progress-text.ts", "lib/render.ts",
 ];
 
 interface Startup {
@@ -54,7 +53,7 @@ const STARTUPS: Readonly<Record<string, Startup>> = {
   status: {
     entry: "opencode-companion.mjs",
     args: ["status", "--json"],
-    modules: [...SERVER_COMMAND_MODULES, "core/commands/status.ts", "core/domain/job-view.ts", "core/job-lookup.ts", "core/services/JobHealer.ts", "lib/job-filters.ts"],
+    modules: [...SERVER_COMMAND_MODULES, "core/commands/status.ts", "core/domain/job-view.ts", "core/job-lookup.ts", "core/services/JobHealer.ts", "lib/job-filters.ts", "lib/job-labels.ts"],
   },
   setup: {
     entry: "opencode-companion.mjs",
@@ -66,7 +65,7 @@ const STARTUPS: Readonly<Record<string, Startup>> = {
     args: ["statusline", "--json"],
     modules: [
       ...COMMAND_MODULES, "core/commands/statusline.ts", "core/domain/audit.ts", "core/domain/config.ts", "core/domain/control.ts", "core/services/AuditLog.ts",
-      "core/services/Process.ts", "core/services/Settings.ts", "core/time.ts", "lib/config.ts", "lib/team-config.ts",
+      "core/services/Process.ts", "core/services/Settings.ts", "core/time.ts", "lib/audit.ts", "lib/config.ts", "lib/local-day.ts", "lib/team-config.ts",
     ],
   },
   "Stop hook": { entry: "stop-review-gate-hook.mjs", args: [], modules: [...HOOK_MODULES, "stop-review-gate-hook.ts", "lib/hook-input.ts"] },
