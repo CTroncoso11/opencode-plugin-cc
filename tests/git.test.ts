@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
-import { getGitRoot, snapshotWorktree, worktreeChanges } from "../plugins/opencode/scripts/lib/git.mjs";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { getGitRoot, snapshotWorktree, worktreeChanges } from "../plugins/opencode/src/lib/git.ts";
 
-let tmpDir;
+let tmpDir = "";
 
 beforeEach(async () => {
   tmpDir = createTmpDir("git-test");
@@ -27,6 +27,7 @@ afterEach(() => {
 describe("git", () => {
   it("getGitRoot returns the repo root", async () => {
     const root = await getGitRoot(tmpDir);
+    assert.ok(root);
     assert.equal(path.resolve(root), fs.realpathSync(tmpDir));
   });
 
@@ -45,7 +46,7 @@ describe("git", () => {
     await runCommand("git", ["add", "before.txt"], { cwd: tmpDir });
     const staged = (await runCommand("git", ["diff", "--cached", "--name-only"], { cwd: tmpDir })).stdout;
     const before = await snapshotWorktree(tmpDir);
-    assert.match(before, /^[0-9a-f]{40,64}$/);
+    assert.match(before ?? "", /^[0-9a-f]{40,64}$/);
 
     fs.writeFileSync(path.join(tmpDir, "README.md"), "# Test\nchanged\n");
     fs.writeFileSync(path.join(tmpDir, "new.txt"), "new\n");
@@ -53,8 +54,8 @@ describe("git", () => {
     fs.writeFileSync(path.join(tmpDir, "ignored", "skip.txt"), "skip\n");
 
     const changes = await worktreeChanges(tmpDir, before);
-    assert.deepEqual(changes.files, ["README.md", "new.txt"]);
-    assert.match(changes.stat, /2 files changed, 2 insertions\(\+\)/);
+    assert.deepEqual(changes?.files, ["README.md", "new.txt"]);
+    assert.match(changes?.stat ?? "", /2 files changed, 2 insertions\(\+\)/);
     const stagedAfter = (await runCommand("git", ["diff", "--cached", "--name-only"], { cwd: tmpDir })).stdout;
     assert.equal(stagedAfter, staged, "the user's index is untouched");
   });

@@ -6,7 +6,7 @@ import { Limits } from "./limits.ts";
 import { BackgroundJob, JobProgress } from "./progress.ts";
 import { Usage } from "./usage.ts";
 import { VerifyResult } from "./verify.ts";
-import { IsolationInfo, WorktreeInfo, type ChangeSource } from "./worktree.ts";
+import { IsolationInfo, UndoneInfo, WorktreeInfo, type ChangeSource } from "./worktree.ts";
 
 export {
   enrichJob, formatDuration, inferPhase, isActiveJob, matchJobReference, PHASE_LOG_LINES, sortNewestFirst, type JobMatch,
@@ -105,6 +105,7 @@ export const JobFieldsSchema = {
   worktreeBefore: Text,
   worktreeAfter: Text,
   isolation: Schema.optional(Schema.NullOr(IsolationInfo)),
+  undone: Schema.optional(Schema.NullOr(UndoneInfo)),
   verify: Schema.optional(Schema.NullOr(VerifyResult)),
   inbox: Schema.optional(Schema.Array(InboxItem)),
   answeredInput: Schema.optional(Schema.Array(Schema.String)),

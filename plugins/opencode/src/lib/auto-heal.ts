@@ -86,7 +86,7 @@ function verifyUnfinished(job: StoredJob): boolean {
 
 /** Save the end snapshot the dead worker did not save, so undo and apply work. */
 async function recordHealedEnd(workspace: string, jobId: string): Promise<void> {
-  const { recordStoppedJob } = await import("../../scripts/lib/isolation.mjs");
+  const { recordStoppedJob } = await import("./isolation.ts");
   await recordStoppedJob(workspace, jobId);
 }
 

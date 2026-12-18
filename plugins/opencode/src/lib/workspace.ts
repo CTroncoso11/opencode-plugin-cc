@@ -2,7 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { getGitRoot } from "../../scripts/lib/git.mjs";
+import { getGitRoot } from "./git.ts";
 import { usageError } from "./errors.ts";
 
 /** Check `cwd` (as given with --cwd) and return its absolute path; the process folder when absent. */

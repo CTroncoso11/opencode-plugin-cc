@@ -18,7 +18,7 @@ test("JobPruner loads the packs itself, so the jobs they retain are kept", async
     config: {},
     jobs: [
       { id: "task-old", status: "completed", completedAt: old, updatedAt: old },
-      { id: "task-pending", status: "completed", completedAt: old, updatedAt: old, worktree: { path: path.join(workspace, "gone") } },
+      { id: "task-pending", status: "completed", completedAt: old, updatedAt: old, worktree: { path: path.join(workspace, "gone"), branch: "opencode/task-pending", base: "abc" } },
     ],
   });
   const prune = Effect.flatMap(JobPruner, (pruner) => pruner.prune(workspace, { days: 7, dryRun: false }));

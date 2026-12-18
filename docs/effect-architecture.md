@@ -60,14 +60,14 @@ Command programs get a service with `yield* Name`; the command module exports
 | `CompanionConfig` | Values read once from the environment (Claude session ID, setup retry delay) | environment | - |
 | `Settings` | v3 settings: global, then per workspace, with defaults | on `src/lib/config.ts` | - |
 | `Process` | `which`, `run`, `isAlive`, `spawnOrphan`, `scoped` child | native on `src/lib/process.ts` | - |
-| `Git` | `root`, `snapshot`, `diff`, `changes` | wraps `scripts/lib/git.mjs` | native |
+| `Git` | `root`, `snapshot`, `diff`, `changes` | on `src/lib/git.ts` | native |
 | `Workspace` | Resolve `--cwd` to the git root | on `Git` | - |
 | `FileLock` | Scoped cross-process lock | native (`Schedule` retries, `LockTimeoutError`) | - |
 | `StateStore` | Read and update `state.json`, job logs | native; `modify` under `FileLock` with an atomic write | - |
 | `JobHealer` | Reconcile jobs that finished on the server while their worker died | wraps the v3 `healJobs` (`auto-heal.mjs`) | native on `OpenCode` + `StateStore` + `Git` |
 | `OpenCode` | The V2 service: probe, version, providers, last activity, background jobs, client | promise client, decodes with Schema | sessions, prompts, completion (events with polling fallback), permissions, diff |
-| `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` | - |
-| `Worktree` | Scoped job worktree with apply/discard | wraps `worktree.mjs` | native on `Git` |
+| `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` | native |
+| `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | on `src/lib/worktree.ts` | native on `Git` |
 | `Notifier` | Desktop notifications; `NotifierSilent` when off | wraps `notify.mjs` | native on `Process` |
 | `AuditLog` | Audit lines of finished jobs, decoded with Schema | native on `src/lib/audit.ts` | - |
 | `Clock`, `Console`, `Random` | Effect built-ins | default services | `TestClock`, `TestConsole` in tests |

@@ -7,7 +7,10 @@ import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../..
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CONFIG_DEFAULTS, type Config, type ModelChoice } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { ModelCatalog } from "../../plugins/opencode/src/core/domain/models.ts";
-import { CommandFailedError, OpenCodeError, UsageError, type CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
+import { CommandFailedError, GitError, OpenCodeError, UsageError, type CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
+import type {
+  ApplyPatchOptions, ApplyResult, JobWorktreeDiff, PatchChange, SnapshotObjects, SnapshotPatch,
+} from "../../plugins/opencode/src/core/domain/worktree.ts";
 import { AuditLog } from "../../plugins/opencode/src/core/services/AuditLog.ts";
 import { CompanionConfig } from "../../plugins/opencode/src/core/services/CompanionConfig.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
@@ -21,6 +24,7 @@ import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
 import type { JsonRecord } from "../../plugins/opencode/src/lib/json.ts";
 import { readJob } from "../../plugins/opencode/src/lib/job-control.ts";
+import { Worktree } from "../../plugins/opencode/src/core/services/Worktree.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
 import type { JobData, StateData } from "../../plugins/opencode/src/lib/state.ts";
 
@@ -79,6 +83,23 @@ export interface World {
   readonly settings?: Readonly<Record<string, Partial<Config>>>;
   /** What JobPruner.prune reports; defaults to an empty report that keeps every job. */
   readonly prune?: (workspace: string, request: PruneRequest) => PruneReport;
+  readonly worktree?: WorktreeWorld;
+}
+
+/** Job worktrees and snapshots as the Worktree service sees them. */
+export interface WorktreeWorld {
+  /** Worktree folders that exist. */
+  readonly folders?: ReadonlyArray<string>;
+  /** Branches that exist without their folder. */
+  readonly branches?: ReadonlyArray<string>;
+  /** What every worktree shows changed; a missing diff fails. */
+  readonly diff?: JobWorktreeDiff;
+  /** The patch between two snapshots; a missing one fails. */
+  readonly patch?: (from: string, to: string, paths?: ReadonlyArray<string>) => SnapshotPatch | undefined;
+  /** How a patch applies; by default every file applies. */
+  readonly applyPatch?: (change: PatchChange, options: ApplyPatchOptions) => Effect.Effect<ApplyResult>;
+  readonly ignored?: ReadonlyArray<string>;
+  readonly leftover?: string;
 }
 
 export interface Recorder {
@@ -101,10 +122,18 @@ export interface Recorder {
   readonly pruned: Array<{ readonly workspace: string; readonly request: PruneRequest }>;
   readonly swept: string[];
   readonly processRuns: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }>;
+  /** Every state StateStore.modify wrote, in order. */
+  readonly states: Array<{ readonly workspace: string; readonly state: StateData }>;
+  readonly patches: Array<{ readonly change: PatchChange; readonly options: ApplyPatchOptions }>;
+  readonly patchRequests: Array<{ readonly from: string; readonly to: string; readonly paths: ReadonlyArray<string> | undefined }>;
+  readonly discarded: string[];
+  readonly pinned: Array<{ readonly jobId: string; readonly objects: SnapshotObjects }>;
+  readonly unpinned: Array<ReadonlyArray<string>>;
+  readonly ignoreChecks: Array<ReadonlyArray<string>>;
 }
 
 export type TestServices =
-  | AuditLog | CompanionConfig | Git | JobHealer | JobPruner | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace;
+  | AuditLog | CompanionConfig | Git | JobHealer | JobPruner | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace | Worktree;
 
 const AGENT_DEFAULT: ModelChoice = { model: undefined, source: "agent default", profile: null };
 
@@ -114,7 +143,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
   const recorder: Recorder = {
     healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], audited: [], appended: [],
     modelRequests: [], checkedModels: [], settingWrites: [], healRequests: [], pruned: [], swept: [], processRuns: [],
+    states: [], patches: [], patchRequests: [], discarded: [], pinned: [], unpinned: [], ignoreChecks: [],
   };
+  const trees = world.worktree ?? {};
+  const gitFailure = (message: string) => Effect.fail(new GitError({ message }));
   const stateOf = (workspace: string): WorkspaceState => ({
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
     jobs: world.states?.[workspace]?.jobs ?? [],
@@ -253,8 +285,39 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       jobLogPath: (workspace, jobId) => Effect.succeed(logPath(workspace, jobId)),
       readLogTail: (_workspace, jobId, lines) => Effect.succeed((world.logs?.[jobId] ?? []).slice(-lines)),
       modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>
-        Effect.sync(() => f({ config: { ...stateOf(workspace).config }, jobs: stateOf(workspace).jobs.map((job) => ({ ...job })) })[0]),
+        Effect.sync(() => {
+          const [result, state] = f({ config: { ...stateOf(workspace).config }, jobs: stateOf(workspace).jobs.map((job) => ({ ...job })) });
+          recorder.states.push({ workspace, state });
+          return result;
+        }),
       upsertJob: (workspace, job) => Effect.sync(() => void recorder.upserts.push({ workspace, job })),
+    }),
+    Layer.succeed(Worktree, {
+      acquire: () => notInTests("Worktree.acquire"),
+      diff: () => (trees.diff ? Effect.succeed(trees.diff) : gitFailure("no worktree diff in this test")),
+      apply: () => notInTests("Worktree.apply"),
+      discard: (_repo, worktree) => Effect.sync(() => {
+        recorder.discarded.push(worktree.path);
+        return { leftover: trees.leftover ?? null };
+      }),
+      present: (worktree) => Effect.succeed(trees.folders?.includes(worktree.path) ?? false),
+      exists: (_repo, worktree) =>
+        Effect.succeed((trees.folders?.includes(worktree.path) ?? false) || (trees.branches?.includes(worktree.branch) ?? false)),
+      patch: (_repo, from, to, paths) => Effect.suspend(() => {
+        recorder.patchRequests.push({ from, to, paths });
+        const patch = trees.patch?.(from, to, paths);
+        return patch ? Effect.succeed(patch) : gitFailure(`Cannot compare ${from} with ${to}.`);
+      }),
+      applyPatch: (_repo, change, options = {}) => Effect.suspend(() => {
+        recorder.patches.push({ change, options });
+        return trees.applyPatch?.(change, options) ?? Effect.succeed({ applied: !options.checkOnly, files: change.files, conflicts: [] });
+      }),
+      pin: (_repo, jobId, objects) => Effect.sync(() => void recorder.pinned.push({ jobId, objects })),
+      unpin: (_repo, jobIds) => Effect.sync(() => void recorder.unpinned.push(jobIds)),
+      ignored: (_repo, files) => Effect.sync(() => {
+        recorder.ignoreChecks.push(files);
+        return files.filter((file) => trees.ignored?.includes(file));
+      }),
     }),
     Layer.succeed(Workspace, {
       resolve: (cwd) =>
