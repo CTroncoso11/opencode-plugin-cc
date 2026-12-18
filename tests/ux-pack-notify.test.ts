@@ -89,7 +89,7 @@ describe("remote notification of a finished job", () => {
     assert.deepEqual(received.map((entry) => [entry.method, entry.title, entry.body]), [["POST", "OpenCode job completed", "Ship it (task-notify1)"]]);
   });
 
-  it("sends a waiting notification when a job starts to wait, and honours minSeconds", async () => {
+  it("sends a waiting notification when a job starts to wait, whatever minSeconds says", async () => {
     await import("../plugins/opencode/src/lib/job-hooks/remote-notify.ts");
     const { setConfigValue } = await import("../plugins/opencode/src/lib/config.ts");
     const { upsertJob } = await import("../plugins/opencode/src/lib/state.ts");
@@ -97,12 +97,9 @@ describe("remote notification of a finished job", () => {
     setConfigValue("global", "notifications", { ntfy: `${base}/topic`, events: ["waiting"], minSeconds: 60 });
     received.length = 0;
     const waiting = { type: "task", status: "waiting-input", title: "Ask me" };
-    upsertJob(workspace, { id: "task-wait-long", ...waiting });
-    upsertJob(workspace, { id: "task-wait-long", createdAt: new Date(Date.now() - 120_000).toISOString() });
     upsertJob(workspace, { id: "task-wait-short", ...waiting });
     await announceWaiting(workspace, "task-wait-short");
-    await announceWaiting(workspace, "task-wait-long");
     await waitFor("the waiting notification", () => received.length >= 1);
-    assert.deepEqual(received.map((entry) => [entry.title, entry.body]), [["OpenCode job waits for input", "Ask me (task-wait-long): waits for input: an answer"]]);
+    assert.deepEqual(received.map((entry) => [entry.title, entry.body]), [["OpenCode job waits for input", "Ask me (task-wait-short): waits for input: an answer"]]);
   });
 });

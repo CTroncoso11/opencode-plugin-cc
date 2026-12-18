@@ -14,7 +14,7 @@ A job stopped by a watchdog failed; its status reads `failed (stopped: budget)` 
 
 Sections that need Claude to act:
 
-- `### Isolated Worktree`: branch, path, state (`pending`, `applied`, `discarded`, `undone`), the patch file and, while pending, the diff. A pending worktree waits for `apply <task-id>` or `discard <task-id>`; ask the user which one.
+- `### Isolated Worktree`: branch, path, state (`pending`, `applied`, `discarded`, `undone`, `published`), the patch file and, while pending, the diff. A pending worktree waits for `apply <task-id>` or `discard <task-id>`; ask the user which one. `published`: `open-pr` pushed the branch and opened the pull request (its URL is in the report); nothing is left to apply.
 - `### Edit Rules`: warns about files changed outside the `--allow-path` rules. Point such files out to the user.
 - `### Verify`: the `--verify` result. A failed verify also fails the job.
 - `### Plan awaiting approval` (`--plan-first`): the output is a plan and nothing was changed. Ask the user, then `approve <job-id>`, or revise with `task --resume-job <job-id> --plan-first` (see the `opencode-runtime` skill).

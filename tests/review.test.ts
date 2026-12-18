@@ -328,6 +328,8 @@ test("a review without a verdict block is asked for it once, in the same session
   assert.equal(missing.exitCode, 0, missing.stderr);
   assert.match(missing.stdout, /\*\*Warning\*\*: The review gave no valid verdict, also when asked for it again/);
   assert.equal(promptCalls(never.calls).length, 2, "it is asked only once more");
+  const again = await cli(t, never.baseUrl)("review", "--cwd", repo);
+  assert.doesNotMatch(again.stdout, /Review Cache/, "a review without a verdict is not cached");
 });
 
 const FALLBACK_SETTINGS = ["profiles.smart=vendor/model/name#high", "routing.fallback=smart"];

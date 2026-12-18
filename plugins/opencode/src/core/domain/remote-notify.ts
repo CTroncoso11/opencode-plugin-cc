@@ -49,9 +49,9 @@ export function notificationEventOf(job: Pick<JobRecord, "status" | "stopReason"
   return "failed";
 }
 
-const ranSeconds = ({ createdAt, completedAt, status }: Pick<JobRecord, "createdAt" | "completedAt" | "status">, nowMs: number): number | null => {
+const ranSeconds = ({ createdAt, completedAt }: Pick<JobRecord, "createdAt" | "completedAt">): number | null => {
   const started = Date.parse(createdAt ?? "");
-  const ended = status === "waiting-input" ? nowMs : Date.parse(completedAt ?? "");
+  const ended = Date.parse(completedAt ?? "");
   return Number.isNaN(started) || Number.isNaN(ended) ? null : (ended - started) / 1000;
 };
 
@@ -61,21 +61,19 @@ const waitingReason = ({ inbox }: Pick<JobRecord, "inbox">): string =>
   `waits for input: ${(inbox ?? []).map((item) => (item.kind === "permission" ? `permission ${item.action}` : item.title)).join("; ") || "an answer"}`;
 
 export interface NotifyTiming {
-  /** Jobs that ran fewer seconds than this do not notify. */
+  /** Jobs that ran fewer seconds than this do not notify; a job that waits always does, since it is blocked. */
   readonly minSeconds: number;
-  /** The clock; a job that waits is measured up to it. */
-  readonly nowMs: number;
 }
 
-/** The message for a job, or none when it is not an event the user asked for or it ran under `minSeconds`. */
+/** The message for a job, or none when it is not an event the user asked for or it ended under `minSeconds` (a waiting job never does). */
 export function remoteMessage(
   job: Pick<JobRecord, "id" | "type" | "status" | "createdAt" | "completedAt" | "stopReason" | "errorMessage" | "title" | "recipe" | "request" | "name" | "inbox">,
   events: ReadonlyArray<NotificationEvent>,
-  { minSeconds, nowMs }: NotifyTiming = { minSeconds: MIN_NOTIFY_SECONDS, nowMs: Date.now() },
+  { minSeconds }: NotifyTiming = { minSeconds: MIN_NOTIFY_SECONDS },
 ): RemoteMessage | null {
   const event = notificationEventOf(job);
   if (event === null || !events.includes(event)) return null;
-  const seconds = ranSeconds(job, nowMs);
+  const seconds = event === "waiting" ? null : ranSeconds(job);
   if (seconds !== null && seconds < minSeconds) return null;
   const label = `${job.name ?? jobTitle(job) ?? job.type ?? "job"} (${job.id})`;
   const reason = event === "completed" ? null : oneLine(event === "waiting" ? waitingReason(job) : job.stopReason ?? job.errorMessage ?? "no details");

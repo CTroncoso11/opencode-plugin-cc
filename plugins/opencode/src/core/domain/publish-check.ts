@@ -12,10 +12,17 @@ export interface PublishCheckInput {
   readonly workspace: string;
 }
 
-const ADDED = /^\+(?!\+\+)/;
-
-const addedText = (patch: string): string =>
-  patch.split("\n").filter((line) => ADDED.test(line)).map((line) => line.slice(1)).join("\n");
+/** The added lines of a patch; lines between `diff --git` and the first hunk are file headers. */
+const addedText = (patch: string): string => {
+  const added: string[] = [];
+  let header = false;
+  for (const line of patch.split("\n")) {
+    if (line.startsWith("diff --git ")) header = true;
+    else if (header && line.startsWith("@@")) header = false;
+    else if (!header && line.startsWith("+")) added.push(line.slice(1));
+  }
+  return added.join("\n");
+};
 
 /** The reasons the commit must not be pushed; none when it may go. */
 export function publishProblems({ files, patch, protectedPaths, allowProtected, allowSecrets, workspace }: PublishCheckInput): ReadonlyArray<string> {

@@ -220,7 +220,7 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
     yield* upsert({ verdict: verdicts });
     const result = { rendered: yield* attempt(() => renderReview(text, target, { focus, adversarial: challenge })), summary: text.slice(0, 500) };
     // Another model than the one the key names answered a fallback review.
-    if (key && !challenge?.error && !fellBack && !challenge?.fellBack) {
+    if (key && verdicts.review && !challenge?.error && !fellBack && !challenge?.fellBack) {
       const finished = yield* attempt(() => findJob(workspace, jobId));
       const createdAt = yield* nowIso;
       const failure = writeReviewCache(workspace, key, {

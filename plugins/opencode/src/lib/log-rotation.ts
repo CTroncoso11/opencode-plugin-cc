@@ -42,7 +42,12 @@ function moveToRotated(file: string): void {
     const aside = `${rotated}.stale`;
     removeQuietly(aside);
     fs.renameSync(rotated, aside);
-    fs.renameSync(file, rotated);
+    try {
+      fs.renameSync(file, rotated);
+    } catch (error) {
+      fs.renameSync(aside, rotated);
+      throw error;
+    }
     removeQuietly(aside);
   }
 }

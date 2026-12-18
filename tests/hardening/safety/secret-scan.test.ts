@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import { assertNoSecrets, describeSecretFindings, scanSecrets } from "../../../plugins/opencode/src/lib/secret-scan.ts";
+import { publishProblems } from "../../../plugins/opencode/src/core/domain/publish-check.ts";
 
 const join = (...parts: string[]): string => parts.join("");
 const alnum = (length: number): string => "aB3dE5gH7jK9mN1pQ2sT4vW6yZ8".repeat(4).slice(0, length);
@@ -201,4 +202,12 @@ describe("assertNoSecrets", () => {
     assert.doesNotThrow(() => assertNoSecrets(key, { allow: true }));
     assert.throws(() => assertNoSecrets(key, { allow: false }));
   });
+});
+
+it("publishProblems scans an added line that starts with ++ and skips file headers", () => {
+  const secret = `AWS_SECRET_ACCESS_KEY: ${join("wJalrXUtnFEMI", "/K7MDENG/bPxRfiCYEXAMPLEKEY")}`;
+  const input = { files: [], protectedPaths: [], allowProtected: false, allowSecrets: false, workspace: "/ws" };
+  const patch = (line: string) => `diff --git a/a.txt b/a.txt\nindex 1..2 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +1 @@\n${line}\n`;
+  assert.equal(publishProblems({ ...input, patch: patch(`++${secret}`) }).length, 1);
+  assert.equal(publishProblems({ ...input, patch: patch("+clean") }).length, 0);
 });

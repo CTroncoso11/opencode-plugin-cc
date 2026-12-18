@@ -1,4 +1,4 @@
-import { Console, Effect, Layer } from "effect";
+import { Console, Effect, Layer, Schema } from "effect";
 import { EXIT } from "../../lib/errors.ts";
 import { commandInput } from "../cli.ts";
 import { PullRequest, pullRequestBody, repoPath, RepoInfo } from "../domain/github.ts";
@@ -97,8 +97,11 @@ export const openPr = (argv: ReadonlyArray<string>) =>
         const allowProtected = options["allow-protected"] === true || (located.found && located.job.editRules?.allowProtected === true);
         yield* guardCommit(worktree.path, result.workspace, worktree.base, { protectedPaths: allowProtected, secrets: options["allow-secrets"] === true });
         yield* git(worktree.path, ["push", "-u", "origin", worktree.branch]);
-        const created = yield* requestJson(PullRequest, "POST", `${repoPath(repo)}/pulls`, { title, head: worktree.branch, base, body, draft: opened.draft });
-        yield* markIsolation(result.workspace, worktree.path, { state: "published", pullRequest: created.html_url });
+        const [existing] = yield* getJson(Schema.Array(PullRequest), `${repoPath(repo)}/pulls?state=open&head=${encodeURIComponent(`${repo.owner}:${worktree.branch}`)}`);
+        const created = existing ?? (yield* requestJson(PullRequest, "POST", `${repoPath(repo)}/pulls`, { title, head: worktree.branch, base, body, draft: opened.draft }));
+        yield* markIsolation(result.workspace, worktree.path, { state: "published", pullRequest: created.html_url }).pipe(
+          Effect.catch((failure) => Console.error(`The pull request is open (${created.html_url}) but the worktree could not be marked published: ${failure.message}`)),
+        );
         return created;
       })
       : Effect.succeed(null);

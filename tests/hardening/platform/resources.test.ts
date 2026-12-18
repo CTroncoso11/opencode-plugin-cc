@@ -62,6 +62,24 @@ test("rotation loses no line a writer holding the log open appends before or aft
   assert.match(fs.readFileSync(rotatedLogPath(file), "utf8"), /again/);
 });
 
+test("rotation keeps the old .1 when the live file cannot be renamed after .1 was moved aside", (t) => {
+  const dir = createTmpDir("opencode-log-restore");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "task-1.log");
+  const rotated = rotatedLogPath(file);
+  fs.writeFileSync(rotated, "old rotated\n");
+  t.mock.method(fs, "renameSync", (from: fs.PathLike, to: fs.PathLike) => {
+    if (from === file) throw new Error("held");
+    fs.writeFileSync(to, fs.readFileSync(from));
+    fs.rmSync(from);
+  });
+  fs.writeFileSync(file, "live\n".repeat(30));
+  assert.equal(rotateLog(file, 100), false);
+  t.mock.restoreAll();
+  assert.equal(fs.readFileSync(rotated, "utf8"), "old rotated\n");
+  assert.match(fs.readFileSync(file, "utf8"), /^live/);
+});
+
 test("rotation skips while another process rotates, and the audit append runs under the audit lock", async (t) => {
   const dir = createTmpDir("opencode-log-lock");
   useDataDir(t, createTmpDir("opencode-audit-lock"));

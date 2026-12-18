@@ -283,18 +283,17 @@ test("remoteMessage skips jobs shorter than the minimum and maps waiting-input t
   assert.equal(remoteMessage(finished({ id: "w", status: "waiting-input", ...span(120) }), ["waiting"])?.event, "waiting");
 });
 
-test("remoteMessage honours the configured minimum, measures a waiting job up to now and says what it waits on", () => {
+test("remoteMessage honours the configured minimum, never holds back a waiting job and says what it waits on", () => {
   const created = "2026-01-01T00:00:00.000Z";
   const at = (seconds: number) => Date.parse(created) + seconds * 1000;
   const quick = finished({ id: "q", status: "completed", createdAt: created, completedAt: new Date(at(5)).toISOString() });
-  assert.equal(remoteMessage(quick, ["completed"], { minSeconds: 10, nowMs: at(5) }), null);
-  assert.equal(remoteMessage(quick, ["completed"], { minSeconds: 0, nowMs: at(5) })?.event, "completed");
+  assert.equal(remoteMessage(quick, ["completed"], { minSeconds: 10 }), null);
+  assert.equal(remoteMessage(quick, ["completed"], { minSeconds: 0 })?.event, "completed");
   const waiting = finished({
     id: "w", status: "waiting-input", createdAt: created,
     inbox: [{ id: "frm", kind: "question", title: "Questions", fields: [] }, { id: "per", kind: "permission", action: "shell", resources: [], save: [], message: null }],
   });
-  assert.equal(remoteMessage(waiting, ["waiting"], { minSeconds: 60, nowMs: at(30) }), null);
-  assert.equal(remoteMessage(waiting, ["waiting"], { minSeconds: 60, nowMs: at(90) })?.body, "task (w): waits for input: Questions; permission shell");
+  assert.equal(remoteMessage(waiting, ["waiting"], { minSeconds: 60 })?.body, "task (w): waits for input: Questions; permission shell");
 });
 
 test("remoteRequests builds one request per configured service", () => {

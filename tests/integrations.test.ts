@@ -67,7 +67,8 @@ const fakeApi = (routes: Readonly<Record<string, unknown>>): Api => {
   const layer = Layer.succeed(GitHub, {
     request: (method, path, body) => {
       requests.push({ method, path, body });
-      const key = path.split("?")[0] ?? path;
+      const bare = path.split("?")[0] ?? path;
+      const key = Object.hasOwn(routes, `${method} ${bare}`) ? `${method} ${bare}` : bare;
       return Object.hasOwn(routes, key)
         ? Effect.succeed(routes[key])
         : Effect.fail(new UsageError({ message: `unexpected ${method} ${path}` }));
@@ -371,6 +372,7 @@ test("open-pr commits the worktree, pushes the branch and opens the pull request
   const job = createJobRecord(workspace, "task", PR_JOB_FIELDS);
   const api = fakeApi({
     "/repos/acme/app": { default_branch: "main" },
+    "GET /repos/acme/app/pulls": [],
     "/repos/acme/app/pulls": { number: 21, html_url: "https://gh/pull/21" },
   });
   const git = fakeProcess((call) => ok(call.args[2] === "status" ? " M a.ts\n" : ""));
@@ -391,7 +393,7 @@ test("open-pr commits the worktree, pushes the branch and opens the pull request
 test("open-pr resumes after a failed push without a second commit, and --no-push stops after the commit", async (t) => {
   const workspace = finishedWorkspace(t);
   const job = createJobRecord(workspace, "task", PR_JOB_FIELDS);
-  const routes = { "/repos/acme/app": { default_branch: "main" }, "/repos/acme/app/pulls": { number: 22, html_url: "https://gh/pull/22" } };
+  const routes = { "/repos/acme/app": { default_branch: "main" }, "GET /repos/acme/app/pulls": [], "/repos/acme/app/pulls": { number: 22, html_url: "https://gh/pull/22" } };
   const dirty = (pushFails: boolean) => fakeProcess((call) => {
     if (call.args[2] === "push" && pushFails) return failed("network down");
     return ok(call.args[2] === "status" ? " M a.ts\n" : "");
@@ -415,6 +417,18 @@ test("open-pr resumes after a failed push without a second commit, and --no-push
   assert.equal(api.requests.some((request) => request.method === "POST"), true);
 });
 
+test("open-pr reuses the open pull request of the branch instead of opening a second one", async (t) => {
+  const workspace = finishedWorkspace(t);
+  const job = createJobRecord(workspace, "task", PR_JOB_FIELDS);
+  const api = fakeApi({
+    "/repos/acme/app": { default_branch: "main" },
+    "GET /repos/acme/app/pulls": [{ number: 29, html_url: "https://gh/pull/29" }],
+  });
+  const out = succeeded(await runCommand(openPr([job.id, "--json", "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(prLayer, api.layer, fakeProcess(() => ok("")).layer)))));
+  assert.equal(jsonField(out.stdout.join("\n"), "url"), "https://gh/pull/29");
+  assert.equal(api.requests.some((request) => request.method === "POST"), false);
+});
+
 test("open-pr --dry-run changes nothing, and it refuses a job that is not a completed pending worktree", async (t) => {
   const workspace = finishedWorkspace(t);
   const job = createJobRecord(workspace, "task", PR_JOB_FIELDS);
@@ -433,9 +447,9 @@ test("open-pr --dry-run changes nothing, and it refuses a job that is not a comp
   assert.equal(failureCode(await runCommand(openPr(["--cwd", workspace]).pipe(Effect.provide(layer)))), EXIT.USAGE);
 });
 
-const prRoutes = { "/repos/acme/app": { default_branch: "main" }, "/repos/acme/app/pulls": { number: 23, html_url: "https://gh/pull/23" } };
+const prRoutes = { "/repos/acme/app": { default_branch: "main" }, "GET /repos/acme/app/pulls": [], "/repos/acme/app/pulls": { number: 23, html_url: "https://gh/pull/23" } };
 
-const SECRET_PATCH = "diff --git a/a.ts b/a.ts\n+++ b/a.ts\n+const key = \"AKIAIOSFODNN7EXAMPLQ\";\n+const token = \"ghp_abcdefghijklmnopqrstuvwxyz0123456789\";\n";
+const SECRET_PATCH = "diff --git a/a.ts b/a.ts\n+++ b/a.ts\n@@ -0,0 +1,2 @@\n+const key = \"AKIAIOSFODNN7EXAMPLQ\";\n+const token = \"ghp_abcdefghijklmnopqrstuvwxyz0123456789\";\n";
 
 const gitWith = (files: string, patch: string) => fakeProcess((call) => {
   if (call.args[2] === "status") return ok(" M a.ts\n");

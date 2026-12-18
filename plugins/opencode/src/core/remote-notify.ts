@@ -1,6 +1,6 @@
 // Send a finished job to the services in the `notifications` setting.
 
-import { Clock, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 import { CONFIG_DEFAULTS } from "./domain/config.ts";
 import { MIN_NOTIFY_SECONDS, remoteMessage, remoteRequests, type RemoteTarget } from "./domain/remote-notify.ts";
 import type { JobRecord } from "./domain/job.ts";
@@ -19,7 +19,6 @@ export const notifyRemote = (job: JobRecord, workspace: string): Effect.Effect<R
     const { notifications } = yield* (yield* Settings).get(workspace);
     const message = remoteMessage(job, notifications.events ?? CONFIG_DEFAULTS.notifications.events ?? [], {
       minSeconds: notifications.minSeconds ?? MIN_NOTIFY_SECONDS,
-      nowMs: yield* Clock.currentTimeMillis,
     });
     if (!message) return [];
     return yield* Effect.forEach(
