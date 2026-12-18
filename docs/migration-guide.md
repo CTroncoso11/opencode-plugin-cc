@@ -79,7 +79,7 @@ chunk stays small.
 | `ReviewGate` | `resetBaseline` | wraps `scripts/lib/review-gate.mjs` |
 | `Worktree` | `acquire` (scoped: discard on failure, apply or keep on success), `diff`, `apply`, `discard` | wraps `scripts/lib/worktree.mjs` |
 | `Notifier` | `notify` | `NotifierLive`, `NotifierSilent` |
-| `AuditLog` | `recordJob`, `append`, `read` | wraps `scripts/lib/audit.mjs` |
+| `AuditLog` | `recordJob`, `append`, `read` | native on `src/lib/audit.ts` |
 
 Other helpers: `src/core/time.ts` (`nowIso`, `startOfDay`, `millisSince`, all on
 `Clock`), `src/core/fs.ts` (`writeJsonAtomic` with `Schedule` retries of

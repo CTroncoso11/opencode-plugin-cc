@@ -31,6 +31,10 @@ const COMMANDS = {
     const { taskResumeCandidate, layer } = await import("./commands/task-resume-candidate.ts");
     return runCommand("task-resume-candidate", taskResumeCandidate(argv), layer);
   },
+  cost: async (argv) => {
+    const { cost, layer } = await import("./commands/cost.ts");
+    return runCommand("cost", cost(argv), layer);
+  },
   cancel: async (argv) => {
     const { cancel, layer } = await import("./commands/cancel.ts");
     return runCommand("cancel", cancel(argv), layer);

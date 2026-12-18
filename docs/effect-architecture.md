@@ -69,7 +69,7 @@ Command programs get a service with `yield* Name`; the command module exports
 | `ReviewGate` | The stop gate baseline | wraps `review-gate.mjs` | native |
 | `Worktree` | Scoped job worktree with apply/discard | wraps `worktree.mjs` | native on `Git` |
 | `Notifier` | Desktop notifications; `NotifierSilent` when off | wraps `notify.mjs` | native on `Process` |
-| `AuditLog` | Audit lines of finished jobs, decoded with Schema | wraps `audit.mjs` | native |
+| `AuditLog` | Audit lines of finished jobs, decoded with Schema | native on `src/lib/audit.ts` | - |
 | `Clock`, `Console`, `Random` | Effect built-ins | default services | `TestClock`, `TestConsole` in tests |
 
 Rules:

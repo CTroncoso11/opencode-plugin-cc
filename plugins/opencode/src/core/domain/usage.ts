@@ -19,6 +19,4 @@ export const Usage = Schema.Struct({
 });
 export type Usage = typeof Usage.Type;
 
-export function emptyUsage(): Usage {
-  return { tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, costUSD: 0, steps: 0, cacheHitRatio: null };
-}
+export { emptyUsage } from "../../lib/usage.ts";

@@ -1,5 +1,5 @@
 import { Context, Effect, Layer, Option, Schema } from "effect";
-import { appendAudit, readAudit, recordAudit } from "../../../scripts/lib/audit.mjs";
+import { appendAudit, readAudit, recordAudit } from "../../lib/audit.ts";
 import type { JsonRecord } from "../../lib/json.ts";
 import { AuditEntry, type AuditFilter } from "../domain/audit.ts";
 
@@ -18,5 +18,5 @@ const decodeEntry = Schema.decodeUnknownOption(AuditEntry);
 export const AuditLogLive = Layer.succeed(AuditLog, {
   recordJob: (workspace, jobId) => Effect.sync(() => recordAudit(workspace, jobId)),
   append: (workspace, record) => Effect.sync(() => appendAudit(workspace, record)),
-  read: (filter = {}) => Effect.sync(() => readAudit(filter).flatMap((entry: unknown) => Option.toArray(decodeEntry(entry)))),
+  read: (filter = {}) => Effect.sync(() => readAudit(filter).flatMap((entry) => Option.toArray(decodeEntry(entry)))),
 });

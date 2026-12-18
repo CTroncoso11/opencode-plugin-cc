@@ -1,10 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { sumUsage, usageForSession, emptyUsage } from "../plugins/opencode/scripts/lib/usage.mjs";
+import { sumUsage, usageForSession, emptyUsage, type MessagePage, type TokenCounts, type UsageMessage } from "../plugins/opencode/src/lib/usage.ts";
 import { serveV2 } from "./v2-fixture.mjs";
 
-const step = (created, tokens, cost) => ({ type: "assistant", time: { created }, tokens, cost });
-const tokens = (input, output, read = 0, write = 0, reasoning = 0) => ({ input, output, reasoning, cache: { read, write } });
+const step = (created: number, tokens: TokenCounts | undefined, cost: number | undefined): UsageMessage =>
+  ({ type: "assistant", time: { created }, tokens, cost });
+const tokens = (input: number, output: number, read = 0, write = 0, reasoning = 0): TokenCounts =>
+  ({ input, output, reasoning, cache: { read, write } });
 
 describe("usage", () => {
   it("adds tokens, cost and steps of assistant messages and compactions", () => {
@@ -27,23 +29,23 @@ describe("usage", () => {
   });
 
   it("pages through a session newest first and stops at sinceMs", async () => {
-    const pages = {
+    const pages: Readonly<Record<string, MessagePage<UsageMessage>>> = {
       first: { data: [step(50, tokens(1, 1), 1), step(40, tokens(1, 1), 1)], cursor: { next: "second" } },
       second: { data: [step(30, tokens(1, 1), 1), step(20, tokens(1, 1), 1)], cursor: { next: "third" } },
       third: { data: [step(10, tokens(1, 1), 1)], cursor: { next: null } },
     };
-    const requests = [];
+    const requests: Array<{ readonly sessionID: string; readonly limit: number; readonly cursor?: string }> = [];
     const client = {
-      getMessagePage: async (sessionID, options) => {
+      getMessagePage: async (sessionID: string, options: { readonly limit: number; readonly cursor?: string }) => {
         requests.push({ sessionID, ...options });
-        return pages[options.cursor ?? "first"];
+        return pages[options.cursor ?? "first"] ?? {};
       },
     };
     const all = await usageForSession(client, "ses_1");
     assert.equal(all.steps, 5);
     assert.equal(all.costUSD, 5);
     assert.deepEqual(requests.map((r) => r.cursor), [undefined, "second", "third"]);
-    assert.equal(requests[0].sessionID, "ses_1");
+    assert.equal(requests[0]?.sessionID, "ses_1");
 
     requests.length = 0;
     const since = await usageForSession(client, "ses_1", 35);
@@ -56,9 +58,9 @@ describe("usage", () => {
     await client.getMessagePage(sessionID, { limit: 5 });
     await client.getMessagePage(sessionID, { limit: 5, cursor: "next-page" });
     const [first, second] = calls.filter((c) => c.path.endsWith("/message"));
-    assert.equal(first.query.get("order"), "desc");
-    assert.equal(second.query.get("cursor"), "next-page");
-    assert.equal(second.query.has("order"), false);
+    assert.equal(first?.query.get("order"), "desc");
+    assert.equal(second?.query.get("cursor"), "next-page");
+    assert.equal(second?.query.has("order"), false);
     assert.equal((await usageForSession(client, sessionID)).steps, 1);
   });
 });
