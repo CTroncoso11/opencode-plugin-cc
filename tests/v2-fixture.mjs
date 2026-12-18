@@ -2,7 +2,7 @@
 // helper that runs the companion CLI against it.
 
 import { createServer } from "node:http";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createClient } from "../plugins/opencode/src/lib/opencode-server.ts";
@@ -179,6 +179,7 @@ export function cli(t, baseUrl, overrides = {}, { git = true } = {}) {
   t.after(() => cleanupTmpDir(workspace));
   if (git) {
     spawnSync("git", ["init", "-q"], { cwd: workspace });
+    mkdirSync(join(workspace, ".git", "info"), { recursive: true });
     appendFileSync(join(workspace, ".git", "info", "exclude"), "/state/\n/config.json\n");
   }
   const script = entryPoint("opencode-companion.mjs");
