@@ -436,9 +436,9 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
   const client = {
     baseUrl,
     health: () => native.server.info({ signal: AbortSignal.timeout(3_000) }),
-    createSession: ({ readOnly = false, allowShell = false, allowSubagent = false, model, ...input }: CreateSessionOptions = {}) => native.session.create({
+    createSession: ({ readOnly = false, allowShell = false, allowSubagent = false, allowQuestion = false, model, ...input }: CreateSessionOptions = {}) => native.session.create({
       ...input, location, ...(model ? { model: parseModel(model) } : {}),
-      permissions: headlessPermissions(readOnly, allowedActions({ allowShell, allowSubagent })),
+      permissions: headlessPermissions(readOnly, allowedActions({ allowShell, allowSubagent, allowQuestion })),
     }, requestOptions()),
     getSession,
     setSessionPermissions: (sessionID: string, permissions: PermissionRule[]) => native.session.update({ sessionID, permissions }, requestOptions()),
