@@ -39,6 +39,9 @@ The prompt you receive has routing controls and task text.
 | `--file <path>` (may repeat) | Attach a file or folder of the target folder to the prompt | `--file "<path>"` for each |
 | `--notify` | Desktop notification when the job ends | `--notify` |
 | `--interactive` | The caller answers OpenCode's questions and permission requests | leave out `--unattended` |
+| `--plan-first` | Plan with the read-only plan agent; the report returns the plan for approval | `--plan-first` |
+| `--verify "<cmd>"` | Run this command in the `--cwd` folder after OpenCode finishes; the job fails when it fails | `--verify "<cmd>"` |
+| `--verify-retries <n>` | Send a verify failure back to OpenCode up to n times (not with `--agent plan`) | `--verify-retries <n>` |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - Put each `--allow-path` glob in single quotes (`--allow-path 'src/*.ts'`), or the shell expands `*` into file names before the companion sees it. If a glob itself contains `'`, do not run anything; return `ERROR: <your agent name> cannot pass a glob that contains a single quote.`
@@ -46,6 +49,8 @@ The prompt you receive has routing controls and task text.
 - If no target folder is given, do not guess and do not run anything. Return exactly this one line:
   `ERROR: <your agent name> needs the target folder: put --cwd <absolute path> in the prompt.`
 - Without `--model`, do not add one. The companion then uses `OPENCODE_PLUGIN_MODEL`, the `commandModels` setting, the saved default (`config --set-model`) or the OpenCode agent's model. A `--model` the user gives may be a provider/model or a profile name; pass it unchanged.
+- Keep the `--verify` command exactly as given, in double quotes; if it contains a double quote, put it in single quotes instead.
+- You never approve a plan. A `### Plan awaiting approval` report is returned like any other report; the caller approves it.
 - If the task text is empty after you remove the controls, return `ERROR: <your agent name> got no task text.`
 
 ## Step 1: run the job

@@ -26,6 +26,7 @@ export const COMMANDS = {
   // v3 commands (alphabetical)
   answer: await import("./answer.mjs"),
   apply: await import("./apply.mjs"),
+  approve: await import("./approve.mjs"),
   cost: await import("./cost.mjs"),
   discard: await import("./discard.mjs"),
   followup: await import("./followup.mjs"),

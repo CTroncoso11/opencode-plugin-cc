@@ -162,10 +162,11 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | Command | Purpose |
 | --- | --- |
 | `/opencode:review` | Review local changes; supports `--base <ref>`, `--scope auto\|working-tree\|branch\|staged`, `--focus "<text>"`, `--adversarial`, `--no-cache`, `--model` and `--summary` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets`, `--title`, `--recipe`, `--file`, `--notify` and the watchdog limits below |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--summary`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets`, `--title`, `--recipe`, `--file`, `--notify`, `--plan-first`, `--verify "<cmd>"`, `--verify-retries <n>` and the watchdog limits below |
 | `/opencode:cost` | Spend per day, model and workspace (`--days <n>`, `--since <date>`, `--all`, `--json`) |
 | `/opencode:undo` | Revert a task's changes, or apply or discard an isolated task's worktree |
 | `/opencode:followup` | Send a new message to a finished task's OpenCode session (same agent, model and title) |
+| `/opencode:ship-task` | Claude plans, OpenCode builds in an isolated worktree with `--verify`, a different model reviews, then you apply or discard |
 | `/opencode:status` | Running/recent jobs for the current repository; `--all`, `--status`, `--title`, `--limit` |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
@@ -362,6 +363,43 @@ stale model never blocks every stop:
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.model=deepseek/deepseek-flash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.skipUnchanged=false
 ```
+
+### Plan first, verify, ship-task and cross-review
+
+- **Plan first.** `task --plan-first` runs the task with the read-only `plan`
+  agent and returns a plan; nothing is changed and the report ends with
+  `### Plan awaiting approval`. `approve <job-id> [notes]` (or
+  `task --resume-job <job-id> --approve [notes]`) continues the same OpenCode
+  session with the `build` agent. Both forms inherit the plan job's flags
+  (verify, model, limits, isolated worktree, folder); flags given to the
+  approval override them. A plan is approved once: a second approval is refused
+  unless the first build failed or was cancelled, and while another job uses the
+  plan's session. Revise a plan with
+  `task --resume-job <job-id> --plan-first "<feedback>"`: OpenCode revises its
+  plan with the feedback, and the earlier plan can no longer be approved.
+- **Verify.** `--verify "<cmd>"` runs a shell command in the folder given with
+  `--cwd` (inside the job's worktree for an isolated job) after
+  OpenCode finishes (`sh -c`, Git Bash on Windows; `CI=1`; 15 minutes at most,
+  `OPENCODE_VERIFY_TIMEOUT_MS`). `--verify-retries <n>` (0-10) sends a failing
+  command's output back to the same session and runs it again, up to `n` times;
+  the fix-up turns use `commandModels.verify` when it is set. Retries need an
+  agent that can edit, so `--agent plan` refuses them. The job fails when
+  the command still fails. The report shows a `### Verify` section. The job
+  stays running until verify and its retries end, and `cancel` stops them.
+- **Ship a task.** `/opencode:ship-task <what to build>`: Claude reads the code
+  and writes a plan, OpenCode builds it with `task --isolate --verify` in a job
+  worktree, OpenCode's `/review` checks the worktree with a different model
+  (`--review-model`, else `commandModels.review`, else a `review` profile),
+  Claude shows the report, review and diff, and you choose `apply`, `discard`
+  or keep the worktree for later.
+- **Cross-review.** With `config --set crossReview=true` (or
+  `--scope workspace`), the plugin's hooks tell Claude once per job to review
+  the diff of a finished OpenCode write job that changed files: a PostToolUse
+  hook after a companion call (a Bash command that runs the plugin's `run.sh`)
+  or an OpenCode subagent returns, and a Stop hook
+  when Claude would otherwise end its turn first. Jobs of the last 24 hours
+  count; plan jobs and jobs without changes are skipped. Claude reviews and
+  reports; it does not fix anything unless you ask.
 
 ## Use from subagents and workflows
 
@@ -611,6 +649,12 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 - `status --all` lists every Claude session's jobs in every workspace.
   `--status <status[,status]>` (a status, or `active` / `finished`),
   `--title <text>` and `--limit <n>` filter the list.
+- `task --plan-first` returns a plan; `approve <task-id> [notes]` (or
+  `task --resume-job <task-id> --approve [notes]`) builds it in the same session
+  with the plan's flags; `--background`, `--model`, `--verify` and
+  `--verify-retries` override them.
+- `task --verify "<cmd>" [--verify-retries <n>]` checks the result with a shell
+  command and sends failures back to OpenCode.
 - `review` runs OpenCode's built-in `/review`. `--scope staged` reviews only
   the staged changes and `--focus "<text>"` steers the review; both use the
   companion's review prompt. When OpenCode detects no base branch, `auto` and
@@ -811,6 +855,7 @@ MSYS_NO_PATHCONV=1 opencode api get /api/session/<session-id>/message
 | `OPENCODE_COMPLETION_POLL_MS` | `5000` | Session completion poll interval |
 | `OPENCODE_WATCHDOG_INTERVAL_MS` | `10000` | Minimum time between watchdog checks of cost, steps and changed files |
 | `OPENCODE_SETTLE_TIMEOUT_MS` | `5000` | How long a failed or cancelled job waits for its interrupted session to go idle before its usage is read |
+| `OPENCODE_VERIFY_TIMEOUT_MS` | `900000` | Longest run of one `--verify` command |
 | `OPENCODE_COMPANION_DATA` | Self-derived | Override plugin data directory |
 
 `companion config --json` prints resolved settings, including the default model

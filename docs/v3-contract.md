@@ -389,6 +389,11 @@ or review: completed, failed at any step (also before the session exists, for
 example when the server is down), or cancelled. Listener errors are ignored.
 Use it for side effects that must see every ending, such as `--notify`.
 
+An `onAfterRun` hook that fails the job but must let the later hooks run (they
+may notify, audit or record the failure) sets `result.ok = false` and
+`result.error` instead of throwing. The later hooks see the failure, and
+`runTask` fails the job with `result.error` after the last hook.
+
 ## Job record fields
 
 `createJobRecord` starts every new job with these fields

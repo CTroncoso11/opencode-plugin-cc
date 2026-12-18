@@ -150,6 +150,30 @@ Return its `## Job:` report verbatim.
 - `sync-rules --cwd "<repo>"` copies the repository's `CLAUDE.md` and `.claude/CLAUDE.md` (with `@path` imports inside the repository inlined) into a managed block of `AGENTS.md`, so OpenCode follows the same rules. Text outside the block is kept. `--check` exits 1 when the block is out of date, `--dry-run` prints the result, `--remove` deletes the block, `--source <path>` (repeatable) and `--target <path>` choose other files. Run it only when the user asks; `AGENTS.md` is usually committed.
 - `statusline` prints one line (active jobs, today's spend) for a status bar; see the README.
 
+## Plan first, then approve
+
+`--plan-first` runs the task with OpenCode's read-only `plan` agent and a planning prompt. The job completes with the plan as its output, and the report ends with `### Plan awaiting approval`. Nothing was changed.
+
+1. Return the report verbatim, then use `AskUserQuestion` once: `Approve`, `Revise` (the user gives feedback) or `Drop`.
+2. `Approve`: continue the same OpenCode session with the `build` agent. Notes are optional words after the job ID (or `--prompt-file`):
+
+   ```bash
+   sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" approve <plan-job-id> --background [notes]
+   ```
+
+   Then wait for the new task ID as above. The approval inherits the plan job's flags (`--verify`, `--verify-retries`, `--model`, limits, an isolated worktree, the `--cwd` folder); `approve` may override `--model`, `--verify` and `--verify-retries`, each one alone. `task --resume-job <plan-job-id> --approve [notes]` does the same.
+3. `Revise`: `task --resume-job <plan-job-id> --plan-first --prompt-file <feedback file>` sends the feedback as changes to the plan, in the same session. When the revised plan is ready, the earlier plan can no longer be approved; approve the new plan job.
+
+A plan is approved once; `approve` refuses a second approval unless the first build failed or was cancelled, and refuses while another job uses the plan's session.
+
+## Verify and retries
+
+`--verify "<cmd>"` runs a shell command in the `--cwd` folder (the same folder inside the isolated worktree when the job has one) after OpenCode finishes: `sh -c` (Git Bash on Windows), else the platform shell, with `CI=1`, for at most 15 minutes (`OPENCODE_VERIFY_TIMEOUT_MS`). `--verify-retries <n>` (0-10, default 0) sends a failing command's output back to the same session, up to `n` times, and runs the command again. The fix-up turns use `commandModels.verify` when it is set, else the task's model. Retries need an agent that can edit: `--agent plan` with `--verify-retries` is refused. The job stays `running` until verify and its retries end, so `status` and `result` do not report it early and `cancel` stops it. The job fails when the command still fails; the report has a `### Verify` section with the command, the result and, on failure, the last output lines. Verify is skipped for a `--plan-first` plan and runs for its approval.
+
+## Cross-review
+
+With the `crossReview` setting on (`config --set crossReview=true`, or `--scope workspace`), the plugin's hooks tell Claude once per job to review the diff of a finished OpenCode write job that changed files: after a companion call or an OpenCode subagent returns (PostToolUse), or else when Claude is about to stop. Review that diff against the request and report findings to the user; do not fix anything unless the user asks.
+
 ## Exit codes
 
 | Code | Meaning |

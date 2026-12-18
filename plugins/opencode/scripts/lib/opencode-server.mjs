@@ -188,13 +188,16 @@ export function extractResponseText(message) {
     .join("\n");
 }
 
+/** Actions a read-only session denies on every resource. */
+export const READ_ONLY_ACTIONS = Object.freeze(["edit", "shell", "subagent"]);
+
 function headlessPermissions(readOnly, allow = []) {
   const rules = [{ action: "question", resource: "*", effect: allow.includes("question") ? "allow" : "deny" }];
   if (readOnly) {
     // A plan agent denies edits, but its shell permission can still mutate the
     // tree. Task sessions deny shell and subagents too. Review sessions opt
     // back in: OpenCode's built-in /review runs git and may call Explore.
-    for (const action of ["edit", "shell", "subagent"]) {
+    for (const action of READ_ONLY_ACTIONS) {
       if (!allow.includes(action)) rules.push({ action, resource: "*", effect: "deny" });
     }
   }

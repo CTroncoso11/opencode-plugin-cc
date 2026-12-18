@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { EXIT, usageError } from "../lib/errors.mjs";
 import { commandContext, requireJob } from "../lib/cli.mjs";
-import { isProcessAlive } from "../lib/process.mjs";
+import { isProcessAlive, killProcessTree } from "../lib/process.mjs";
 import { connect } from "../lib/opencode-server.mjs";
 import { loadState, upsertJob } from "../lib/state.mjs";
 import { findJob, isActiveJob, resolveCancelableJob } from "../lib/job-control.mjs";
@@ -109,11 +109,7 @@ async function abortJob(workspace, job) {
  */
 async function stopWorker(pid) {
   if (!pid || pid === process.pid || !isProcessAlive(pid)) return false;
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    return false;
-  }
+  killProcessTree(pid);
   const deadline = Date.now() + WORKER_EXIT_WAIT_MS;
   while (isProcessAlive(pid) && Date.now() < deadline) await delay(100);
   return true;

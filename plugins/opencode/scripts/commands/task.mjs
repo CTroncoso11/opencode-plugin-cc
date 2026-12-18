@@ -1,21 +1,15 @@
-import path from "node:path";
-import process from "node:process";
-import fs from "node:fs";
-
 import { readPrompt } from "../lib/args.mjs";
-import { EXIT, CompanionError, usageError } from "../lib/errors.mjs";
-import { commandContext, commandName, connectChecked, printJobReport, requireJob } from "../lib/cli.mjs";
+import { usageError } from "../lib/errors.mjs";
+import { commandContext, commandName, connectChecked, requireJob } from "../lib/cli.mjs";
 import { getConfig } from "../lib/config.mjs";
-import { escalationChain, routeModel, runRoutedTask } from "../lib/model-routing.mjs";
-import { spawnOrphan } from "../lib/process.mjs";
-import { loadState, upsertJob, jobLogPath } from "../lib/state.mjs";
+import { escalationChain, routeModel } from "../lib/model-routing.mjs";
+import { loadState } from "../lib/state.mjs";
 import { isActiveJob, latestTaskSession } from "../lib/job-control.mjs";
 import { createJobRecord, getClaudeSessionId } from "../lib/tracked-jobs.mjs";
-import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "../lib/job-wait.mjs";
+import { BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "../lib/job-wait.mjs";
 import { taskIsolation } from "../lib/isolation.mjs";
-
-const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "../..");
-const COMPANION_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "opencode-companion.mjs");
+import { launchTask } from "../lib/task-launch.mjs";
+import { startApproval } from "../lib/plan-first.mjs";
 
 export const schema = {
   valueOptions: ["model", "agent", "prompt-file", "resume-job", "max-wait"],
@@ -25,6 +19,7 @@ export const schema = {
 export async function run(argv) {
   const startedAt = Date.now();
   const { options, positional, workspace } = await commandContext(argv, schema, "task");
+  if (options.approve) return startApproval(workspace, String(options["resume-job"]), options, positional);
 
   const taskText = readPrompt(options, positional);
   if (!taskText) {
@@ -56,36 +51,8 @@ export async function run(argv) {
   const isolation = await taskIsolation(workspace, { isolate: options.isolate === true, resumeSessionId });
   const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request, routing, ...isolation });
 
-  if (options.background || options.wait) {
-    const logFile = jobLogPath(workspace, job.id);
-    fs.mkdirSync(path.dirname(logFile), { recursive: true });
-    upsertJob(workspace, { id: job.id, status: "queued", phase: "queued", logFile });
-    // The worker reads the prompt from the job record, so the prompt never
-    // passes through a command line. It is not a child of this process, so it
-    // keeps running when a blocking run call is killed.
-    let pid;
-    try {
-      pid = await spawnOrphan(process.execPath, [COMPANION_SCRIPT, "task-worker", "--job-id", job.id, "--cwd", workspace], {
-        cwd: workspace,
-        logFile,
-      });
-    } catch (err) {
-      const errorMessage = `Worker did not start: ${err.message}`;
-      upsertJob(workspace, { id: job.id, status: "failed", phase: "failed", completedAt: new Date().toISOString(), errorMessage });
-      throw new CompanionError(errorMessage, EXIT.FAILED);
-    }
-    upsertJob(workspace, { id: job.id, pid });
-    if (options.wait) {
-      console.error(`OpenCode task started: ${job.id}`);
-      return awaitJobReport(workspace, job.id, { startedAt, deadline: startedAt + maxWait * 1000 });
-    }
-    console.log(`OpenCode task started in background: ${job.id}`);
-    console.log(`Workspace: ${workspace}`);
-    return EXIT.OK;
-  }
-
-  const last = await runRoutedTask(workspace, job.id, request);
-  return printJobReport(workspace, last.jobId);
+  const wait = options.wait ? { startedAt, deadline: startedAt + maxWait * 1000 } : null;
+  return launchTask(workspace, job, { background: !!options.background, wait });
 }
 
 /**

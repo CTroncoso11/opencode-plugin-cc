@@ -24,6 +24,11 @@ Safety sections appear when they apply:
 - `### Isolated Worktree`: branch, path, state (`pending`, `applied`, `discarded`, `undone`), the saved patch file and, while pending, the diff. A pending worktree waits for `apply <task-id>` or `discard <task-id>`; ask the user which one.
 - `### Undone`: the files that `undo` reverted, and the files it left alone because others changed them while the task ran.
 
+Extra sections appear when they apply:
+
+- `### Verify` (`--verify`): the command, `passed`, `passed on attempt <n>` or `failed (<n> attempts)`, and on failure the last 40 output lines. A failed verify also fails the job; the `### Error` section then starts with `Verify failed after <n> attempt(s)`.
+- `### Plan awaiting approval` (`--plan-first`): the output is a plan and nothing was changed. Ask the user, then approve with `approve <job-id>` or revise with `task --resume-job <job-id> --plan-first` (see the `opencode-runtime` skill). Once approved the section reads `### Plan` and names the job that builds it; after a revision it names the revised plan job to approve instead.
+
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
 ## Resuming Sessions

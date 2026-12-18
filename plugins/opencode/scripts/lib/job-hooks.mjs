@@ -38,7 +38,9 @@ export class JobAbortError extends Error {
 
 /**
  * Register a hook, or replace the hook with the same id. Hooks run in
- * registration order and are awaited. A hook that throws fails the job.
+ * registration order and are awaited. A hook that throws fails the job. An
+ * onAfterRun hook may instead set result.ok = false and result.error: the
+ * later hooks still run, and the job fails after the last one.
  * @param {{ id: string, onBeforePrompt?: (ctx: JobContext) => unknown, onProgress?: (ctx: JobContext, snapshot: object) => unknown, onAfterRun?: (ctx: JobContext, result: { ok: boolean, text?: string, response?: object, error?: Error }) => unknown }} hook
  */
 export function registerJobHook(hook) {

@@ -58,6 +58,7 @@ export async function runTask(workspace, jobId, request) {
       const outcome = { ok: true, text: extractResponseText(response), response };
       afterRunStarted = true;
       await runJobHooks("onAfterRun", ctx, outcome);
+      if (!outcome.ok) throw outcome.error ?? new Error("A job hook failed the run.");
       return { rendered: outcome.text, summary: outcome.text.slice(0, 500) };
     } catch (error) {
       if (!afterRunStarted) {
