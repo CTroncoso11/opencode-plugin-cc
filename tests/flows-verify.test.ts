@@ -11,6 +11,7 @@ import type { CompanionFailure } from "../plugins/opencode/src/core/errors.ts";
 import type { StateStore } from "../plugins/opencode/src/core/services/StateStore.ts";
 import type { JsonRecord } from "../plugins/opencode/src/lib/json.ts";
 import type { StoredJob } from "../plugins/opencode/src/lib/job-control.ts";
+import { requestFlags } from "../plugins/opencode/src/lib/jobs.ts";
 import type { RecordedCall, V2Fixture, V2Options, cli as Cli, serveV2 as ServeV2 } from "./v2-fixture.mjs";
 
 let dataDir: string;
@@ -268,7 +269,7 @@ describe("--plan-first and approval", () => {
 
   it("an approval builds in the same session with edits allowed and marks the plan approved", async (t) => {
     const { job: plan } = await runFixtureTask(t, { flags: { "plan-first": true, verify: "exit 0" } });
-    const flags: JsonRecord = { ...lib.inheritedFlags(lib.requestFlags(plan)), approve: true, "resume-job": plan.id };
+    const flags: JsonRecord = { ...lib.inheritedFlags(requestFlags(plan.request)), approve: true, "resume-job": plan.id };
     assert.equal(flags["plan-first"], undefined);
     assert.equal(flags["verify"], "exit 0");
     const { job, error, calls } = await runFixtureTask(t, {

@@ -8,8 +8,8 @@ import { connectChecked, requireJob } from "../lib/cli.ts";
 import type { ExitCode } from "../lib/errors.ts";
 import { readJob, type StoredJob } from "../lib/job-control.ts";
 import { stringField } from "../lib/json.ts";
-import { approvalBlocker, approvalFlags, approvedBy, DEFAULT_APPROVAL_NOTE } from "../lib/plan-first.ts";
-import { generateJobId } from "../lib/state.ts";
+import { approvalBlocker, approvalFlags, approvedBy, DEFAULT_APPROVAL_NOTE, type PlanJob } from "../lib/plan-first.ts";
+import { generateJobId, type StateData } from "../lib/state.ts";
 import { launchTask, type WaitWindow } from "../lib/task-launch.ts";
 import { createJobRecord } from "../lib/tracked-jobs.ts";
 import { validateVerifyOptions } from "../lib/verify.ts";
@@ -22,11 +22,13 @@ import { nowIso } from "./time.ts";
 const blocked = (message: string | null): Effect.Effect<void, UsageError> =>
   message === null ? Effect.void : Effect.fail(new UsageError({ message }));
 
+/** Why `plan` cannot be approved, checked against the stored records as they are. */
+const blockerIn = (state: StateData, plan: PlanJob): string | null => approvalBlocker(plan, (state.jobs ?? []).map(readJob));
+
 /** Fail with a UsageError unless `plan` is a finished plan that can be approved now. */
 export const assertApprovablePlan = (plan: StoredJob, workspace: string): Effect.Effect<void, UsageError, StateStore> =>
   Effect.gen(function* () {
-    const { jobs } = yield* (yield* StateStore).load(workspace);
-    yield* blocked(approvalBlocker(plan, jobs));
+    yield* blocked(blockerIn(yield* (yield* StateStore).read(workspace), plan));
   });
 
 /**
@@ -37,14 +39,23 @@ export const reservePlanApproval = (workspace: string, planJobId: string, builde
   Effect.gen(function* () {
     const at = yield* nowIso;
     const blocker = yield* (yield* StateStore).modify(workspace, (state) => {
-      const jobs = state.jobs ?? [];
-      const plan = jobs.find((job) => job.id === planJobId);
-      const reason = approvalBlocker(plan ? readJob(plan) : { id: planJobId }, jobs.map(readJob));
+      const plan = state.jobs?.find((job) => job.id === planJobId);
+      const reason = blockerIn(state, plan ? readJob(plan) : { id: planJobId });
       if (plan && reason === null) plan["planApproval"] = approvedBy(builderJobId, at);
       return [reason, state] as const;
     });
     yield* blocked(blocker);
   });
+
+/**
+ * Reserve the plan for `builderJobId`, then run `record` (which writes the
+ * builder's job record) with no interruption in between, so a plan is never
+ * left approved by a job that does not exist.
+ */
+export const reserveForBuilder = <A, R>(
+  workspace: string, planJobId: string, builderJobId: string, record: Effect.Effect<A, CompanionFailure, R>,
+): Effect.Effect<A, CompanionFailure, StateStore | R> =>
+  Effect.uninterruptible(reservePlanApproval(workspace, planJobId, builderJobId).pipe(Effect.andThen(record)));
 
 export interface ApprovalRequest {
   /** The caller's workspace. */
@@ -74,12 +85,11 @@ export const startApproval = ({ workspace: cwdWorkspace, ref, options, noteWords
     yield* legacyPromise(() => connectChecked(workspace, model ?? undefined));
 
     const id = generateJobId("task");
-    yield* reservePlanApproval(workspace, plan.id, id);
     const request = { taskText: notes, agentName: "build", isWrite: true, resumeSessionId: plan.opencodeSessionId, model, flags };
-    const job = yield* legacy(() => createJobRecord(workspace, "task", {
+    const job = yield* reserveForBuilder(workspace, plan.id, id, legacy(() => createJobRecord(workspace, "task", {
       id, agent: "build", model, resumeSessionId: plan.opencodeSessionId, request,
       parentJobId: plan.id, title: plan.title ?? null, recipe: plan["recipe"] ?? null, files: plan["files"] ?? [], worktree: plan.worktree ?? null,
-    }));
+    })));
     return yield* legacyPromise(() => launchTask(workspace, job, { background: !!options["background"], wait }));
   });
 

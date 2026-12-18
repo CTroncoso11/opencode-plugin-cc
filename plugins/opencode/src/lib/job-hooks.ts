@@ -3,7 +3,7 @@
 // (src/lib/job-hooks/*.ts); with no hook registered a task runs as before.
 
 import type { JobContext, JobHook, JobHookEvent, ProgressSnapshot, RunResult } from "../core/domain/hooks.ts";
-import type { JobRecord, JobRequest } from "../core/domain/job.ts";
+import type { JobRecord } from "../core/domain/job.ts";
 import type { CompanionClient } from "./opencode-server.ts";
 import { upsertJob } from "./state.ts";
 
@@ -53,7 +53,7 @@ export interface JobContextInit {
   readonly directory?: string;
   readonly client: CompanionClient;
   readonly sessionId: string;
-  readonly options: JobRequest;
+  readonly options: JobContext["options"];
   readonly log?: (message: string) => void;
   /** Called once, with the error, when a hook aborts the run. */
   readonly onAbort?: (error: JobAbortError) => void;

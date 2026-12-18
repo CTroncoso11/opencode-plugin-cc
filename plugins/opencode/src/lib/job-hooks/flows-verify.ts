@@ -75,7 +75,8 @@ const isPlanPhase = (ctx: JobContext): boolean => !!flagsOf(ctx)["plan-first"];
 async function startPlanOrBuild(ctx: JobContext): Promise<void> {
   const flags = flagsOf(ctx);
   if (flags["plan-first"]) {
-    Object.assign(ctx.options, { agentName: "plan", isWrite: false });
+    ctx.options.agentName = "plan";
+    ctx.options.isWrite = false;
     const earlier = ctx.options.resumeSessionId ? pendingPlans(ctx.workspace, ctx.sessionId, ctx.job.id) : [];
     const revisedFrom = earlier.at(-1);
     ctx.prompt = revisedFrom === undefined ? planPrompt(ctx.prompt) : revisePlanPrompt(ctx.prompt);
@@ -141,12 +142,11 @@ async function verifyAfterRun(ctx: JobContext, result: RunResult): Promise<void>
   if (!result.ok || !cmd || isPlanPhase(ctx)) return;
   const retries = Number(flags["verify-retries"] ?? 0);
   const cwd = verifyDirectory({ workspace: ctx.workspace, directory: ctx.directory, flags });
-  const withJob = (signal: AbortSignal) => AbortSignal.any([signal, ctx.signal]);
   const { runVerifyLoop } = await import("../../core/verify.ts");
   const outcome = await runVerifyLoop({
     cmd,
     retries,
-    run: (signal) => runVerifyCommand(cmd, { cwd, signal: withJob(signal) }),
+    run: (signal) => runVerifyCommand(cmd, { cwd, signal }),
     starting: (attempt) => {
       ctx.update({ phase: "verifying" });
       ctx.log(`[verifying] Running ${cmd} (attempt ${attempt} of ${retries + 1})`);
@@ -155,7 +155,8 @@ async function verifyAfterRun(ctx: JobContext, result: RunResult): Promise<void>
       ctx.update({ verify: { cmd, passed: run.passed, attempts: attempt, output: run.output } });
       ctx.log(`[verifying] ${run.passed ? "Passed" : `Failed: ${describeVerifyFailure(cmd, run)}`}`);
     },
-    fix: (run, attempt, signal) => sendFix(ctx, result, cmd, retries, run, attempt, withJob(signal)),
+    fix: (run, attempt, signal) => sendFix(ctx, result, cmd, retries, run, attempt, signal),
+    signal: ctx.signal,
   });
   if (outcome.interrupted && outcome.failure) ctx.log(`[verifying] The verify retry failed: ${messageOf(outcome.failure)}`);
   if (outcome.retried) {

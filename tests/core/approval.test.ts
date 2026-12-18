@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Effect, Exit, Layer } from "effect";
+import { Deferred, Duration, Effect, Exit, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { assertApprovablePlan, reservePlanApproval } from "../../plugins/opencode/src/core/approval.ts";
+import { assertApprovablePlan, reserveForBuilder, reservePlanApproval } from "../../plugins/opencode/src/core/approval.ts";
 import { decodeWorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
 import type { CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
@@ -18,6 +18,7 @@ function memoryStore(initial: ReadonlyArray<JobData>) {
   let state: StateData = { jobs: initial.map((job) => ({ ...job })) };
   const layer = Layer.succeed(StateStore, {
     load: () => Effect.sync(() => decodeWorkspaceState(state)),
+    read: () => Effect.sync(() => structuredClone(state)),
     listWorkspaces: notInTests("listWorkspaces"),
     workspacesWith: () => notInTests("workspacesWith"),
     setReviewGate: () => notInTests("setReviewGate"),
@@ -74,4 +75,21 @@ test("a plan whose build failed can be approved again", async () => {
 test("a reservation for a job that is gone is refused", async () => {
   const { layer } = memoryStore([]);
   assert.match(await failureOf(reservePlanApproval(WORKSPACE, "task-gone", "task-build1"), layer) ?? "", /Job task-gone is not a --plan-first task/);
+});
+
+test("an interruption after the reservation still writes the builder's record", async () => {
+  const { layer, jobs } = memoryStore([plan]);
+  const recorded: string[] = [];
+  await Effect.runPromise(Effect.gen(function* () {
+    const reserved = yield* Deferred.make<void>();
+    const record = Deferred.succeed(reserved, undefined).pipe(
+      Effect.andThen(Effect.sleep(Duration.millis(20))),
+      Effect.andThen(Effect.sync(() => void recorded.push("task-build1"))),
+    );
+    const fiber = yield* Effect.forkChild(reserveForBuilder(WORKSPACE, plan.id, "task-build1", record));
+    yield* Deferred.await(reserved);
+    yield* Fiber.interrupt(fiber);
+  }).pipe(Effect.provide(layer)));
+  assert.equal(field(jobs()[0], "planApproval", "approvedBy"), "task-build1");
+  assert.deepEqual(recorded, ["task-build1"]);
 });

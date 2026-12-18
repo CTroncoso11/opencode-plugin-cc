@@ -6,7 +6,7 @@
 import { Effect, Option, Ref, Schedule } from "effect";
 import { describeVerifyFailure } from "../lib/verify.ts";
 import type { VerifyRun } from "./domain/verify.ts";
-import { VerifyFailedError } from "./errors.ts";
+import { VerifyFailedError, type CompanionFailure } from "./errors.ts";
 import { settledPromise } from "./promise.ts";
 import { errorOf, failed } from "./task-runner.ts";
 
@@ -22,6 +22,8 @@ export interface VerifySteps {
   readonly finished: (attempt: number, run: VerifyRun) => void;
   /** Send a failed run back to OpenCode; `attempt` is the run that failed. */
   readonly fix: (run: VerifyRun, attempt: number, signal: AbortSignal) => Promise<void>;
+  /** Stops the loop like a failed step: the running command or fix-up prompt is aborted. */
+  readonly signal?: AbortSignal;
 }
 
 export interface VerifyOutcome {
@@ -32,6 +34,17 @@ export interface VerifyOutcome {
   /** Whether a run or a fix-up prompt failed before verify could finish. */
   readonly interrupted: boolean;
 }
+
+/** Fails with the abort reason once `signal` is aborted. */
+const abortedBy = (signal: AbortSignal): Effect.Effect<never, CompanionFailure> =>
+  Effect.callback<never, CompanionFailure>((resume) => {
+    const stop = () => resume(Effect.fail(failed(signal.reason)));
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    return Effect.sync(() => signal.removeEventListener("abort", stop));
+  });
+
+const step = (run: () => void): Effect.Effect<void, CompanionFailure> => Effect.try({ try: run, catch: failed });
 
 /** Run the verify loop; never fails: a failure is the outcome's `failure`. */
 export const verifyLoop = (steps: VerifySteps): Effect.Effect<VerifyOutcome> =>
@@ -47,9 +60,9 @@ export const verifyLoop = (steps: VerifySteps): Effect.Effect<VerifyOutcome> =>
         yield* Ref.set(retried, true);
         yield* settledPromise((signal) => steps.fix(previous.value, number - 1, signal), failed);
       }
-      yield* Effect.sync(() => steps.starting(number));
+      yield* step(() => steps.starting(number));
       const run = yield* settledPromise(steps.run, failed);
-      yield* Effect.sync(() => steps.finished(number, run));
+      yield* step(() => steps.finished(number, run));
       if (run.passed) return;
       yield* Ref.set(lastFailure, Option.some(run));
       return yield* new VerifyFailedError({
@@ -60,6 +73,7 @@ export const verifyLoop = (steps: VerifySteps): Effect.Effect<VerifyOutcome> =>
 
     const outcome = yield* attempt.pipe(
       Effect.retry({ schedule: Schedule.recurs(steps.retries), while: (failure) => failure._tag === "VerifyFailedError" }),
+      Effect.raceFirst(steps.signal ? abortedBy(steps.signal) : Effect.never),
       Effect.match({
         onSuccess: () => ({ failure: null, interrupted: false }),
         onFailure: (failure) => ({ failure: errorOf(failure), interrupted: failure._tag !== "VerifyFailedError" }),

@@ -92,3 +92,42 @@ test("interrupting the loop aborts the running command and waits for it", async 
   }));
   assert.equal(aborted, true);
 });
+
+test("a callback that throws ends the loop like a failed step, after the fix-up turn", async () => {
+  const error = new Error("state is locked");
+  const { steps, events } = scripted({ retries: 1, runs: [FAIL, PASS] });
+  const outcome = await Effect.runPromise(verifyLoop({
+    ...steps,
+    finished: (attempt, run) => {
+      steps.finished(attempt, run);
+      if (attempt === 2) throw error;
+    },
+  }));
+  assert.equal(outcome.failure, error);
+  assert.deepEqual([outcome.retried, outcome.interrupted], [true, true]);
+  assert.deepEqual(events, ["start 1", "fail 1", "fix 1: broken", "start 2", "pass 2"]);
+});
+
+test("aborting the job signal stops the fix-up prompt and ends with the abort reason", async () => {
+  const job = new AbortController();
+  const reason = new Error("budget exceeded");
+  let promptAborted = false;
+  const { steps, events } = scripted({ retries: 2, runs: [FAIL] });
+  const outcome = await Effect.runPromise(verifyLoop({
+    ...steps,
+    signal: job.signal,
+    fix: (run, attempt, signal) => {
+      steps.fix(run, attempt, signal).catch(() => undefined);
+      return new Promise<void>((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          promptAborted = true;
+          reject(new Error("prompt aborted"));
+        }, { once: true });
+        job.abort(reason);
+      });
+    },
+  }));
+  assert.equal(outcome.failure, reason);
+  assert.deepEqual([outcome.retried, outcome.interrupted, promptAborted], [true, true, true]);
+  assert.deepEqual(events, ["start 1", "fail 1", "fix 1: broken"]);
+});

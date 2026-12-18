@@ -3,7 +3,7 @@
 
 import fs from "node:fs";
 import type { PlanApproval } from "../core/domain/job.ts";
-import { isActiveJob } from "./jobs.ts";
+import { isActiveJob, requestFlags } from "./jobs.ts";
 import { isRecord, type JsonRecord } from "./json.ts";
 import { READ_ONLY_ACTIONS, type CompanionClient } from "./opencode-server.ts";
 import { loadState, updateState, upsertJob } from "./state.ts";
@@ -114,18 +114,12 @@ export function inheritedFlags(flags: Readonly<Record<string, unknown>> = {}): J
   return Object.fromEntries(Object.entries(flags).filter(([key]) => !NOT_INHERITED.has(key)));
 }
 
-/** The flags a job was started with (`job.request.flags`). */
-export function requestFlags(job: { readonly id: string; readonly request?: unknown }): JsonRecord {
-  const request = job.request;
-  return isRecord(request) && isRecord(request["flags"]) ? request["flags"] : {};
-}
-
 /**
  * The flags of an approval: the plan's, overridden by the approval's own.
  * The plan's folder stays, so --verify runs where the plan was asked for.
  */
 export function approvalFlags(plan: { readonly id: string; readonly request?: unknown }, options: Readonly<Record<string, unknown>>): JsonRecord {
-  const planFlags = requestFlags(plan);
+  const planFlags = requestFlags(plan.request);
   const folder = planFlags["cwd"] ?? planFlags["workspace"];
   return {
     ...inheritedFlags(planFlags),
