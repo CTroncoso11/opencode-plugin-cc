@@ -19,18 +19,20 @@ imported `effect`, every one of them would load Effect: about 400 ms per
 process from source, and a bigger bundle. `import type` is erased, so it is
 free.
 
-Migrated so far (`src/lib/`): `args`, `auto-heal`, `claude-session`, `cli`,
-`command-name`, `commands` (the subcommand registry), `config`, `errors`,
-`extensions` (the pack list), `file-lock`, `fs`, `hook-input`, `job-control`,
-`job-filters`, `job-hooks`, `jobs`, `json`, `opencode-server`,
-`orphan-launcher`, `plugin-paths`, `process`, `progress-text`, `render`,
-`run-signal`, `state`, `task-launch`, `task-options`, `task-runner` (loads
-`src/core/task-runner.ts` on its first run), `tracked-jobs`, `workspace`.
+Migrated so far (`src/lib/`): `args`, `audit`, `auto-heal`, `claude-session`,
+`cli`, `command-name`, `commands` (the subcommand registry), `config`, `cost`,
+`errors`, `extensions` (the pack list), `file-lock`, `fs`, `hook-input`,
+`job-control`, `job-filters`, `job-hooks`, `jobs`, `json`, `limits`,
+`local-day`, `opencode-server`, `orphan-launcher`, `plugin-paths`, `process`,
+`progress-text`, `render`, `run-signal`, `state`, `task-launch`,
+`task-options`, `task-runner` (loads `src/core/task-runner.ts` on its first
+run), `tracked-jobs`, `usage`, `workspace`; the `cost-limits` packs
+(`report-sections/cost-limits`, `job-hooks/cost-limits`).
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), the
-subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`
-and `cancel`, and the entry points `src/opencode-companion.ts` and
+subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`,
+`cancel` and `cost` (server statistics in `src/core/spend.ts`), and the entry points `src/opencode-companion.ts` and
 `src/session-lifecycle-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
 not migrated yet: `legacyPromise` passes the command's interruption on as a
 run signal (`src/lib/run-signal.ts`), so a task run started deep inside
@@ -44,13 +46,13 @@ JavaScript (model routing, flows) is interrupted with its command.
 | `config.ts` | `ConfigSettings` (every v3 setting), `Config` (merged, with defaults), `CONFIG_DEFAULTS`, `ROUTED_COMMANDS`, `GLOBAL_SCOPE`, `ModelChoice` |
 | `options.ts` | `Flag`, `Value`, `List`, `FlagOrValue`, `defineOptions`, `OptionsOf` |
 | `flags.ts` | The option spec (`<Name>Options`) and the decoded flags type (`<Name>Flags`) of every subcommand |
-| `usage.ts` | `TokenTotals`, `Usage`, `emptyUsage` |
+| `usage.ts` | `TokenTotals`, `TokenCounts` (either token shape), `Usage`, `emptyUsage` |
 | `limits.ts` | `Limits`, `WatchdogKind`, `watchdogStopKind`, `DailyBudget` |
 | `worktree.ts` | `WorktreeInfo`, `IsolationState`, `IsolationInfo`, `WorktreeDiff`, `ApplyResult`, `DiscardResult`, `ChangeSource` |
 | `verify.ts` | `VerifyResult`, `VerifyRun` |
 | `inbox.ts` | `WAITING_STATUS`, `FormItem`, `PermissionItem`, `InboxItem` |
 | `progress.ts` | `JobProgress`, `BackgroundJob` |
-| `audit.ts` | `AuditEntry`, `AuditFilter` |
+| `audit.ts` | `AuditEntry` (what the companion writes), `AuditSpend` (what spend reports read, decoded leniently), `AuditFilter` |
 | `report.ts` | `ReportJob`, `ResultData`, `SectionText`, `ReportSection`, `REPORT_ORDER` |
 | `hooks.ts` | `JOB_HOOK_EVENTS`, `JobContext`, `RunResult`, `JobHook`, `JobFinishedListener` |
 | `decode.ts` | `asRecord`, `lenientDecoder` (decode known fields, drop the invalid ones, keep unknown keys) |
@@ -79,7 +81,7 @@ chunk stays small.
 | `ReviewGate` | `resetBaseline` | wraps `scripts/lib/review-gate.mjs` |
 | `Worktree` | `acquire` (scoped: discard on failure, apply or keep on success), `diff`, `apply`, `discard` | wraps `scripts/lib/worktree.mjs` |
 | `Notifier` | `notify` | `NotifierLive`, `NotifierSilent` |
-| `AuditLog` | `recordJob`, `append`, `read` | wraps `scripts/lib/audit.mjs` |
+| `AuditLog` | `recordJob`, `append`, `read` | native on `src/lib/audit.ts` |
 
 Other helpers: `src/core/time.ts` (`nowIso`, `startOfDay`, `millisSince`, all on
 `Clock`), `src/core/fs.ts` (`writeJsonAtomic` with `Schedule` retries of

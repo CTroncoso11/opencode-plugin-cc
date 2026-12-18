@@ -2,6 +2,8 @@
 
 import { Duration, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
+import type { AuditEntry } from "../../plugins/opencode/src/core/domain/audit.ts";
+import { CONFIG_DEFAULTS, type Config } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CommandFailedError, OpenCodeError, UsageError } from "../../plugins/opencode/src/core/errors.ts";
@@ -12,6 +14,7 @@ import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts
 import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
+import { Settings } from "../../plugins/opencode/src/core/services/Settings.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
@@ -40,6 +43,10 @@ export interface World {
   readonly alivePids?: ReadonlyArray<number>;
   /** The client OpenCode.client returns; without one it fails. */
   readonly client?: ConnectedClient;
+  /** The lines of every workspace's audit log. */
+  readonly audit?: ReadonlyArray<AuditEntry>;
+  /** The merged settings of every workspace; defaults when absent. */
+  readonly config?: Config;
 }
 
 export interface Recorder {
@@ -55,7 +62,7 @@ export interface Recorder {
   readonly audited: string[];
 }
 
-export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
+export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace;
 
 const notInTests = (what: string) => Effect.die(`${what} is not available in unit tests`);
 
@@ -79,7 +86,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         return true;
       }),
       append: () => Effect.succeed(false),
-      read: () => Effect.succeed([]),
+      read: ({ workspace, sinceMs = 0, untilMs = Infinity } = {}) => Effect.succeed((world.audit ?? []).filter((entry) => {
+        const ts = Date.parse(entry.ts);
+        return (!workspace || entry.workspace === workspace) && ts >= sinceMs && ts < untilMs;
+      })),
     }),
     Layer.succeed(Git, {
       root: () => Effect.succeed(Option.none()),
@@ -127,6 +137,12 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     }),
     Layer.succeed(ReviewGate, {
       resetBaseline: (workspace) => Effect.sync(() => void recorder.gateResets.push(workspace)),
+    }),
+    Layer.succeed(Settings, {
+      get: () => Effect.succeed(world.config ?? CONFIG_DEFAULTS),
+      scope: () => Effect.succeed({}),
+      set: () => notInTests("Settings.set"),
+      model: (explicit) => Effect.succeed({ model: explicit, source: explicit ? "flag" : "default", profile: null }),
     }),
     Layer.succeed(StateStore, {
       load: (workspace) => Effect.sync(() => stateOf(workspace)),

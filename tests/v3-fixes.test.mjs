@@ -30,9 +30,17 @@ function useData(t) {
   return workspace;
 }
 
+/**
+ * Import every pack of a folder: the JavaScript packs in scripts/lib and the migrated ones in src/lib.
+ * @param {string} dir
+ */
 async function importAll(dir) {
-  for (const name of fs.readdirSync(dir).filter((file) => file.endsWith(".mjs")).sort()) {
-    await import(new URL(`file:///${path.join(dir, name).replace(/\\/g, "/")}`).href);
+  const migrated = dir.replace(/scripts([\\/])lib/, "src$1lib");
+  for (const [folder, extension] of [[dir, ".mjs"], [migrated, ".ts"]]) {
+    if (!fs.existsSync(folder)) continue;
+    for (const name of fs.readdirSync(folder).filter((file) => file.endsWith(extension)).sort()) {
+      await import(new URL(`file:///${path.join(folder, name).replace(/\\/g, "/")}`).href);
+    }
   }
 }
 
