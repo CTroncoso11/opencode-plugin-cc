@@ -141,6 +141,14 @@ test("process liveness and command lines are read for real processes", async () 
   }
 });
 
+test("the command line of a process is read from /proc on Linux, and null when it is not there", (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  assert.ok(platform);
+  Object.defineProperty(process, "platform", { value: "linux" });
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  assert.equal(processCommandLine(2 ** 22 - 1), null);
+});
+
 test("killProcessTree stops a process and ignores a missing one", async () => {
   killProcessTree(null);
   killProcessTree(0);

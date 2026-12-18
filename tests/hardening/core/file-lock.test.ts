@@ -179,6 +179,10 @@ test("a second lockFile waits for the first scope and then takes the lock", asyn
 test("lockFile fails with a LockTimeoutError after 30 seconds of clock time", async (t) => {
   const lock = lockIn(t);
   tryAcquireLock(lock);
+  const breaker = `${lock}.break`;
+  fs.writeFileSync(breaker, "other");
+  const future = new Date(Date.now() + 3_600_000);
+  fs.utimesSync(breaker, future, future);
   const exit = await Effect.runPromise(Effect.gen(function* () {
     const fiber = yield* Effect.forkChild(Effect.exit(Effect.scoped(lockFile(lock))));
     yield* TestClock.adjust(`${LOCK_ACQUIRE_TIMEOUT_MS + 1_000} millis`);
