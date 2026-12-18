@@ -399,8 +399,7 @@ an appropriately narrow allow rule yourself, or use `run` or `--background`.
 
 Read-only task sessions additionally deny edits, shell execution, and subagents.
 They can inspect code through read/glob/grep tools, but cannot run tests or shell
-commands. `/opencode:review` is different: it runs OpenCode's built-in `/review`
-(or, with `--focus` or `--scope staged`, the companion's review prompt) on the
+commands. `/opencode:review` is different: it runs the companion's review prompt on the
 plan agent, and the reviewer collects the diff with git, so the review
 session allows shell and subagents while still denying edits and questions.
 The stop gate uses that same review permission set.
@@ -529,7 +528,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.skipUnchanged=false
   stays running until verify and its retries end, and `cancel` stops them.
 - **Ship a task.** `/opencode:ship-task <what to build>`: Claude reads the code
   and writes a plan, OpenCode builds it with `task --isolate --verify` in a job
-  worktree, OpenCode's `/review` checks the worktree with a different model
+  worktree, `review` checks the worktree with a different model
   (`--review-model`, else `commandModels.review`, else a `review` profile),
   Claude shows the report, review and diff, and you choose `apply`, `discard`
   or keep the worktree for later.
@@ -553,7 +552,9 @@ Every setting below already has a default; set it with
   [--file f]... <text>` (or `task --estimate`) counts the prompt, attachments
   and, for a review, the diff, and prices them. `costs dry-run <task|run|followup|fanout|best-of> ...`
   (or `--dry-run` on those commands) prints the steps, the cost of each task
-  and the files the task will probably touch. Nothing runs. Above
+  and the files the task will probably touch. For a task it also names what
+  chose the model (profile, `--model`, routing) and prices each escalation or
+  fallback step. Nothing runs. Above
   `estimate.warnUSD` or `estimate.warnTokens` a real run logs `[estimate]` and
   keeps the warning on the job; it never blocks.
 - **Budgets.** `costs budget [--set-weekly usd|off] [--set-monthly usd|off]`
@@ -588,12 +589,14 @@ Every setting below already has a default; set it with
   `approve` builds on `routing.buildModel`.
 - **Fallback.** With `routing.fallback`, a task that fails with a rate limit
   or an outage (429, 5xx, overloaded, connection reset) is retried on the next
-  model in the same session.
+  model in the same session. A review does the same, also for its adversarial
+  pass; a review that another model answered is not cached.
 - **Adaptive routing.** With `routing.adaptive=true`, a task picks the first
   candidate with at least 3 runs and an 80% success rate for its task type
   (`route stats` shows the table).
-- **Verdicts.** Focused, staged and adversarial reviews end with a verdict
-  block; the report warns when two verdicts disagree
+- **Verdicts.** Every review ends with a verdict (approve or needs-attention,
+  with findings at file:line). A model that leaves it out is asked once more in
+  the same session. The report warns when two verdicts disagree
   (`routing.warnDisagreement`). `route compare <job> <job>` compares any two.
 
 ### Prompt size and reuse
@@ -1139,9 +1142,9 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   once; without either the build runs in the foreground with no time cap.
 - `task --verify "<cmd>" [--verify-retries <n>]` checks the result with a shell
   command and sends failures back to OpenCode.
-- `review` runs OpenCode's built-in `/review`. `--scope staged` reviews only
-  the staged changes and `--focus "<text>"` steers the review; both use the
-  companion's review prompt. When OpenCode detects no base branch, `auto` and
+- `review` runs the companion's review prompt (not OpenCode's `/review`, which
+  takes no request for a verdict). `--scope staged` reviews only the staged
+  changes and `--focus "<text>"` steers the review. When OpenCode detects no base branch, `auto` and
   `branch` use a local `main` or `master` branch; without a usable base branch
   they fall back to the working tree with a note. When git shows no change in
   the target, the review stops with `Nothing to review` and starts no OpenCode

@@ -101,9 +101,8 @@ Rules:
 
 `OpenCode.createSession` makes a session, `OpenCode.prompt` admits a prompt
 and waits until the session settles (server events, with polling as the
-fallback; `src/lib/session-events.ts`), and
-`OpenCode.command` runs a server command such as `/review`. Interruption of
-either interrupts the session on the server.
+fallback; `src/lib/session-events.ts`). Interruption interrupts the session on
+the server.
 
 ### Why the promise client, not the Effect client
 
@@ -176,8 +175,8 @@ load the extension packs; a command that needs them loads them itself
 
 ### Budget during a run
 
-`withBudgetWatch` (`src/core/budget-watch.ts`) races a prompt or a server
-command against a fiber that reads the session's usage (`OpenCode.sessionUsage`)
+`withBudgetWatch` (`src/core/budget-watch.ts`) races a prompt
+against a fiber that reads the session's usage (`OpenCode.sessionUsage`)
 whenever the event stream (`OpenCode.sessionActivity`) shows activity, and on a
 `Stream.tick` every `OPENCODE_WATCHDOG_INTERVAL_MS` (10 s) when the stream is
 down or silent. `limitBreaches` and `dailyBudget` (`src/lib/limits.ts`)

@@ -1,9 +1,9 @@
-// review: OpenCode's built-in /review, or the companion's focused review
-// prompt, as a tracked job. A cached review of the same changes is reused; with
-// --adversarial a second model challenges the first review.
+// review: the companion's review prompt as a tracked job that ends with a
+// verdict. A cached review of the same changes is reused; with --adversarial a
+// second model challenges the first review.
 
 import { Effect, Layer, Option } from "effect";
-import { routeModel } from "../../lib/model-routing.ts";
+import { routeModel, type EscalationStep } from "../../lib/model-routing.ts";
 import { getConfig } from "../../lib/config.ts";
 import { usageForSession } from "../../lib/usage.ts";
 import { readPrompt } from "../../lib/args.ts";
@@ -11,36 +11,30 @@ import { connectChecked, printJobReport } from "../../lib/cli.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { findJob } from "../../lib/job-control.ts";
 import {
-  extractResponseText, formatModel, parseModel, validateModel, type CompanionClient, type PromptOptions, type SessionMessage,
+  formatModel, parseModel, validateModel, type CompanionClient, type SessionMessage,
 } from "../../lib/opencode-server.ts";
 import {
   addUsage, adversarialModel, assertReviewBase, buildAdversarialPrompt, buildReviewPrompt, nothingToReview, readReviewCache,
-  renderReview, resolveReviewTarget, REVIEW_SCHEMA, REVIEW_SCOPES, reviewCacheKey, targetHasChanges, usesNativeReview,
-  writeReviewCache,
+  renderReview, resolveReviewTarget, REVIEW_SCHEMA, REVIEW_SCOPES, reviewCacheKey, targetHasChanges, writeReviewCache,
 } from "../../lib/review.ts";
 import { upsertJobIn } from "../../lib/state.ts";
 import { jobLabels } from "../../lib/job-labels.ts";
 import { createJobRecord, recordOutcome, type JobLog, type RunOutcome } from "../../lib/tracked-jobs.ts";
-import { afterSpending, planBudget, refuseOverBudget, withBudgetWatch, type BudgetWatchInput } from "../budget-watch.ts";
+import { afterSpending, planBudget, refuseOverBudget, type BudgetWatchInput } from "../budget-watch.ts";
 import { ReviewOptions, type ReviewFlags } from "../domain/flags.ts";
 import type { AdversarialRecord, AdversarialResult, AdversaryChoice, ReviewRecord, ReviewTarget } from "../domain/review.ts";
 import { emptyUsage, usageOrNull } from "../domain/usage.ts";
-import { verdictRecord, withVerdictRequest } from "../domain/verdict.ts";
+import { verdictRecord } from "../domain/verdict.ts";
 import { attempt, attemptPromise, defectsAsFailures, legacyErrorOfFailure, UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { AuditLog, AuditLogLive } from "../services/AuditLog.ts";
 import { Git, GitLive } from "../services/Git.ts";
-import { routeReviewModel } from "../review-routing.ts";
+import { askReview, REVIEW_AGENT, REVIEW_SESSION, reviewFallbacks, type ReviewFallback } from "../review-ask.ts";
+import { routeReviewModel, type RoutedReview } from "../review-routing.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
 import { trackedJob } from "../task-runner.ts";
 import { nowIso } from "../time.ts";
-
-// Plan denies edits. Shell and subagents stay available because OpenCode's
-// /review command runs git and may call Explore.
-const REVIEW_SESSION = { readOnly: true, allowShell: true, allowSubagent: true } as const;
-const REVIEW_PROMPT = { agent: "plan", allowShell: true, allowSubagent: true } as const;
-const REVIEW_AGENT = REVIEW_PROMPT.agent;
 
 interface ReviewSettings {
   readonly scope: string;
@@ -76,6 +70,9 @@ interface ReviewRun {
   readonly client: CompanionClient;
   readonly base: string | undefined;
   readonly model: string | undefined;
+  readonly routing: RoutedReview["routing"];
+  /** The models to try after a rate limit or an outage (routing.fallback). */
+  readonly fallbacks: ReadonlyArray<EscalationStep>;
   readonly settings: ReviewSettings;
   readonly adversary: AdversaryChoice | null;
   /** Merge fields into `job.review` and store it. */
@@ -106,17 +103,26 @@ const adversarialReview = (run: ReviewRun, adversary: AdversaryChoice, target: R
   Effect.gen(function* () {
     const opencode = yield* OpenCode;
     let sessionId: string | null = null;
-    const save = (fields: Partial<AdversarialRecord>) =>
-      run.saveReview({ adversarial: { model: adversary.model ?? null, source: adversary.source, sessionId, ...fields } });
+    let record: AdversarialRecord = { model: adversary.model ?? null, source: adversary.source, sessionId };
+    const save = (fields: Partial<AdversarialRecord>) => {
+      record = { ...record, ...fields };
+      return run.saveReview({ adversarial: record });
+    };
     const challenge = Effect.gen(function* () {
       sessionId = yield* opencode.createSession(run.client, { title: `Adversarial Review ${run.jobId}`, ...REVIEW_SESSION });
-      yield* save({});
-      const prompt = yield* attempt(() => withVerdictRequest(buildAdversarialPrompt(target, run.settings.focus, firstReview)));
-      const watched = { ...watch, sessionId, recordUsage: false };
-      const answer = yield* withBudgetWatch(watched, opencode.prompt(run.client, sessionId, prompt, { ...REVIEW_PROMPT, model: adversary.model }));
-      const model = ("model" in answer ? formatModel(answer.model) : null) ?? adversary.model ?? null;
+      yield* save({ sessionId });
+      const answer = yield* askReview({
+        client: run.client,
+        prompt: yield* attempt(() => buildAdversarialPrompt(target, run.settings.focus, firstReview)),
+        current: { model: adversary.model },
+        fallbacks: run.fallbacks,
+        watch: { ...watch, sessionId, recordUsage: false },
+        log,
+        onFallback: ({ model }) => save({ model, source: `fallback of ${adversary.source}` }),
+      });
+      const model = ("model" in answer.message ? formatModel(answer.message.model) : null) ?? record.model;
       yield* save({ model });
-      const result: AdversarialResult = { model, text: extractResponseText("content" in answer ? answer : null) };
+      const result: AdversarialResult = { model, text: answer.text, verdict: answer.verdict, fellBack: answer.fellBack };
       return result;
     });
     return yield* challenge.pipe(
@@ -125,24 +131,11 @@ const adversarialReview = (run: ReviewRun, adversary: AdversaryChoice, target: R
         const error = legacyErrorOfFailure(failure).message;
         yield* attempt(() => log.log(`Adversarial review failed: ${error}`));
         yield* save({ error });
-        const result: AdversarialResult = { model: adversary.model ?? null, error };
+        const result: AdversarialResult = { model: record.model, error };
         return result;
       })),
       Effect.ensuring(Effect.suspend(() => (sessionId ? addSessionUsage(run, sessionId) : Effect.void))),
     );
-  });
-
-/** Send the review: the built-in /review, or the companion's prompt for a focus or staged changes. */
-const firstReview = (run: ReviewRun, sessionId: string, target: ReviewTarget) =>
-  Effect.gen(function* () {
-    const opencode = yield* OpenCode;
-    const options: PromptOptions = { ...REVIEW_PROMPT, model: run.model };
-    if (usesNativeReview(target, run.settings.focus)) {
-      const text = yield* attempt(() => withVerdictRequest(target.commandText));
-      return yield* opencode.command(run.client, sessionId, "review", text, options);
-    }
-    const prompt = yield* attempt(() => withVerdictRequest(buildReviewPrompt(target, run.settings.focus)));
-    return yield* opencode.prompt(run.client, sessionId, prompt, options);
   });
 
 const reviewBody = (run: ReviewRun, log: JobLog) =>
@@ -178,6 +171,7 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
     if (cached) {
       yield* note(`Review cache hit: ${cached.jobId}`);
       yield* finishWithoutSession({ model: cached.model, agent: cached.agent });
+      if (cached.verdict) yield* upsert({ verdict: cached.verdict });
       yield* run.saveReview({ cache: { hit: true, sourceJobId: cached.jobId, createdAt: cached.createdAt, savedUSD: cached.usage?.costUSD ?? null } });
       return { rendered: cached.rendered, summary: cached.summary };
     }
@@ -192,16 +186,28 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
     yield* report("reviewing", "Creating review session...");
     const sessionId = yield* (yield* OpenCode).createSession(run.client, { title: `Code Review ${jobId}`, ...REVIEW_SESSION });
     yield* upsert({ opencodeSessionId: sessionId });
+    let usedModel = modelName;
     const outcome = (response: SessionMessage | null): RunOutcome =>
-      ({ client: run.client, sessionId, response, before, request: { agentName: REVIEW_AGENT, model: modelName } });
+      ({ client: run.client, sessionId, response, before, request: { agentName: REVIEW_AGENT, model: usedModel } });
+    const onFallback = ({ model, profile, reason }: ReviewFallback) => {
+      usedModel = model;
+      return upsert({ model, routing: { ...run.routing, profile, source: "routing fallback", tier: "fallback", reason } });
+    };
 
-    yield* report("reviewing", usesNativeReview(target, focus) ? "Running OpenCode /review..." : "Running the focused review...");
-    const response = yield* withBudgetWatch({ ...watched, sessionId }, firstReview(run, sessionId, target)).pipe(
+    yield* report("reviewing", "Running the review...");
+    const { message, text, verdict, fellBack } = yield* askReview({
+      client: run.client,
+      prompt: yield* attempt(() => buildReviewPrompt(target, focus)),
+      current: { model: run.model, profile: run.routing.profile },
+      fallbacks: run.fallbacks,
+      watch: { ...watched, sessionId },
+      log,
+      onFallback,
+    }).pipe(
       Effect.onError(() => Effect.promise(() => recordOutcome(workspace, jobId, outcome(null)).catch(() => undefined))),
     );
     yield* report("finalizing", "Processing review output...");
-    yield* attemptPromise(() => recordOutcome(workspace, jobId, outcome(response)));
-    const text = extractResponseText("content" in response ? response : null);
+    yield* attemptPromise(() => recordOutcome(workspace, jobId, outcome(message)));
 
     let challenge: AdversarialResult | null = null;
     if (adversary) {
@@ -210,14 +216,15 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
       challenge = yield* adversarialReview(run, adversary, target, text, log, { ...watched, plan: afterSpending(plan, spent) });
     }
 
-    const verdict = verdictRecord(text, challenge?.text, getConfig(workspace).routing.warnDisagreement !== false);
-    if (verdict) yield* upsert({ verdict });
+    const verdicts = verdictRecord(verdict, challenge?.verdict, getConfig(workspace).routing.warnDisagreement !== false);
+    yield* upsert({ verdict: verdicts });
     const result = { rendered: yield* attempt(() => renderReview(text, target, { focus, adversarial: challenge })), summary: text.slice(0, 500) };
-    if (key && !challenge?.error) {
+    // Another model than the one the key names answered a fallback review.
+    if (key && !challenge?.error && !fellBack && !challenge?.fellBack) {
       const finished = yield* attempt(() => findJob(workspace, jobId));
       const createdAt = yield* nowIso;
       const failure = writeReviewCache(workspace, key, {
-        jobId, model: finished?.model ?? null, agent: finished?.agent ?? null, usage: usageOrNull(finished?.["usage"]), ...result,
+        jobId, model: finished?.model ?? null, agent: finished?.agent ?? null, usage: usageOrNull(finished?.["usage"]), verdict: verdicts, ...result,
       }, createdAt);
       if (failure) yield* note(`The review was not cached: ${failure}`);
     }
@@ -243,6 +250,7 @@ export const runReview = (
     const { model, routing } = yield* routeReviewModel(workspace, { base: options.base, scope: settings.scope }, routed);
     const adversary = settings.adversarial ? yield* legacy(() => adversarialModel(workspace, model)) : null;
     const adversaryModel = adversary?.model;
+    const fallbacks = yield* legacy(() => reviewFallbacks(workspace));
     if (adversaryModel) yield* legacy(() => parseModel(adversaryModel));
     const client = yield* legacyPromise(() => connectChecked(workspace, model));
     if (adversaryModel && adversaryModel !== model) yield* legacyPromise(() => validateModel(client, adversaryModel));
@@ -255,7 +263,7 @@ export const runReview = (
     if (onJob) yield* Effect.sync(() => onJob(job.id));
     const store = yield* StateStore;
     const run: ReviewRun = {
-      workspace, jobId: job.id, client, base: options.base, model, settings, adversary,
+      workspace, jobId: job.id, client, base: options.base, model, routing, fallbacks, settings, adversary,
       saveReview: (fields) => Effect.suspend(() => {
         record = { ...record, ...fields };
         return store.upsertJob(workspace, { id: job.id, review: record });

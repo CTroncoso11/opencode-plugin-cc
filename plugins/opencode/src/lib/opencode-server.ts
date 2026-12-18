@@ -474,16 +474,6 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
     readSessionResult,
     prepareSession,
     sendPromptAsync,
-
-    // session.command returns 204. The built-in command admits its own prompt
-    // before that response, so completion is the next idle timestamp after the
-    // session's pre-command clock.
-    sendCommand: async (sessionID: string, name: string, text = "", options: PromptOptions = {}) => {
-      const before = await prepareSession(sessionID, options);
-      const startedAt = Math.max(before.time.idle || 0, before.time.updated || 0) + 1;
-      await native.session.command({ sessionID, name, text }, requestOptions());
-      return waitForSession(sessionID, startedAt, options);
-    },
     waitForSession,
     sendPrompt: async (sessionID: string, text: string, options: PromptOptions = {}) => {
       const admitted = await sendPromptAsync(sessionID, text, options);

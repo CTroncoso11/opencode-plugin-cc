@@ -14,7 +14,7 @@ import type { ModelEntry } from "../plugins/opencode/src/core/domain/models.ts";
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { cli, serveV2, type CliRunner, type RecordedCall, type V2Fixture, type V2Options } from "./v2-fixture.mjs";
-import { field, jsonField, records, waitFor } from "./support.ts";
+import { field, jsonField, records, storedJobs, useDataDir, waitFor } from "./support.ts";
 
 const config = {
   profiles: { cheap: "vendor/cheap", smart: "vendor/smart#high", review: "vendor/review" },
@@ -286,17 +286,19 @@ test("--model with an unknown profile lists the profiles", async (t) => {
 });
 
 test("cancel with the first task ID stops the running retry of an --escalate chain", async (t) => {
-  const { run } = await profiled(t, { outcome: (n) => (n === 1 ? "failed" : "succeeded"), active: (n) => n >= 2 }, { OPENCODE_PROMPT_TIMEOUT_MS: "60000" });
+  const { run, calls } = await profiled(t, { outcome: (n) => (n === 1 ? "failed" : "succeeded"), active: (n) => n >= 2 }, { OPENCODE_PROMPT_TIMEOUT_MS: "600000" });
+  useDataDir(t, run.dataDir);
   const started = await run("task", "--background", "--model", "cheap", "--escalate", "Fix it");
   assert.equal(started.exitCode, 0, started.stderr);
   const rootID = backgroundId(started.stdout);
-  let retryID = rootID;
-  await waitFor("the retry of the escalate chain", async () => {
-    const waited = await run("wait-and-result", rootID, "--max-wait", "1");
-    assert.equal(waited.exitCode, 2, waited.stdout);
-    retryID = String(jsonField(waited.stdout, "task_id"));
-    return retryID !== rootID;
-  }, 45_000);
+  const workspace = /^Workspace: (.+?)\r?$/m.exec(started.stdout)?.[1] ?? "";
+  const retry = () => storedJobs(workspace).find((job) => field(job, "routing", "from") === rootID);
+  const prompts = () => calls.filter((call) => call.path.endsWith("/prompt")).length;
+  await waitFor("the prompt of the retry", () => retry()?.["status"] === "running" && prompts() === 2, 45_000);
+  const retryID = String(retry()?.id);
+  const waited = await run("wait-and-result", rootID, "--max-wait", "1");
+  assert.equal(waited.exitCode, 2, waited.stdout);
+  assert.equal(jsonField(waited.stdout, "task_id"), retryID);
   const pending = await run("result", rootID);
   assert.equal(pending.exitCode, 2);
   assert.match(pending.stderr, new RegExp(`Job ${retryID} \\(retry of ${rootID}\\) is still running`));

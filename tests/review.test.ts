@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
-import { field, jsonField, useDataDir } from "./support.ts";
-import { cli, runStopHook, serveV2, type RecordedCall } from "./v2-fixture.mjs";
+import { field, jsonField, useDataDir, verdictText } from "./support.ts";
+import { cli, runStopHook, serveV2, type RecordedCall, type V2Options } from "./v2-fixture.mjs";
 import { stagedTree } from "../plugins/opencode/src/lib/git-state.ts";
 import { emptyUsage } from "../plugins/opencode/src/core/domain/usage.ts";
 import type { ReviewTarget } from "../plugins/opencode/src/core/domain/review.ts";
@@ -13,7 +13,7 @@ import { GLOBAL_SCOPE, setConfigValue } from "../plugins/opencode/src/lib/config
 import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import {
   addUsage, adversarialModel, buildAdversarialPrompt, buildReviewPrompt, readReviewCache, renderReview, resolveReviewTarget,
-  reviewCacheKey, targetHasChanges, usesNativeReview, writeReviewCache, type ReviewClient,
+  reviewCacheKey, targetHasChanges, writeReviewCache, type ReviewClient,
 } from "../plugins/opencode/src/lib/review.ts";
 import { resetGateBaseline } from "../plugins/opencode/src/lib/review-gate.ts";
 import { loadState, stateRoot, updateState } from "../plugins/opencode/src/lib/state.ts";
@@ -33,10 +33,9 @@ const fakeClient = ({ status = [], base = null }: { readonly status?: ReadonlyAr
   vcsBase: () => (base instanceof Error ? Promise.reject(base) : Promise.resolve(base)),
 });
 
-const WORKING_TREE: ReviewTarget = { kind: "working-tree", label: "working tree changes", commandText: "" };
-const STAGED: ReviewTarget = { kind: "staged", label: "staged changes", commandText: "" };
+const WORKING_TREE: ReviewTarget = { kind: "working-tree", label: "working tree changes" };
+const STAGED: ReviewTarget = { kind: "staged", label: "staged changes" };
 
-const commandCalls = (calls: ReadonlyArray<RecordedCall>) => calls.filter((c) => c.path.endsWith("/command"));
 const promptCalls = (calls: ReadonlyArray<RecordedCall>) => calls.filter((c) => c.path.endsWith("/prompt"));
 const promptText = (calls: ReadonlyArray<RecordedCall>, index: number): string => String(field(promptCalls(calls)[index]?.body, "text"));
 const modelSwitches = (calls: ReadonlyArray<RecordedCall>) => calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith("/model"));
@@ -46,11 +45,11 @@ const gateLast = (repo: string): unknown => loadState(repo)["gateLast"];
 test("review target: explicit base, staged, dirty tree and base branch", async (t) => {
   const repo = await gitRepo(t, "feature");
   assert.deepEqual(await resolveReviewTarget(fakeClient(), repo, { base: "develop" }),
-    { kind: "branch", label: "branch diff against develop", commandText: "develop", base: "develop" });
+    { kind: "branch", label: "branch diff against develop", base: "develop" });
   assert.equal((await resolveReviewTarget(fakeClient(), repo, { scope: "staged" })).kind, "staged");
   assert.equal((await resolveReviewTarget(fakeClient({ status: [{ file: "a" }] }), repo, {})).kind, "working-tree");
   const branch = await resolveReviewTarget(fakeClient({ base: { name: "main" } }), repo, { scope: "branch" });
-  assert.equal(branch.commandText, "main");
+  assert.equal(branch.kind === "branch" ? branch.base : null, "main");
   assert.equal(branch.note, undefined);
 
   fs.writeFileSync(path.join(repo, "new.js"), "x\n");
@@ -115,15 +114,12 @@ test("stagedTree leaves the user's index file untouched", async (t) => {
 
 test("review prompts carry the target commands, focus and first review", () => {
   const staged = STAGED;
-  assert.equal(usesNativeReview(staged, null), false);
-  assert.equal(usesNativeReview({ kind: "working-tree", label: "", commandText: "" }, null), true);
-  assert.equal(usesNativeReview({ kind: "working-tree", label: "", commandText: "" }, "auth"), false);
   const prompt = buildReviewPrompt(staged, "error handling");
   assert.match(prompt, /git diff --cached/);
   assert.match(prompt, /Ignore unstaged and untracked files/);
   assert.match(prompt, /Focus the review on: error handling/);
   assert.doesNotMatch(prompt, /\{\{/);
-  const branch = buildAdversarialPrompt({ kind: "branch", label: "branch diff against main", commandText: "main", base: "main" }, null, "No issues.");
+  const branch = buildAdversarialPrompt({ kind: "branch", label: "branch diff against main", base: "main" }, null, "No issues.");
   assert.match(branch, /git diff main\.\.\.HEAD/);
   assert.match(branch, /<first_review>\nNo issues\.\n<\/first_review>/);
   assert.doesNotMatch(branch, /\{\{|Focus the review/);
@@ -158,13 +154,13 @@ test("review cache keys follow the changes, model and focus", async (t) => {
   const unstaged = await reviewCacheKey(repo, staged, parts);
   await runCommand("git", ["add", "app.js"], { cwd: repo });
   assert.notEqual(await reviewCacheKey(repo, staged, parts), unstaged);
-  assert.equal(await reviewCacheKey(repo, { kind: "branch", label: "", commandText: "nope", base: "nope" }, parts), null);
+  assert.equal(await reviewCacheKey(repo, { kind: "branch", label: "", base: "nope" }, parts), null);
 
   const outside = createTmpDir("opencode-review-nogit");
   t.after(() => cleanupTmpDir(outside));
   assert.equal(await reviewCacheKey(outside, tree, parts), null);
 
-  assert.equal(writeReviewCache(repo, first, { jobId: "review-1", model: "vendor/a", agent: "plan", rendered: "R", summary: "S", usage: null }), null);
+  assert.equal(writeReviewCache(repo, first, { jobId: "review-1", model: "vendor/a", agent: "plan", rendered: "R", summary: "S", usage: null, verdict: null }), null);
   assert.equal(readReviewCache(repo, first)?.jobId, "review-1");
   assert.equal(readReviewCache(repo, "0".repeat(32)), null);
 });
@@ -172,7 +168,7 @@ test("review cache keys follow the changes, model and focus", async (t) => {
 test("writeReviewCache prunes old entries and never throws", async (t) => {
   withDataDir(t);
   const repo = await gitRepo(t);
-  const entry = { jobId: "review-x", model: null, agent: null, rendered: "R", summary: "S", usage: null };
+  const entry = { jobId: "review-x", model: null, agent: null, rendered: "R", summary: "S", usage: null, verdict: null };
   for (let i = 0; i < 23; i++) assert.equal(writeReviewCache(repo, i.toString(16).padStart(32, "0"), entry), null);
   const dir = path.join(stateRoot(repo), "review-cache");
   assert.equal(fs.readdirSync(dir).length, 20);
@@ -194,17 +190,16 @@ test("addUsage sums two sessions and keeps a known side", () => {
   assert.equal(addUsage(null, null), null);
 });
 
-test("review --focus and --scope staged send the companion's review prompt instead of /review", async (t) => {
+test("review --focus and --scope staged steer the review prompt", async (t) => {
   const repo = await gitRepo(t);
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
   await runCommand("git", ["add", "app.js"], { cwd: repo });
-  const fixture = await serveV2(t, { text: "Focused findings" });
+  const fixture = await serveV2(t, { text: verdictText("approve", "app.js", "Focused findings") });
   const run = cli(t, fixture.baseUrl);
   const focused = await run("review", "--cwd", repo, "--focus", "error handling", "--no-cache");
   assert.equal(focused.exitCode, 0, focused.stderr);
   assert.match(focused.stdout, /Target: working tree changes\nFocus: error handling/);
   assert.match(focused.stdout, /Focused findings/);
-  assert.equal(commandCalls(fixture.calls).length, 0);
   assert.match(promptText(fixture.calls, 0), /Focus the review on: error handling/);
 
   const staged = await run("review", "--cwd", repo, "--scope", "staged", "--no-cache");
@@ -221,7 +216,7 @@ test("review --focus and --scope staged send the companion's review prompt inste
 test("review reuses a cached review for the same changes and model, and --no-cache forces a new one", async (t) => {
   const repo = await gitRepo(t);
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
-  const fixture = await serveV2(t, { text: "Cached findings" });
+  const fixture = await serveV2(t, { text: verdictText("needs-attention", "app.js", "Cached findings") });
   const run = cli(t, fixture.baseUrl);
   const first = await run("review", "--cwd", repo);
   assert.equal(first.exitCode, 0, first.stderr);
@@ -232,36 +227,37 @@ test("review reuses a cached review for the same changes and model, and --no-cac
   assert.equal(second.exitCode, 0, second.stderr);
   assert.match(second.stdout, new RegExp(`Review Cache\\*\\*: hit, reused ${firstId}`));
   assert.match(second.stdout, /Cached findings/);
-  assert.equal(commandCalls(fixture.calls).length, 1, "a cache hit sends nothing to OpenCode");
+  assert.match(second.stdout, /\*\*Verdict\*\*: needs-attention, 1 finding \(app\.js:3\)/, "a cache hit keeps the verdict");
+  assert.equal(promptCalls(fixture.calls).length, 1, "a cache hit sends nothing to OpenCode");
 
   const other = await run("review", "--cwd", repo, "--model", "vendor/requested");
   assert.doesNotMatch(other.stdout, /Review Cache/, "another model is not a hit");
-  assert.equal(commandCalls(fixture.calls).length, 2);
+  assert.equal(promptCalls(fixture.calls).length, 2);
 
   const forced = await run("review", "--cwd", repo, "--no-cache");
   assert.match(forced.stdout, /Review Cache\*\*: skipped \(--no-cache\)/);
-  assert.equal(commandCalls(fixture.calls).length, 3);
+  assert.equal(promptCalls(fixture.calls).length, 3);
 
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 3;\n");
   const changed = await run("review", "--cwd", repo);
   assert.doesNotMatch(changed.stdout, /Review Cache/, "new changes are not a hit");
-  assert.equal(commandCalls(fixture.calls).length, 4);
+  assert.equal(promptCalls(fixture.calls).length, 4);
 });
 
 test("review --adversarial challenges the first review with the adversarial profile", async (t) => {
   const repo = await gitRepo(t);
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
-  const fixture = await serveV2(t, { text: "VERDICT: SHIP WITH FIXES" });
+  const fixture = await serveV2(t, { text: verdictText("approve", "app.js", "VERDICT: SHIP WITH FIXES") });
   const run = cli(t, fixture.baseUrl);
   assert.equal((await run("config", "--set", "profiles.adversarial=vendor/requested")).exitCode, 0);
   const result = await run("review", "--cwd", repo, "--adversarial");
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stdout, /## Adversarial Review\n\nModel: vendor\/requested/);
   assert.match(result.stdout, /- \*\*Adversarial Model\*\*: vendor\/requested \(profile adversarial\)/);
-  assert.equal(commandCalls(fixture.calls).length, 1);
-  const challenge = promptText(fixture.calls, 0);
+  assert.equal(promptCalls(fixture.calls).length, 2);
+  const challenge = promptText(fixture.calls, 1);
   assert.match(challenge, /adversarial reviewer/);
-  assert.match(challenge, /<first_review>\nVERDICT: SHIP WITH FIXES\n<\/first_review>/);
+  assert.match(challenge, /<first_review>\nVERDICT: SHIP WITH FIXES\n[\s\S]*<\/first_review>/);
   assert.deepEqual(lastModelSwitch(fixture.calls), { providerID: "vendor", id: "requested" });
 
   const unknown = await run("config", "--set", "profiles.adversarial=nobody/model");
@@ -272,7 +268,10 @@ test("review --adversarial challenges the first review with the adversarial prof
 test("review --adversarial keeps the first review when the challenge fails", async (t) => {
   const repo = await gitRepo(t);
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
-  const fixture = await serveV2(t, { text: "First review findings", onPrompt: () => ({ status: 429, error: "rate limited" }) });
+  const fixture = await serveV2(t, {
+    text: verdictText("approve", "app.js", "First review findings"),
+    onPrompt: (text) => (text.includes("adversarial reviewer") ? { status: 429, error: "rate limited" } : undefined),
+  });
   const run = cli(t, fixture.baseUrl);
   assert.equal((await run("config", "--set", "profiles.adversarial=vendor/requested")).exitCode, 0);
   const result = await run("review", "--cwd", repo, "--adversarial");
@@ -305,10 +304,79 @@ test("review reports nothing to review without starting an OpenCode session", as
   const branch = await run("review", "--cwd", repo);
   assert.equal(branch.exitCode, 0, branch.stderr);
   assert.match(branch.stdout, /Target: branch diff against main\nNote: OpenCode detected no base branch/);
-  const branchText = String(field(commandCalls(fixture.calls)[0]?.body, "text"));
-  assert.ok(branchText.startsWith("main\n"), JSON.stringify(branchText));
+  const branchText = promptText(fixture.calls, 0);
+  assert.match(branchText, /git diff main\.\.\.HEAD/);
   assert.match(branchText, /tagged `verdict`/);
   assert.equal(sessions(), 1);
+});
+
+test("a review without a verdict block is asked for it once, in the same session", async (t) => {
+  const repo = await gitRepo(t);
+  fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
+  const late = await serveV2(t, { text: (prompts) => (prompts <= 1 ? "One bug at app.js:3." : verdictText("needs-attention")) });
+  const run = cli(t, late.baseUrl);
+  const result = await run("review", "--cwd", repo);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.match(result.stdout, /One bug at app\.js:3\./, "the review text is the first answer");
+  assert.match(result.stdout, /\*\*Verdict\*\*: needs-attention, 1 finding \(app\.js:3\)/);
+  assert.equal(promptCalls(late.calls).length, 2);
+  assert.match(promptText(late.calls, 1), /did not end with a valid verdict block/);
+  assert.equal(late.calls.filter((c) => c.path === "/api/session" && c.method === "POST").length, 1);
+
+  const never = await serveV2(t, { text: "Looks fine." });
+  const missing = await cli(t, never.baseUrl)("review", "--cwd", repo);
+  assert.equal(missing.exitCode, 0, missing.stderr);
+  assert.match(missing.stdout, /\*\*Warning\*\*: The review gave no valid verdict, also when asked for it again/);
+  assert.equal(promptCalls(never.calls).length, 2, "it is asked only once more");
+});
+
+const FALLBACK_SETTINGS = ["profiles.smart=vendor/model/name#high", "routing.fallback=smart"];
+
+async function withFallback(t: TestContext, options: V2Options) {
+  const repo = await gitRepo(t);
+  fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
+  const fixture = await serveV2(t, { text: verdictText("approve"), ...options });
+  const run = cli(t, fixture.baseUrl);
+  for (const setting of FALLBACK_SETTINGS) assert.equal((await run("config", "--set", setting)).exitCode, 0);
+  return { repo, fixture, run };
+}
+
+test("a rate-limited review moves to the fallback model and is not cached for the first one", async (t) => {
+  let rejected = 0;
+  const { repo, fixture, run } = await withFallback(t, {
+    onPrompt: () => (rejected++ === 0 ? { status: 429, error: "429 Too Many Requests" } : undefined),
+  });
+  const result = await run("review", "--cwd", repo, "--model", "vendor/requested");
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.match(result.stdout, /\*\*Verdict\*\*: approve/);
+  assert.match(result.stdout, /\*\*Profile\*\*: smart \(routing fallback\)/);
+  assert.match(result.stdout, /\*\*Routed\*\*: fallback: vendor\/requested hit a rate limit or an outage: .*429/);
+  assert.deepEqual(lastModelSwitch(fixture.calls), { providerID: "vendor", id: "model/name", variant: "high" });
+  const again = await run("review", "--cwd", repo, "--model", "vendor/requested");
+  assert.doesNotMatch(again.stdout, /Review Cache/);
+});
+
+test("a rate-limited adversarial review moves to the fallback model too", async (t) => {
+  let challenges = 0;
+  const { repo, run } = await withFallback(t, {
+    onPrompt: (text) => (text.includes("adversarial reviewer") && challenges++ === 0 ? { status: 503, error: "503 Service Unavailable" } : undefined),
+  });
+  const result = await run("review", "--cwd", repo, "--adversarial", "--model", "vendor/requested");
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.match(result.stdout, /\*\*Adversarial Verdict\*\*: approve/);
+  assert.match(result.stdout, /\*\*Adversarial Model\*\*: vendor\/model\/name#high \(fallback of same model as the review\)/);
+});
+
+test("a review fails when the fallback list ends, and at once for another failure", async (t) => {
+  const limited = await withFallback(t, { onPrompt: () => ({ status: 429, error: "429 Too Many Requests" }) });
+  const failed = await limited.run("review", "--cwd", limited.repo);
+  assert.equal(failed.exitCode, 1);
+  assert.match(failed.stdout, /429/);
+  assert.equal(promptCalls(limited.fixture.calls).length, 2);
+
+  const broken = await withFallback(t, { onPrompt: () => ({ status: 400, error: "boom" }) });
+  assert.equal((await broken.run("review", "--cwd", broken.repo)).exitCode, 1);
+  assert.equal(promptCalls(broken.fixture.calls).length, 1);
 });
 
 const stopHook = (baseUrl: string, dataDir: string, workspace: string) =>

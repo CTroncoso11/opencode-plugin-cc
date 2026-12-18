@@ -13,6 +13,7 @@ import { isActiveJob, jobReferenceMiss } from "../lib/jobs.ts";
 import { liveEntries } from "../lib/parallel.ts";
 import { entryArgs } from "../lib/plugin-paths.ts";
 import { renderResult } from "../lib/render.ts";
+import { stringField } from "../lib/json.ts";
 import { outputExcerpt, writeFullReport } from "../lib/report-summary.ts";
 import { jobLogPath } from "../lib/state.ts";
 import { bestOfInput, bestOfPlan, layer as parentLayer, pickCandidate as pickEntry } from "./commands/best-of.ts";
@@ -23,9 +24,11 @@ import { latestShown, settledAttempt } from "./commands/result.ts";
 import { layer as reviewLayer, runReview as reviewJob } from "./commands/review.ts";
 import { currentJob, jobView, listJobs as listedJobs, snapshotViews, layer as statusLayer } from "./commands/status.ts";
 import { layer as taskLayer, startTask as startTaskJob } from "./commands/task.ts";
+import { controlOf } from "./domain/control.ts";
 import type { JobView } from "./domain/job-view.ts";
 import type { ParallelApplyOutcome, ParallelEntry } from "./domain/parallel.ts";
 import { WAITING_STATUS } from "./domain/inbox.ts";
+import { verdictRecordOf, type Verdict } from "./domain/verdict.ts";
 import {
   BudgetExceededError, CommandFailedError, failureInfo, JobRunningError, JobWaitingError, NotFoundError, UsageError, type CompanionFailure,
 } from "./errors.ts";
@@ -187,6 +190,32 @@ function nextSteps(view: JobView, children: ReadonlyArray<Api.ChildEntry> | null
 const questionText = (item: JobView["inbox"][number]): string =>
   item.kind === "permission" ? item.message ?? `${item.action} ${item.resources.join(", ")}` : item.title;
 
+const routingState = ({ routing }: JobView): Api.RoutingState | null =>
+  routing && {
+    tier: stringField(routing, "tier") ?? null,
+    reason: stringField(routing, "reason") ?? null,
+    source: routing.source ?? null,
+    profile: routing.profile ?? null,
+  };
+
+const verdictState = (verdict: Verdict | null): Api.VerdictState | null =>
+  verdict && { verdict: verdict.verdict, findings: verdict.findings.map((finding) => ({ ...finding, severity: finding.severity ?? null })) };
+
+function verdictsOf(job: StoredJob | null): Api.ReviewVerdicts | null {
+  const record = verdictRecordOf(job?.["verdict"]);
+  return record && { review: verdictState(record.review), adversarial: verdictState(record.adversarial), warning: record.warning ?? null };
+}
+
+function controlState(job: StoredJob | null): Pick<Api.JobSummary, "stall" | "pause" | "checkpoints" | "time"> {
+  const { stall, pause, checkpoints, time } = controlOf(job ?? {});
+  return {
+    stall: stall ? { reason: stall.reason, step: stall.step, message: stall.message, handoff: stall.handoff } : null,
+    pause: pause ? { reason: pause.reason, step: pause.step, state: pause.state } : null,
+    checkpoints: checkpoints ?? null,
+    time: time ?? null,
+  };
+}
+
 /** The compact summary of a job's `status --json` view; `stored` gives a parent's children. */
 function summaryOf(view: JobView, stored: StoredJob | null): Api.JobSummary {
   const children = stored && view.type && WORKTREE_PARENTS.has(view.type) ? liveEntries(stored).map(childEntry) : null;
@@ -217,6 +246,9 @@ function summaryOf(view: JobView, stored: StoredJob | null): Api.JobSummary {
     stopReason: view.budget.stopReason,
     worktree: view.worktree ? { ...view.worktree, state: view.isolation?.state ?? "pending" } : null,
     verify: view.verify ? { cmd: view.verify.cmd, state: view.verify.state, attempts: view.verify.attempts } : null,
+    routing: routingState(view),
+    verdict: verdictsOf(stored),
+    ...controlState(stored),
     questions: view.inbox.map((item) => ({ id: item.id, kind: item.kind, text: questionText(item) })),
     children,
     logFile: view.logFile,

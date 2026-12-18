@@ -5,7 +5,7 @@
 import process from "node:process";
 import { worktreeChanges } from "./git.ts";
 import { usageForSession } from "./usage.ts";
-import type { Config } from "../core/domain/config.ts";
+import type { Config, ModelChoice } from "../core/domain/config.ts";
 import type { Usage } from "../core/domain/usage.ts";
 import { configuredModel, getConfig, resolveProfile } from "./config.ts";
 import { escalationVeto } from "./escalation-gates.ts";
@@ -16,9 +16,9 @@ import { connect, parseModel } from "./opencode-server.ts";
 import { isProcessAlive } from "./process.ts";
 import { takeRunShortcut } from "./run-shortcuts.ts";
 import { runSignal } from "./run-signal.ts";
-import { jobLogPath, upsertJob } from "./state.ts";
+import { jobLogPath, updateState, upsertJob, upsertJobIn } from "./state.ts";
 import { runTask } from "./task-runner.ts";
-import { createJobRecord } from "./tracked-jobs.ts";
+import { newJobRecord } from "./tracked-jobs.ts";
 
 const VERIFY_OUTPUT_CHARS = 4000;
 
@@ -77,8 +77,12 @@ type EscalationProfiles = Pick<Config, "escalate" | "profiles">;
 
 /** The model for one command, with the routing details a job record keeps. */
 export function routeModel(explicit: unknown, workspace: string, command: string): RoutedModel {
-  const { model, source, profile } = configuredModel(explicit, { workspace, command });
-  if (model && !model.includes("/")) throw unknownProfile(model, source, getConfig(workspace).profiles);
+  return routedModel(configuredModel(explicit, { workspace, command }), () => getConfig(workspace).profiles);
+}
+
+/** A model choice with its routing details; throws when it names no model and no profile. */
+export function routedModel({ model, source, profile }: ModelChoice, profiles: () => Readonly<Record<string, string>>): RoutedModel {
+  if (model && !model.includes("/")) throw unknownProfile(model, source, profiles());
   return { model, routing: { profile, source } };
 }
 
@@ -118,6 +122,17 @@ export function nextEscalation(chain: ReadonlyArray<EscalationStep>, { profile, 
   const byProfile = profile ? chain.findIndex((step) => step.profile === profile) : -1;
   const at = byProfile >= 0 ? byProfile : chain.findIndex((step) => step.model === model);
   return chain.slice(at + 1).find((step) => step.model !== model && !tried.includes(step.model)) ?? null;
+}
+
+/** Every step a run can still move up to from its first model, in order. */
+export function remainingEscalations(chain: ReadonlyArray<EscalationStep>, first: CurrentModel): EscalationStep[] {
+  const steps: EscalationStep[] = [];
+  const tried: Array<string | null> = [first.model ?? null];
+  for (let step = nextEscalation(chain, first, tried); step; step = nextEscalation(chain, step, tried)) {
+    steps.push(step);
+    tried.push(step.model);
+  }
+  return steps;
 }
 
 /** Why `nextEscalation` found no step. */
@@ -251,7 +266,7 @@ export function escalateJob(workspace: string, jobId: string, request: Readonly<
     taskText: escalationPrompt(job, request, step.model),
     flags: { ...flags, model: step.ref },
   };
-  const child = createJobRecord(workspace, "task", {
+  const child = newJobRecord(workspace, "task", {
     sessionId: job.sessionId,
     agent: request["agentName"],
     model: step.model,
@@ -265,9 +280,17 @@ export function escalateJob(workspace: string, jobId: string, request: Readonly<
     routing: { profile: step.profile, source: "escalation", from: jobId, root: stringField(routing, "root") ?? jobId },
     pid: process.pid,
   });
-  upsertJob(workspace, { id: child.id, logFile: jobLogPath(workspace, child.id) });
-  record({ to: child.id, profile: step.profile, model: step.model });
-  return { jobId: child.id, request: childRequest };
+  // One write: a cancel that stops this worker finds either no retry, or a
+  // retry the failed job already points to.
+  let created = false;
+  updateState(workspace, (state) => {
+    if (state.jobs?.find((stored) => stored.id === jobId)?.["status"] === "cancelled") return;
+    const now = new Date().toISOString();
+    upsertJobIn(state, { ...child, logFile: jobLogPath(workspace, child.id) }, now);
+    upsertJobIn(state, { id: jobId, routing: { ...routing, escalation: { to: child.id, profile: step.profile, model: step.model } } }, now);
+    created = true;
+  });
+  return created ? { jobId: child.id, request: childRequest } : null;
 }
 
 /**

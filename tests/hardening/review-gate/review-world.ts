@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { Cause, Effect, Exit, Option } from "effect";
 import { createGitRepo, createTmpDir } from "../../helpers.mjs";
-import { useDataDir } from "../../support.ts";
+import { useDataDir, verdictText } from "../../support.ts";
 import { serveV2, type V2Options } from "../../v2-fixture.mjs";
 import { makeWorld, run, type World } from "../../core/fakes.ts";
 import { review } from "../../../plugins/opencode/src/core/commands/review.ts";
@@ -27,13 +27,19 @@ export function useServer(t: TestContext, baseUrl: string): void {
   });
 }
 
-/** The fixture server's final answer, for fake OpenCode calls that succeed. */
+/** The fixture server's final answer (an approval), for fake OpenCode calls that succeed. */
 export async function finalAnswer(t: TestContext, options: V2Options = {}): Promise<SessionMessage> {
-  const server = await serveV2(t, options);
+  const server = await serveV2(t, { text: verdictText("approve"), ...options });
   const answer = (await server.client.readSessionResult(server.sessionID)).message;
   assert.ok(answer);
   return answer;
 }
+
+type Answer = ReturnType<NonNullable<World["prompt"]>>;
+
+/** Answers the adversarial prompt with `challenge` and every other one with `first`. */
+export const answering = (first: () => Answer, challenge: () => Answer): NonNullable<World["prompt"]> =>
+  (_sessionId, text) => (text.includes("adversarial reviewer") ? challenge() : first());
 
 export async function reviewSetup(t: TestContext, world: World = {}) {
   useDataDir(t, createTmpDir("opencode-hard-review"));

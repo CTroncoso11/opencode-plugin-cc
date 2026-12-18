@@ -163,13 +163,6 @@ test("the client serves models, vcs, forms, permissions and prompts with files",
   assert.equal(callWhere(calls, (c) => c.path.endsWith("/prompt")).body !== undefined, true);
 });
 
-test("sendCommand waits for the idle timestamp after the command", async (t) => {
-  const { client, sessionID, calls } = await serveV2(t);
-  const message = await client.sendCommand(sessionID, "review", "args");
-  assert.equal(message.id, "msg_final");
-  assert.equal(callWhere(calls, (c) => c.path.endsWith("/command")).body !== undefined, true);
-});
-
 test("a prompt that falls back to the server default when the agent list is unavailable", async (t) => {
   const { client, calls, sessionID } = await serveV2(t, { agents: null });
   await client.sendPrompt(sessionID, "go", { agent: "build" });

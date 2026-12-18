@@ -11,7 +11,7 @@ import { startMcpServer } from "../scripts/mcp-client.mjs";
 import { serveFake, useRepo, writingAgent } from "./hardening/flows/helpers.ts";
 import { createGitRepo } from "./helpers.mjs";
 import { resultOf, startMcp, type Mcp, type ToolOutcome } from "./mcp-support.ts";
-import { field } from "./support.ts";
+import { field, records, verdictText } from "./support.ts";
 import type { V2Options } from "./v2-fixture.mjs";
 
 const PLUGIN = path.resolve("plugins/opencode");
@@ -254,10 +254,15 @@ describe("MCP server: tools against a fake OpenCode", () => {
 
   it("runs a review to its end, and returns a longer one as a running job", async (t) => {
     let busy = false;
-    const { repo, mcp } = await setup(t, { active: () => busy });
+    const { repo, mcp } = await setup(t, { active: () => busy, text: verdictText("needs-attention", "README.md") });
     fs.writeFileSync(path.join(repo, "README.md"), "# changed\n");
     const review = ok(await mcp.call("review", { wait: 60 }));
     assert.deepEqual([review["type"], review["status"], review["exitCode"]], ["review", "completed", 0]);
+    assert.equal(field(review["verdict"], "review", "verdict"), "needs-attention");
+    assert.equal(records(field(review["verdict"], "review", "findings")).length, 1);
+    assert.equal("routing" in review, false, "details stay out of the compact result");
+    const [listed] = records(ok(await mcp.call("status", {}))["jobs"]);
+    assert.deepEqual(listed?.["verdict"], { review: { verdict: "needs-attention" } }, "a list leaves the findings out");
 
     busy = true;
     fs.writeFileSync(path.join(repo, "README.md"), "# changed again\n");

@@ -126,6 +126,53 @@ test("task --estimate and --dry-run print and stop", async () => {
   assert.equal(exitCodeOf(none.value), EXIT.USAGE);
 });
 
+const PROFILES = { cheap: "p/m", smart: "p/big", small: "q/small" };
+const ROUTED = { ...CONFIG_DEFAULTS.routing, cheapModel: "cheap", localModel: "small" };
+
+const dryTask = async (world: CostWorld, raw: Readonly<Record<string, unknown>>, prompt = "Add an export feature") => {
+  const { layer } = makeCostWorld({ prices: PRICES, run: () => Effect.succeed({ stdout: "a.ts\n", stderr: "", exitCode: 0 }), ...world });
+  return runAt(NOW, preview({ command: "task", raw: { "dry-run": true, json: true, ...raw }, positional: [prompt], workspace: WORKSPACE }), layer);
+};
+const firstTask = async (...args: Parameters<typeof dryTask>) => {
+  const json = parseStdout((await dryTask(...args)).stdout);
+  return { json, task: items(field(json, "tasks"))[0] };
+};
+
+test("a task dry-run starts on the routed model and prices each escalation step", async () => {
+  const config = withConfig({ profiles: PROFILES, escalate: ["cheap", "smart"], routing: ROUTED });
+  const cheap = await firstTask({ config }, { "cheap-first": true, escalate: true, verify: "npm test" });
+  assert.equal(field(cheap.task, "estimate", "model"), "p/m");
+  assert.deepEqual([field(cheap.task, "route", "source"), field(cheap.task, "route", "profile")], ["routing cheap", "cheap"]);
+  const steps = items(field(cheap.task, "escalation"));
+  assert.deepEqual(steps.map((step) => [field(step, "ref"), field(step, "model"), field(step, "when")]), [["smart", "p/big", "failure"]]);
+  const first = Number(field(cheap.json, "totalCostUSD"));
+  assert.ok(Math.abs(Number(field(cheap.json, "maxCostUSD")) - first * 11) < 1e-9, "p/big costs ten times p/m");
+
+  const trivial = await firstTask({ config }, {}, "Fix the typo in the README");
+  assert.equal(field(trivial.task, "estimate", "model"), "q/small");
+  assert.deepEqual(field(trivial.task, "escalation"), []);
+
+  const explicit = await firstTask({ config }, { model: "p/big" }, "Fix the typo in the README");
+  assert.deepEqual(field(explicit.task, "route"), { model: "p/big", profile: null, source: "--model", reason: null });
+});
+
+test("a task dry-run uses the recorded success rates, names a fallback and refuses an unknown profile", async () => {
+  const config = withConfig({ profiles: PROFILES, escalate: ["cheap", "smart"], routing: { ...ROUTED, localModel: undefined, adaptive: true } });
+  const stats = { version: 1, models: { "p/big": { feature: { ok: 4, failed: 0 } } } } as const;
+  const adaptive = await firstTask({ config, stats }, { escalate: "small", "fallback-only": true });
+  assert.equal(field(adaptive.task, "estimate", "model"), "p/big");
+  assert.match(String(field(adaptive.task, "route", "reason")), /succeeded 100% of 4 feature tasks/);
+  const text = (await dryTask({ config, stats }, { json: false, escalate: "small", "fallback-only": true })).stdout.join("\n");
+  assert.match(text, /- model chosen by: routing adaptive \(/);
+  assert.match(text, /- after a rate limit or an outage: small \(q\/small\), about \$/);
+  assert.match(text, /With every escalation step: about \$/);
+
+  const unknown = { config, modelChoices: { task: { ...MODEL, model: "nope" } } };
+  const layer = makeCostWorld(unknown).layer;
+  const failed = await runAt(NOW, Effect.flip(preview({ command: "task", raw: { "dry-run": true, model: "nope" }, positional: ["x"], workspace: WORKSPACE })), layer);
+  assert.match(String(Reflect.get(failed.value, "message")), /Unknown model or profile "nope"/);
+});
+
 const budgetWorld = (overrides: CostWorld = {}) => makeCostWorld({
   config: withConfig({ budgets: { weeklyUSD: 10, monthlyUSD: 100 } }),
   records: [

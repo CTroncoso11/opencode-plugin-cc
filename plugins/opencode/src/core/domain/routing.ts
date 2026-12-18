@@ -36,7 +36,7 @@ export function classifyTask(prompt: string, { files = 0 }: TaskShape = {}): Tas
   return { type, trivial };
 }
 
-export const ROUTING_TIERS = ["explicit", "plan", "build", "adaptive", "local", "cheap", "review", "default"] as const;
+export const ROUTING_TIERS = ["explicit", "plan", "build", "adaptive", "local", "cheap", "review", "fallback", "default"] as const;
 export type RoutingTier = (typeof ROUTING_TIERS)[number];
 
 export interface TaskRouteInput {
