@@ -4,7 +4,7 @@ All notable changes to this project are listed here. Release entries are
 written by release-please from Conventional Commits; see
 [docs/release.md](docs/release.md). The 3.0.0 highlights are written by hand.
 
-## [3.0.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.0.0...source-v3.0.0) (2026-12-18)
+## [3.0.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/v1.1.0...source-v3.0.0) (2026-12-18)
 
 
 ### Features
