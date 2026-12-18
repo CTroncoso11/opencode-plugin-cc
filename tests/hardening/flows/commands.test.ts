@@ -232,6 +232,20 @@ describe("best-of pick, discard and diff", () => {
     assert.deepEqual(discarded.stdout, ["Discarded candidate 1."]);
     assert.match(await failureMessage(follow({}, "diff", "task-nope", "--cwd", workspace).result), /No job|matches|not found/i);
   });
+
+  it("says when no worktree is left to diff, and refuses an applied entry whose folder is gone", async (t) => {
+    const workspace = useWorkspace(t);
+    const gone = child(t, workspace, 1);
+    const applied = child(t, workspace, 2, { applied: true });
+    for (const folder of [gone, applied]) fs.rmSync(folder.worktree?.path ?? "", { recursive: true, force: true });
+    const parent = parentWith(workspace, "best-of", [gone, applied]);
+    const diff = (n: string) => follow({}, "diff", parent.id, n, "--cwd", workspace).result;
+    assert.deepEqual((await diff("1")).stdout, ["No entry has a worktree any more."]);
+    assert.equal(
+      await failureMessage(diff("2")),
+      `Entry 2 (${applied.jobId}) has no worktree any more; it was applied.`,
+    );
+  });
 });
 
 describe("approve command", () => {

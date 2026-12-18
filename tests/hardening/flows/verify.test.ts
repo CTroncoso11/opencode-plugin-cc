@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { Effect } from "effect";
 import { cleanupTmpDir, createTmpDir } from "../../helpers.mjs";
+import { waitFor } from "./helpers.ts";
 import { usageError } from "../../support.ts";
 import type { VerifyRun } from "../../../plugins/opencode/src/core/domain/verify.ts";
 import { verifyLoop, type VerifySteps } from "../../../plugins/opencode/src/core/verify.ts";
@@ -286,12 +287,13 @@ describe("runVerifyCommand edge cases", () => {
       exits.push(code);
     }) as typeof process.exit;
     try {
+      const listening = process.listenerCount("SIGTERM");
       const pending = runVerifyCommand(node("setTimeout(()=>{},30000)"), { cwd: process.cwd() });
-      await new Promise<void>((resolve) => setTimeout(resolve, 300));
+      await waitFor("the stop handler", () => process.listenerCount("SIGTERM") > listening);
       process.emit("SIGTERM");
       const run = await pending;
       assert.equal(run.passed, false);
-      process.emit("SIGINT");
+      assert.equal(process.listenerCount("SIGTERM"), listening, "the handler is removed once the command ended");
     } finally {
       process.exit = realExit;
     }

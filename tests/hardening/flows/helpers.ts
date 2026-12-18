@@ -76,6 +76,13 @@ export const markJob = (workspace: string, id: string, status: string, extra: Re
   upsertJob(workspace, { id, status, ...extra });
 };
 
+/** Poll until `done` holds (default: up to 20 s); fails the test with `what` otherwise. */
+export async function waitFor(what: string, done: () => boolean, timeoutMs = 20_000): Promise<void> {
+  for (const start = Date.now(); !done(); await sleep(25)) {
+    if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${what}`);
+  }
+}
+
 export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A completed child with a worktree folder on disk and its job record. */

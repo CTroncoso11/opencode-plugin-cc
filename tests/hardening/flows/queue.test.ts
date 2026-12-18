@@ -14,7 +14,7 @@ import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.
 import { jsonField, parseStdout, records, useDataDir } from "../../support.ts";
 import { cli, serveV2 } from "../../v2-fixture.mjs";
 import { failureOf, type Executed } from "./run.ts";
-import { serveFake, sleep, useRepo, useWorkspace } from "./helpers.ts";
+import { serveFake, useRepo, useWorkspace, waitFor } from "./helpers.ts";
 
 /** Run a queue subcommand in this process, against the live queue services. */
 const runQueue = (...argv: string[]): Promise<Executed<number>> => {
@@ -234,27 +234,34 @@ describe("queue runs", () => {
 
   it("cancelling the runner stops the item that runs and leaves the others queued", async (t) => {
     const repo = await useRepo(t);
-    const server = await serveV2(t, { onPrompt: () => sleep(2500).then(() => undefined) });
+    const gate = Promise.withResolvers<undefined>();
+    const server = await serveV2(t, { onPrompt: () => gate.promise });
+    t.after(() => gate.resolve(undefined));
     const run = cli(t, server.baseUrl);
     useDataDir(t, run.dataDir);
     for (const text of ["Reply one", "Reply two"]) await run("queue", "add", "--cwd", repo, text);
     const started = await run("queue", "run", "--cwd", repo);
     assert.equal(started.exitCode, 0, started.stderr);
     const runnerId = /queue runner started in background: (\S+)/.exec(started.stdout)?.[1] ?? "";
-    for (let waited = 0; waited < 100 && !items(repo).includes("running"); waited += 1) await sleep(100);
-    assert.ok(items(repo).includes("running"), "an item is running");
+    await waitFor("an item to run", () => items(repo).includes("running"));
     const cancelled = await run("cancel", runnerId, "--cwd", repo);
     assert.equal(cancelled.exitCode, 0, cancelled.stderr);
     assert.equal(findJob(repo, runnerId)?.status, "cancelled");
-    for (let waited = 0; waited < 100 && readQueue(repo).runner !== null; waited += 1) await sleep(100);
-    await sleep(500);
-    assert.equal(items(repo).filter((status) => status === "queued").length >= 1, true, "the second item never started");
-    assert.equal(workspaceJobs(repo).filter((job) => job.type === "task" && job.status === "running").length, 0);
+    await waitFor("the runner to release the queue", () => readQueue(repo).runner === null);
+    await waitFor("no task to run", () => workspaceJobs(repo).every((job) => job.type !== "task" || job.status !== "running"));
+    const [first, second] = readQueue(repo).items;
+    assert.equal(second?.status, "queued", "the second item never started");
+    assert.equal(findJob(repo, first?.jobId ?? "")?.status, "cancelled", "the job of the item that ran was stopped");
+    const stopped = workspaceJobs(repo).filter((job) => job.type === "task");
+    assert.equal(stopped.length, 1, "only the first item became a task");
+    assert.equal(stopped[0]?.status, "cancelled");
   });
 
   it("refuses to start a second runner while one runs, and takes tasks added meanwhile", async (t) => {
     const repo = await useRepo(t);
-    const server = await serveV2(t, { onPrompt: () => sleep(1500).then(() => undefined) });
+    const gate = Promise.withResolvers<undefined>();
+    const server = await serveV2(t, { onPrompt: () => gate.promise });
+    t.after(() => gate.resolve(undefined));
     const run = cli(t, server.baseUrl);
     useDataDir(t, run.dataDir);
     await run("queue", "add", "--cwd", repo, "Reply one");
@@ -263,6 +270,7 @@ describe("queue runs", () => {
     const second = await run("queue", "run", "--cwd", repo);
     assert.match(second.stdout, new RegExp(`queue runner ${runnerId} is already running`));
     await run("queue", "add", "--cwd", repo, "Reply later");
+    gate.resolve(undefined);
     const waited = await run("wait-and-result", runnerId, "--max-wait", "120", "--cwd", repo);
     assert.equal(waited.exitCode, 0, waited.stderr);
     assert.match(waited.stdout, /Ran 2 queued task\(s\)/);
