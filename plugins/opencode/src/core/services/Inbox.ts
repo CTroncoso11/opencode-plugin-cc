@@ -1,11 +1,11 @@
 import { Context, Effect, Layer } from "effect";
-import { appendLine } from "../../lib/fs.ts";
 import { readPendingInput, sendReply, type InboxReply } from "../../lib/inbox.ts";
-import { applyInboxChange, inboxChange, inboxLogLine } from "../../lib/inbox-state.ts";
+import { applyInboxChange, inboxLogLine } from "../../lib/inbox-state.ts";
 import type { InboxItem } from "../domain/inbox.ts";
 import type { LockTimeoutError, OpenCodeError, StateError } from "../errors.ts";
+import { appendFileLine } from "../fs.ts";
 import { nowIso } from "../time.ts";
-import { OpenCode, OpenCodeLive, toOpenCodeError } from "./OpenCode.ts";
+import { OpenCode, OpenCodeLive, request, toPlainOpenCodeError } from "./OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "./StateStore.ts";
 
 /** What one session waits on, and how to answer it. */
@@ -28,8 +28,6 @@ export class Inbox extends Context.Service<Inbox, {
   ) => Effect.Effect<boolean, StateError | LockTimeoutError>;
 }>()("opencode/Inbox") {}
 
-const request = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: toOpenCodeError });
-
 export const InboxLive = Layer.effect(Inbox, Effect.gen(function* () {
   const opencode = yield* OpenCode;
   const store = yield* StateStore;
@@ -37,21 +35,22 @@ export const InboxLive = Layer.effect(Inbox, Effect.gen(function* () {
     pending: (directory, sessionId) =>
       Effect.gen(function* () {
         const client = yield* opencode.client(directory, { start: false });
-        const items = yield* request(() => readPendingInput(client, sessionId));
-        return { items, send: (itemId, reply) => request(() => sendReply(client, sessionId, itemId, reply)) };
+        const items = yield* request((signal) => readPendingInput(client, sessionId, signal), toPlainOpenCodeError);
+        return {
+          items,
+          send: (itemId, reply) => request((signal) => sendReply(client, sessionId, itemId, reply, signal), toPlainOpenCodeError),
+        };
       }),
     save: (workspace, jobId, items, answered = []) =>
       Effect.gen(function* () {
-        if (answered.length === 0) {
-          const current = (yield* store.load(workspace)).jobs.find((job) => job.id === jobId);
-          if (!inboxChange(current, items, [])) return false;
-        }
         const now = yield* nowIso;
-        const change = yield* store.modify(workspace, (state) => [applyInboxChange(state, jobId, items, answered, now), state] as const);
+        const change = yield* store.modify(workspace, (state) => {
+          const applied = applyInboxChange(state, jobId, items, answered, now);
+          return [applied, applied ? state : null] as const;
+        });
         const message = change?.message;
         if (!message) return false;
-        const log = yield* store.jobLogPath(workspace, jobId);
-        yield* Effect.sync(() => appendLine(log, inboxLogLine(now, message)));
+        yield* appendFileLine(yield* store.jobLogPath(workspace, jobId), inboxLogLine(now, message));
         return true;
       }),
   };

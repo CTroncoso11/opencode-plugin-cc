@@ -1,6 +1,7 @@
 // Find a job by reference across the workspaces with state, on StateStore.
 
 import { Effect } from "effect";
+import { jobReferenceMiss } from "../lib/jobs.ts";
 import { matchJobReference, type JobMatch, type JobRecord } from "./domain/job.ts";
 import { NotFoundError } from "./errors.ts";
 import { StateStore } from "./services/StateStore.ts";
@@ -26,7 +27,6 @@ export const locateJob = (ref: string, workspace: string) =>
 export const requireJob = (ref: string, workspace: string) =>
   Effect.gen(function* () {
     const located = yield* locateJob(ref, workspace);
-    if (located.ambiguous) return yield* new NotFoundError({ message: `Job reference "${ref}" matches more than one job. Use a longer ID.` });
-    if (!located.job) return yield* new NotFoundError({ message: `No job found for "${ref}".` });
+    if (located.ambiguous || !located.job) return yield* new NotFoundError({ message: jobReferenceMiss(ref, located.ambiguous) });
     return { job: located.job, workspace: located.workspace };
   });

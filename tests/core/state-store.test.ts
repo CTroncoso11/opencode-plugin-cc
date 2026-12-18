@@ -7,6 +7,7 @@ import { Effect, Exit, Fiber } from "effect";
 import { StateStore, StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { appendLine } from "../../plugins/opencode/scripts/lib/fs.mjs";
 import { jobLogPath, loadState, upsertJob } from "../../plugins/opencode/scripts/lib/state.mjs";
+import { stateFilePath } from "../../plugins/opencode/src/lib/state.ts";
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-core-state-"));
 const previous = process.env["OPENCODE_COMPANION_DATA"];
@@ -65,4 +66,10 @@ test("a modify that fails releases the state lock", async () => {
   }).pipe(Effect.provide(StateStoreWithLock)));
   assert.ok(Exit.isFailure(exit));
   assert.equal(fs.existsSync(lock), false);
+});
+
+test("modify leaves state.json as it is when the change returns no state", async () => {
+  const workspace = path.join(dataDir, "unchanged");
+  assert.equal(await useStore((store) => store.modify(workspace, () => ["kept", null] as const)), "kept");
+  assert.equal(fs.existsSync(stateFilePath(workspace)), false);
 });

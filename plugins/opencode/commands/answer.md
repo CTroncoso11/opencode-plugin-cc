@@ -14,7 +14,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" answer --cwd "<repo>" $ARGUMENTS
 
 - A permission request takes `once`, `always` or `reject`, optionally followed by a reason (`allow always` also means `always`). `always` saves the approval in OpenCode for this project, so it stays after the job; send it only when the user says `always`.
 - A question takes an option label, an option number, or free text when the question allows it. An option named by a number (for example `3`) is matched by its name, not by its position. A multi-select takes a comma-separated list. A question with several fields takes `--field <key>=<value>` per field.
-- `--reject [reason]` refuses a permission request or dismisses a question. `--item <id>` picks one of several waiting items. Dismissing a question ends OpenCode's step: the job fails ("Step interrupted"), and the output says how to continue with `followup`.
+- `--reject [reason]` refuses a permission request or dismisses a question. `--item <id>` picks one of several waiting items. Dismissing a question ends OpenCode's step: the model can go on or ask again, or the job fails ("Step interrupted"); the output says how to check with `wait-and-result` and continue with `followup`.
 
 Return the command output verbatim.
 

@@ -164,7 +164,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         Effect.sync(() => void recorder.configs.set(workspace, { ...stateOf(workspace).config, reviewGate: enabled })),
       jobLogPath: (workspace, jobId) => Effect.succeed(logPath(workspace, jobId)),
       readLogTail: (_workspace, jobId, lines) => Effect.succeed((world.logs?.[jobId] ?? []).slice(-lines)),
-      modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>
+      modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData | null]) =>
         Effect.sync(() => f({ config: { ...stateOf(workspace).config }, jobs: stateOf(workspace).jobs.map((job) => ({ ...job })) })[0]),
       upsertJob: (workspace, job) => Effect.sync(() => void recorder.upserts.push({ workspace, job })),
     }),

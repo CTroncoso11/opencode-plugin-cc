@@ -30,15 +30,17 @@ type Listing = Promise<ReadonlyArray<unknown> | null | undefined>;
 
 /** The client calls that read what a session waits on. */
 export interface PendingInputSource {
-  readonly listForms: (sessionId: string) => Listing;
-  readonly listPermissions: (sessionId: string) => Listing;
+  readonly listForms: (sessionId: string, signal?: AbortSignal) => Listing;
+  readonly listPermissions: (sessionId: string, signal?: AbortSignal) => Listing;
 }
 
 /** The client calls that answer a waiting item. */
 export interface InboxReplier {
-  readonly replyPermission: (sessionId: string, requestId: string, decision: PermissionDecision, message?: string) => Promise<unknown>;
-  readonly replyForm: (sessionId: string, formId: string, answer: FormAnswer) => Promise<unknown>;
-  readonly cancelForm: (sessionId: string, formId: string, message?: string) => Promise<unknown>;
+  readonly replyPermission: (
+    sessionId: string, requestId: string, decision: PermissionDecision, message?: string, signal?: AbortSignal,
+  ) => Promise<unknown>;
+  readonly replyForm: (sessionId: string, formId: string, answer: FormAnswer, signal?: AbortSignal) => Promise<unknown>;
+  readonly cancelForm: (sessionId: string, formId: string, message?: string, signal?: AbortSignal) => Promise<unknown>;
 }
 
 /** A job as far as its inbox goes. */
@@ -103,8 +105,8 @@ export function permissionItem(request: unknown): PermissionItem {
 }
 
 /** Everything the session waits on: permission requests first, then forms (the question tool opens a form). */
-export async function readPendingInput(client: PendingInputSource, sessionId: string): Promise<InboxItem[]> {
-  const [permissions, forms] = await Promise.all([client.listPermissions(sessionId), client.listForms(sessionId)]);
+export async function readPendingInput(client: PendingInputSource, sessionId: string, signal?: AbortSignal): Promise<InboxItem[]> {
+  const [permissions, forms] = await Promise.all([client.listPermissions(sessionId, signal), client.listForms(sessionId, signal)]);
   return [...(permissions ?? []).map(permissionItem), ...(forms ?? []).map(formItem)];
 }
 
@@ -249,10 +251,10 @@ export function planReply(item: InboxItem, { text = "", fields = [], reject = fa
 }
 
 /** Send a planned reply for the item with `itemId`. */
-export async function sendReply(client: InboxReplier, sessionId: string, itemId: string, reply: InboxReply): Promise<void> {
-  if ("decision" in reply) await client.replyPermission(sessionId, itemId, reply.decision, reply.message);
-  else if ("dismissed" in reply) await client.cancelForm(sessionId, itemId, reply.message);
-  else await client.replyForm(sessionId, itemId, reply.answer);
+export async function sendReply(client: InboxReplier, sessionId: string, itemId: string, reply: InboxReply, signal?: AbortSignal): Promise<void> {
+  if ("decision" in reply) await client.replyPermission(sessionId, itemId, reply.decision, reply.message, signal);
+  else if ("dismissed" in reply) await client.cancelForm(sessionId, itemId, reply.message, signal);
+  else await client.replyForm(sessionId, itemId, reply.answer, signal);
 }
 
 function optionList(field: InboxField): string {

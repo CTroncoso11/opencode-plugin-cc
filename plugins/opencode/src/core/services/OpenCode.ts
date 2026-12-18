@@ -45,9 +45,16 @@ export interface SessionInput {
 const ProviderList = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) });
 const decodeBackgroundJobs = Schema.decodeUnknownOption(Schema.Array(BackgroundJob));
 
-export const toOpenCodeError = (cause: unknown) => new OpenCodeError({ message: errorText(cause), cause });
+const openCodeError = (text: (cause: unknown) => string) => (cause: unknown) => new OpenCodeError({ message: text(cause), cause });
 
-const request = <A>(run: (signal: AbortSignal) => Promise<A>) => Effect.tryPromise({ try: run, catch: toOpenCodeError });
+const toOpenCodeError = openCodeError(errorText);
+
+/** An Error's own message without its name, as the JavaScript subcommands printed it. */
+export const toPlainOpenCodeError = openCodeError((cause) => (cause instanceof Error ? cause.message : errorText(cause)));
+
+/** A client request whose AbortSignal is aborted when the effect is interrupted. */
+export const request = <A>(run: (signal: AbortSignal) => Promise<A>, toError: (cause: unknown) => OpenCodeError = toOpenCodeError) =>
+  Effect.tryPromise({ try: run, catch: toError });
 
 const withSignal = (options: PromptOptions, signal: AbortSignal): PromptOptions =>
   ({ ...options, signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal });

@@ -132,7 +132,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" answer <task-id> "<answer>"
 
 - A permission request takes `once`, `always` or `reject`, optionally followed by a reason. `always` saves the approval in OpenCode for this project, so it stays after the job; send it only when the user asks for it.
 - A question takes an option label, an option number, or free text when the question allows it (an option named by a number is matched by its name); a multi-select takes a comma-separated list; several fields take `--field <key>=<value>` each.
-- `--reject [reason]` refuses a permission request or dismisses a question; `--item <id>` picks one of several items. Dismissing a question ends OpenCode's step, so the job fails ("Step interrupted"); continue it with `followup <task-id>` when the user wants to go on.
+- `--reject [reason]` refuses a permission request or dismisses a question; `--item <id>` picks one of several items. Dismissing a question ends OpenCode's step: the model can go on or ask again, or the job fails ("Step interrupted"). Check with `wait-and-result <task-id>`; if it failed, continue it with `followup <task-id>` when the user wants to go on.
 - Exit 0: the reply was sent. If it prints `Still waiting:`, ask the user about those items too; otherwise go back to waiting with the same task ID. Exit 3: the answer does not fit; the error names the options or fields.
 
 The user can also reply with `/opencode:answer <task-id> <answer>`. To keep OpenCode from asking questions at all, start the task with `--no-questions`; permission requests are still relayed. When nobody can answer (a script or an unattended run), start it with `--unattended`: the question tool stays denied and a permission request fails the job at once, as a foreground task does.

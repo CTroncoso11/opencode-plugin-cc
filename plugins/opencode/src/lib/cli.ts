@@ -7,6 +7,7 @@ import { commandName, setCommandName } from "./command-name.ts";
 import { CompanionError, EXIT, oneLine, type ExitCode } from "./errors.ts";
 import { readJson } from "./fs.ts";
 import { enrichJob, findJob, locateJob, type StoredJob } from "./job-control.ts";
+import { jobReferenceMiss } from "./jobs.ts";
 import { isRecord, stringField } from "./json.ts";
 import { connect, parseModel, validateAgent, validateModel, type ConnectedClient } from "./opencode-server.ts";
 import { jobDataPath } from "./state.ts";
@@ -74,9 +75,6 @@ export interface LocatedJob {
 /** Find a job by reference in the workspace or, failing that, anywhere. */
 export function requireJob(ref: string, workspace: string): LocatedJob {
   const located = locateJob(ref, workspace);
-  if (located.ambiguous) {
-    throw new CompanionError(`Job reference "${ref}" matches more than one job. Use a longer ID.`, EXIT.NOT_FOUND);
-  }
-  if (!located.job) throw new CompanionError(`No job found for "${ref}".`, EXIT.NOT_FOUND);
+  if (located.ambiguous || !located.job) throw new CompanionError(jobReferenceMiss(ref, located.ambiguous), EXIT.NOT_FOUND);
   return { ...located, job: located.job };
 }

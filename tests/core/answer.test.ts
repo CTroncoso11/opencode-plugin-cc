@@ -79,7 +79,7 @@ test("answer --reject dismisses a question and records when, from the clock", as
   assert.deepEqual(recorder.upserts, [{
     workspace: WORKSPACE, job: { id: "task-ask1", dismissedInput: { id: "frm_color", at: new Date(T0).toISOString() } },
   }]);
-  assert.match(out.stdout.join("\n"), /ends OpenCode's current step[\s\S]*followup task-ask1 "<message>"/);
+  assert.match(out.stdout.join("\n"), /ends OpenCode's current step[\s\S]*wait-and-result task-ask1\n[\s\S]*followup task-ask1 "<message>"/);
   assert.doesNotMatch(out.stdout.join("\n"), /OpenCode continues/);
 });
 

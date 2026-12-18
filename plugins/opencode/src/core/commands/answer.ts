@@ -58,8 +58,9 @@ export const answer = (argv: ReadonlyArray<string>) =>
     const lines = [`Answered ${item.kind} ${item.id} of job ${job.id}: ${reply.summary}.`];
     if (dismissed) {
       lines.push(
-        "Dismissing a question ends OpenCode's current step, so the job stops and fails (\"Step interrupted\").",
-        `To go on, continue the session with: followup ${job.id} "<message>"`,
+        "Dismissing a question ends OpenCode's current step. The model can go on or ask again, or the job fails (\"Step interrupted\").",
+        `See which with: wait-and-result ${job.id}`,
+        `If the job failed, continue the session with: followup ${job.id} "<message>"`,
       );
     } else if (remaining.length > 0) {
       lines.push("", "Still waiting:", ...remaining.flatMap((other) => describeInboxItem(other)));
