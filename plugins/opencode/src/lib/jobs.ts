@@ -42,7 +42,7 @@ export function isActiveJob(job: { readonly status?: string | null | undefined }
 const time = (iso: string | null | undefined): number => new Date(iso ?? Number.NaN).getTime();
 
 export function sortNewestFirst<J extends JobFields>(jobs: ReadonlyArray<J>): J[] {
-  return [...jobs].sort((a, b) => time(b.updatedAt) - time(a.updatedAt));
+  return [...jobs].sort((a, b) => (time(b.updatedAt) || 0) - (time(a.updatedAt) || 0));
 }
 
 /** Find one job by exact ID, else by a unique ID prefix. */
