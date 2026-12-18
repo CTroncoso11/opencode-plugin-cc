@@ -9,7 +9,7 @@ import type { TestContext } from "node:test";
 export const LIVE = process.env["OPENCODE_LIVE"] === "1";
 export const MODEL = process.env["OPENCODE_LIVE_MODEL"] ?? "deepseek/deepseek-flash";
 export const ALT_MODEL = process.env["OPENCODE_LIVE_ALT_MODEL"] ?? "deepseek/deepseek-v4-pro";
-export const LIVE_TIMEOUT_MS = 600_000;
+export const LIVE_TIMEOUT_MS = Number(process.env["OPENCODE_LIVE_TIMEOUT_MS"]) || 600_000;
 
 const RUN_SH = path.resolve("plugins/opencode/scripts/run.sh");
 const SCRATCH_ROOT = process.env["OPENCODE_LIVE_SCRATCH"] ?? path.join(os.tmpdir(), "opencode-live-e2e");
@@ -67,8 +67,13 @@ export interface Sandbox {
   readonly runRaw: (args: ReadonlyArray<string>, options?: RunOptions) => Promise<RunResult>;
 }
 
-/** A throwaway git repository and data directory, removed after the test. */
-export async function sandbox(t: TestContext, name: string, files: Readonly<Record<string, string>> = { "README.md": "# demo\n" }): Promise<Sandbox> {
+/** A throwaway git repository and data directory, removed after the test. `laterConfig` is applied after the first commit. */
+export async function sandbox(
+  t: TestContext,
+  name: string,
+  files: Readonly<Record<string, string>> = { "README.md": "# demo\n" },
+  laterConfig: Readonly<Record<string, string>> = {},
+): Promise<Sandbox> {
   fs.mkdirSync(SCRATCH_ROOT, { recursive: true });
   const root = fs.mkdtempSync(path.join(SCRATCH_ROOT, `${name}-`));
   const repo = path.join(root, "repo");
@@ -92,6 +97,7 @@ export async function sandbox(t: TestContext, name: string, files: Readonly<Reco
   }
   await git(repo, "add", ".");
   await git(repo, "commit", "-q", "-m", "init");
+  for (const [config, value] of Object.entries(laterConfig)) await git(repo, "config", config, value);
   const run = (args: ReadonlyArray<string>, options?: RunOptions): Promise<RunResult> =>
     runLauncher([...args, "--cwd", options?.cwd ?? repo], dataDir, options);
   return { repo, dataDir, run, runRaw: (args, options) => runLauncher(args, dataDir, options) };
@@ -117,3 +123,14 @@ export function expectCode(result: RunResult, code: number): string {
 
 export const readRepoFile = (sb: Sandbox, file: string): string => fs.readFileSync(path.join(sb.repo, file), "utf8");
 export const repoFileExists = (sb: Sandbox, file: string): boolean => fs.existsSync(path.join(sb.repo, file));
+
+/** Poll until a check returns a value, instead of sleeping for a fixed time. */
+export async function waitFor<T>(check: () => T | undefined | Promise<T | undefined>, what: string, timeoutMs = 60_000, intervalMs = 500): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value !== undefined) return value;
+    if (Date.now() > deadline) throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}

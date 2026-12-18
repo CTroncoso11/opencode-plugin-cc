@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { expectCode, jobId, LIVE, LIVE_TIMEOUT_MS, MODEL, readRepoFile, repoFileExists, sandbox } from "./live-support.ts";
+import { expectCode, jobId, LIVE, LIVE_TIMEOUT_MS, MODEL, readRepoFile, repoFileExists, sandbox, waitFor } from "./live-support.ts";
 
 const WORD = (file: string, word: string): string => `Create a file named ${file} containing exactly the word ${word}. Reply with the word done.`;
 const FLAGS = ["--model", MODEL];
@@ -87,8 +87,9 @@ describe("live E2E: task lifecycle", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS * 3
     const result = await sb.run(["result", id]);
     assert.ok(result.code === 0 || result.code === 1);
     assert.match(result.stdout + result.stderr, /cancelled|completed/i);
+    await waitFor(async () => ((await sb.run(["result", id])).code === 2 ? undefined : true), "the cancelled job to stop");
     assert.equal((await sb.run(["undo", id])).code, 0);
-    assert.equal(repoFileExists(sb, "story.txt"), false);
+    await waitFor(() => (repoFileExists(sb, "story.txt") ? undefined : true), "the undone file to be gone", 15_000);
   });
 
   it("plans first and builds after approval", async (t) => {
