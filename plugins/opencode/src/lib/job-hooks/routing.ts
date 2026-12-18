@@ -92,7 +92,7 @@ async function routeRun(ctx: JobContext): Promise<void> {
 
 async function recordRun(ctx: JobContext, result: RunResult): Promise<void> {
   const model = ctx.options.model ?? ctx.job.model;
-  if (!model || (!result.ok && isOutageFailure(result.error ? messageOf(result.error) : ""))) return;
+  if (!model || flagsOf(ctx)["plan-first"] || (!result.ok && isOutageFailure(result.error ? messageOf(result.error) : ""))) return;
   const { type } = classifyTask(ctx.options.taskText ?? "", { files: ctx.files.length });
   await (await import("../../core/services/RoutingStats.ts")).recordRoutingOutcome(model, type, result.ok);
 }

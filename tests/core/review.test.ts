@@ -82,7 +82,8 @@ test("interrupting a review interrupts its OpenCode command, fails the job and a
 
   assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
   assert.equal(state.interrupted, true);
-  assert.deepEqual(recorder.commands.map((call) => [call.name, call.text]), [["review", ""]]);
+  assert.deepEqual(recorder.commands.map((call) => call.name), ["review"]);
+  assert.match(recorder.commands[0]?.text ?? "", /tagged `verdict`/);
   const [job] = storedJobs(repo);
   assert.equal(job?.["status"], "failed");
   assert.equal(job?.["opencodeSessionId"], "session-1");

@@ -137,7 +137,10 @@ const firstReview = (run: ReviewRun, sessionId: string, target: ReviewTarget) =>
   Effect.gen(function* () {
     const opencode = yield* OpenCode;
     const options: PromptOptions = { ...REVIEW_PROMPT, model: run.model };
-    if (usesNativeReview(target, run.settings.focus)) return yield* opencode.command(run.client, sessionId, "review", target.commandText, options);
+    if (usesNativeReview(target, run.settings.focus)) {
+      const text = yield* attempt(() => withVerdictRequest(target.commandText));
+      return yield* opencode.command(run.client, sessionId, "review", text, options);
+    }
     const prompt = yield* attempt(() => withVerdictRequest(buildReviewPrompt(target, run.settings.focus)));
     return yield* opencode.prompt(run.client, sessionId, prompt, options);
   });

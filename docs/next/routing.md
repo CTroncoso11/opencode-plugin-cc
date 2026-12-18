@@ -72,7 +72,9 @@ findings more than 5 lines apart or in other files. The warning suggests
 `--adversarial` (one review) or `--escalate` (a task, or both reviews ran).
 `routing.warnDisagreement=false` turns the warning off.
 `route compare <job> <job>` compares any two jobs (stored verdict, else the
-last verdict block of the result); exit 1 on a disagreement.
+last verdict block of the result); exit 1 on a disagreement. Task runs never
+ask for a verdict, so for tasks the check is manual-only. Review models have no
+automatic fallback; the fallback list applies to task runs.
 
 ### `route`
 

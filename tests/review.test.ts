@@ -305,7 +305,9 @@ test("review reports nothing to review without starting an OpenCode session", as
   const branch = await run("review", "--cwd", repo);
   assert.equal(branch.exitCode, 0, branch.stderr);
   assert.match(branch.stdout, /Target: branch diff against main\nNote: OpenCode detected no base branch/);
-  assert.equal(field(commandCalls(fixture.calls)[0]?.body, "text"), "main");
+  const branchText = String(field(commandCalls(fixture.calls)[0]?.body, "text"));
+  assert.ok(branchText.startsWith("main\n"), JSON.stringify(branchText));
+  assert.match(branchText, /tagged `verdict`/);
   assert.equal(sessions(), 1);
 });
 
