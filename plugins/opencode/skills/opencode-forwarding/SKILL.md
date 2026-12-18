@@ -31,7 +31,7 @@ The prompt you receive has routing controls and task text.
 | `--summary` | Short report; the full report goes to a file | `--summary` |
 | `--full` | Full report, even when the `reportMode` setting is `summary` | `--full` |
 | `--isolate` | Always run in a new git worktree; the folder stays untouched | `--isolate` |
-| `--isolation auto\|worktree\|none` | `auto` (the default): a new worktree only when another write task already runs in place in the same repository (workers started at the same moment can all run in place: pass `--isolate` for parallel runs); `worktree` always; `none` never | `--isolation <mode>` |
+| `--isolation auto\|worktree\|none` | `auto` (the default): a new worktree only when another write task already runs in place in the same repository (of workers started at the same moment only the first runs in place: pass `--isolate` for parallel runs); `worktree` always; `none` never | `--isolation <mode>` |
 | `--allow-path <glob>` (may repeat) | OpenCode may edit only matching paths | `--allow-path '<glob>'` for each, in single quotes |
 | `--allow-protected` | Permit edits to protected files (`.env*`, lockfiles, migrations) | `--allow-protected` |
 | `--allow-secrets` | Send a prompt that looks like it has secrets | `--allow-secrets` |

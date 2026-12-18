@@ -58,9 +58,9 @@ settings file (`docs/v3-contract.md`).
 
 `result` and `wait-and-result`: `--summary`, `--full`.
 
-`fanout`, `best-of`: `--task` (repeatable), `--tasks-file`, `--models`,
-`--concurrency`, `--apply`, `--setup "<cmd>"`, `--base <ref>`, `--background`,
-`--max-wait`, `--title`, plus the task flags for the children (also
+`fanout`: `--task` (repeatable), `--tasks-file`, `--concurrency`, `--apply`.
+`best-of`: `--models`. Both: `--setup "<cmd>"`, `--base <ref>`, `--verify`,
+`--background`, `--max-wait`, `--title`, plus the task flags for the children (also
 `--escalate`; not `--resume-last`, `--resume-job`, `--fresh`, `--wait` or
 `--approve`; `--isolate` is refused because every child already has a
 worktree). `queue add` takes the same task flags; `--isolate` is refused there
@@ -117,3 +117,11 @@ too, since queued tasks run in the workspace.
 - CI runs the tests on Node 22 and 24 against the pinned client, and weekly
   against the latest `@opencode/client`.
 - New exit code 5: a job waits for input.
+- New exit code 6: a budget stopped the job (`--max-cost`, `--max-steps` or
+  `budgets.dailyUSD`).
+- `doctor` takes `--fix` (heal stuck jobs), `--verbose` (show the hint of
+  every check) and `--json`.
+- `heal` settles jobs whose worker is gone from their session's outcome on
+  the server (`--dry-run`, `--all`, `--json`); `status`, `result` and the
+  SessionEnd hook heal such jobs too, and a job that waits for an answer is
+  no longer failed when the Claude session ends.

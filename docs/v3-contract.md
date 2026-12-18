@@ -381,6 +381,8 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
    and its own errors are ignored. Every `onAfterRun` hook runs
    (`runAfterRunHooks`): a hook that throws fails the run like
    `result.ok = false`, and the later hooks still run and see the failure.
+   When the run is interrupted meanwhile, `ctx.signal` is aborted and the run
+   ends only after the hooks have settled.
 
 `ctx`:
 
@@ -395,7 +397,8 @@ and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
 | `prompt` | the text that will be sent |
 | `files` | absolute paths attached to the prompt (`--file`); `onBeforePrompt` may add to it |
 | `promptOptions` | extra `client.sendPrompt` options that `onBeforePrompt` may set: `allowQuestion` (allow the question tool), `relayInput` (wait on a permission request instead of failing) |
-| `signal` | an `AbortSignal`, aborted by `abort` |
+| `signal` | an `AbortSignal`, aborted by `abort` and when the run is interrupted (Ctrl+C, SIGTERM) |
+| `watchTurn(turn, signal)` | sends a later prompt of the run (a `--verify` fix-up) under the run's budget watch (`--max-cost`, `--max-steps`, the daily budget); `turn(signal)` sends it, and a stopped or interrupted turn interrupts the session |
 | `stopReason` | set by `abort` |
 | `abort(reason)` | stops the run: saves `job.stopReason`, interrupts the session, and the job fails with `reason` as its error. The first reason wins. |
 | `update(fields)` | saves fields on the job record |

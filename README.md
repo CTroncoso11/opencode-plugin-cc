@@ -129,7 +129,7 @@ also have `opencode-plugin-cc-v<version>.zip`, the same compiled marketplace, an
 
 ```bash
 sha256sum -c SHA256SUMS
-unzip opencode-plugin-cc-v2.3.0.zip -d opencode-plugin-cc
+unzip opencode-plugin-cc-v3.0.0.zip -d opencode-plugin-cc
 claude plugin marketplace add ./opencode-plugin-cc
 claude plugin install opencode@ctroncoso-opencode-plugin-cc
 ```
@@ -203,6 +203,13 @@ the old version are found with `--cwd` only.
 ```bash
 sh ~/.claude/plugins/cache/ctroncoso-opencode-plugin-cc/opencode/*/scripts/run.sh doctor
 ```
+
+`doctor` checks the server, the state and the jobs. `--fix` heals the jobs it
+finds stuck (as `heal` does), `--verbose` shows the hint of every check, also
+the passed ones, and `--json` prints the report as JSON. `heal` settles jobs
+whose worker is gone from their session's outcome on the server:
+`--dry-run` only shows what it would do, `--all` includes the jobs of other
+Claude sessions, and `--json` prints the actions as JSON.
 
 `setup` and `doctor` warn when the OpenCode server is a newer minor or major
 release than the bundled `@opencode/client`; a newer major server cannot be
@@ -549,7 +556,7 @@ Fix the failing test in tests/calc.test.mjs. Run the test suite before you finis
 | `--model <provider/model>` | Optional, also a profile name. Without it the companion default applies (see below) |
 | `--escalate` or `--escalate=<profiles>` | Optional. Retry a failed run with the next profile |
 | `--agent build` or `--agent plan` | Worker only; the investigator is always `plan` |
-| `--resume` | Continue the latest OpenCode task session in that folder |
+| `--resume` | Continue the latest OpenCode task session in that folder (the agent passes `--resume-last` to the companion, which has no `--resume` flag) |
 | `--resume-job <task-id>` | Continue the session of one named task (safe with parallel workers) |
 | `--fresh` | Start a new session (the default) |
 | `--isolate`, `--isolation auto\|worktree\|none`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets` | Worker only; see "Safety" above |
@@ -614,7 +621,7 @@ Parallel writers must not share a folder: give each worker its own git worktree
 (`git worktree add ../repo-a -b task-a`). Create the worktrees before the
 workflow and pass their paths in `args`. The agents need an explicit `--cwd`, so
 do not use `isolation: 'worktree'` with them. Investigators can share a folder.
-Or put `--isolate` in each worker's prompt (workers that start at the same moment can all run in place under `--isolation auto`, so pass `--isolate` to every worker for parallel runs): every task then gets its own
+Or put `--isolate` in each worker's prompt (under `--isolation auto`, of workers that start at the same moment only the first runs in place, so pass `--isolate` to every worker for parallel runs): every task then gets its own
 worktree from the companion, and you `apply` the reports you keep, one by one.
 
 ```js
@@ -854,6 +861,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 | 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model, a prompt that looks like it has secrets) |
 | 4 | Job not found, or the ID prefix is ambiguous |
 | 5 | Job waits for input (`run`, `wait-and-result` or `result` on a `waiting-input` job); reply with `answer` |
+| 6 | Job was stopped by a budget: `--max-cost`, `--max-steps` or the daily budget (`budgets.dailyUSD`); its stop reason starts with `budget:` |
 
 ### Fanout, best-of and the queue
 

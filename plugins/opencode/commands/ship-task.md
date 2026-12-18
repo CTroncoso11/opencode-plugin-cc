@@ -44,7 +44,7 @@ Capture `<job-id>` from `OpenCode task started in background: <job-id>`, then wa
 
 - Exit 0: go to step 4.
 - Exit 5 (OpenCode asks a question or needs a permission): show the `### Waiting for Input` block, ask the user with `AskUserQuestion`, send exactly their answer with `answer <job-id> --cwd "<repo>" "<answer>"` (see "Answering OpenCode" in the runtime skill), then wait again. Never answer for the user.
-- Exit 1 (job failed, for example verify still failing after the retries): show the report verbatim, then go to step 6 with `Discard` recommended.
+- Exit 1 (job failed, for example verify still failing after the retries): show the report verbatim, then go to step 6 with `Discard` recommended. The report still names `apply` for the worktree; offer it only as a choice after the user has seen the diff.
 - Exit 2 after the last round: stop waiting. Tell the user the job ID, that the build may still run, and the commands `/opencode:status <job-id>`, `/opencode:result <job-id>` and `/opencode:cancel <job-id>`. Do not start the build again.
 - Exit 3 or 4: report `ERROR: ship-task could not start OpenCode (<stderr line>)` and stop.
 
