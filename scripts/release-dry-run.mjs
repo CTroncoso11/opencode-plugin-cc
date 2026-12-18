@@ -29,6 +29,19 @@ const PLUGIN_PREFIX = "plugins/opencode/";
 const ROOT_FILES = ["LICENSE", "NOTICE", "README.md", "CHANGELOG.md"];
 const RELEASE_BRANCH = "release";
 const COMPANION = "opencode-companion.mjs";
+/** The code mode files a release ships in dist/. */
+const CODE_MODE_FILES = ["api.mjs", "api.d.ts", "script-runner.mjs"];
+const SMOKE_SCRIPT = "code-mode-smoke.mjs";
+const SMOKE_SCRIPT_TEXT = `const api = await import(process.env.OPENCODE_API);
+const jobs = await api.list();
+let missing = "";
+try {
+  await api.status("no-such-job");
+} catch (error) {
+  missing = \`\${error.kind} \${error.exitCode}\`;
+}
+console.log(JSON.stringify({ jobs: jobs.length, missing, args: process.argv.slice(2) }));
+`;
 const OUT_MARKER = ".opencode-release-dry-run";
 const BUILTINS = new Set(builtinModules);
 
@@ -258,6 +271,7 @@ function validateTree(dir, version) {
       }
     }
     if (fs.existsSync(path.join(pluginDir, "dist"))) {
+      for (const name of CODE_MODE_FILES) if (!fs.existsSync(path.join(pluginDir, "dist", name))) errors.push(`${label}: dist/${name} is missing.`);
       validateBundles(pluginDir, errors);
       for (const name of unlicensedPackages(path.join(pluginDir, "dist"))) errors.push(`${label}: dist/${LICENSES_FILE} does not cover the bundled package ${name}.`);
     } else errors.push(`${label}: dist/ is missing.`);
@@ -312,6 +326,7 @@ function smokeTest(dir, runtimes) {
   const launcher = `${pluginRoot}/scripts/run.sh`;
   const commands = hookCommands(pluginRoot, []);
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-release-smoke-"));
+  fs.writeFileSync(path.join(workspace, SMOKE_SCRIPT), SMOKE_SCRIPT_TEXT);
   /** @type {NodeJS.ProcessEnv} */
   const baseEnv = { ...process.env, OPENCODE_COMPANION_DATA: path.join(workspace, "data"), OPENCODE_COMPANION_SESSION_ID: "release-dry-run" };
   for (const name of ["CLAUDE_PLUGIN_DATA", "CLAUDE_PLUGIN_ROOT", "NODE_PATH", "OPENCODE_COMPANION_FROM_SOURCE", "OPENCODE_COMPANION_RUNTIME"]) delete baseEnv[name];
@@ -323,12 +338,16 @@ function smokeTest(dir, runtimes) {
       const checks = [
         { label: "dist/opencode-companion.mjs status --json", command: runtime.bin, args: [`${pluginRoot}/dist/${COMPANION}`, "status", "--json"], json: true },
         { label: "run.sh status --json", command: "sh", args: [launcher, "status", "--json"], json: true },
+        { label: "run.sh script (code mode API)", command: "sh", args: [launcher, "script", SMOKE_SCRIPT, "arg"], json: true, expect: { jobs: 0, missing: "not_found 4", args: ["arg"] } },
         ...commands.map((command) => ({ label: `hook: ${command}`, command: "sh", args: ["-c", command], json: false })),
       ];
       for (const check of checks) {
         const result = run(check.command, check.args, { cwd: workspace, env, input: "{}" });
         if (result.status !== 0) throw new Error(`[${runtime.label}] ${check.label} exited ${result.status}:\n${result.stderr}`);
-        if (check.json) JSON.parse(result.stdout);
+        const output = check.json ? JSON.parse(result.stdout) : undefined;
+        if ("expect" in check && JSON.stringify(output) !== JSON.stringify(check.expect)) {
+          throw new Error(`[${runtime.label}] ${check.label} printed ${result.stdout.trim()}, not ${JSON.stringify(check.expect)}`);
+        }
         console.log(`  ok  [${runtime.label}] ${check.label}  ${result.ms.toFixed(0)} ms`);
       }
     }
