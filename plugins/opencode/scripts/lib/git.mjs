@@ -1,3 +1,4 @@
+// @ts-check
 // Git utilities for the OpenCode companion.
 
 import crypto from "node:crypto";

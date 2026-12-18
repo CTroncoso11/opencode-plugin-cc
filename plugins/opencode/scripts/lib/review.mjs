@@ -11,10 +11,11 @@ import { stateRoot } from "./state.mjs";
 import { renderNativeReview } from "./render.mjs";
 import { emptyUsage } from "./usage.mjs";
 import { usageError } from "./errors.mjs";
+import { pluginRoot } from "../../src/lib/plugin-paths.ts";
 
 export const REVIEW_SCOPES = ["auto", "working-tree", "branch", "staged"];
 
-const PROMPTS_DIR = path.resolve(import.meta.dirname, "../../prompts");
+const PROMPTS_DIR = path.join(pluginRoot(), "prompts");
 const CACHE_LIMIT = 20;
 const CACHE_VERSION = 1;
 const LOCAL_BASES = ["main", "master"];

@@ -7,18 +7,26 @@ import { resolveExecutable, runCommand } from "../plugins/opencode/scripts/lib/p
 
 const LAUNCHER = path.resolve("plugins/opencode/scripts/run.sh");
 const SH = resolveExecutable("sh");
-const PROBE = `process.stdout.write(JSON.stringify({ runtime: process.versions.bun ? "bun" : "node", script: "SCRIPT", args: process.argv.slice(2) }))`;
+const probe = (script) => `process.stdout.write(JSON.stringify({ runtime: process.versions.bun ? "bun" : "node", script: "${script}", args: process.argv.slice(2) }))`;
 
 describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
   let dir;
+  let scripts;
   let fakeBin;
   let pathWithoutBun;
 
   before(() => {
     dir = createTmpDir("opencode-launcher");
-    fs.copyFileSync(LAUNCHER, path.join(dir, "run.sh"));
-    fs.writeFileSync(path.join(dir, "opencode-companion.mjs"), PROBE.replace("SCRIPT", "companion"));
-    fs.writeFileSync(path.join(dir, "hook.mjs"), PROBE.replace("SCRIPT", "hook"));
+    scripts = path.join(dir, "scripts");
+    const dist = path.join(dir, "dist");
+    fs.mkdirSync(scripts);
+    fs.mkdirSync(dist);
+    fs.copyFileSync(LAUNCHER, path.join(scripts, "run.sh"));
+    for (const name of ["companion", "hook", "unbuilt"]) {
+      const file = name === "companion" ? "opencode-companion.mjs" : `${name}.mjs`;
+      fs.writeFileSync(path.join(scripts, file), probe(`source:${name}`));
+      if (name !== "unbuilt") fs.writeFileSync(path.join(dist, file), probe(`dist:${name}`));
+    }
     fakeBin = path.join(dir, "fake-bin");
     fs.mkdirSync(fakeBin);
     const hasBun = (entry) => ["bun", "bun.exe", "bun.cmd"].some((name) => fs.existsSync(path.join(entry, name)));
@@ -30,25 +38,53 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     fs.writeFileSync(path.join(fakeBin, "bun"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo ${version}; exit 0; fi\nprintf 'fake-bun %s' "$*"\n`, { mode: 0o755 });
   }
 
-  const launch = (env, ...args) => runCommand(SH, [path.join(dir, "run.sh"), ...args], {
-    env: { OPENCODE_COMPANION_RUNTIME: "", ...env },
+  const launch = (env, ...args) => runCommand(SH, [path.join(scripts, "run.sh"), ...args], {
+    env: { OPENCODE_COMPANION_RUNTIME: "", OPENCODE_COMPANION_FROM_SOURCE: "", ...env },
   });
 
   it("uses node when bun is not on PATH, and passes arguments through", async () => {
     const out = await launch({ PATH: pathWithoutBun }, "status", "a b", "--json");
     assert.equal(out.exitCode, 0, out.stderr);
-    assert.deepEqual(JSON.parse(out.stdout), { runtime: "node", script: "companion", args: ["status", "a b", "--json"] });
+    assert.deepEqual(JSON.parse(out.stdout), { runtime: "node", script: "dist:companion", args: ["status", "a b", "--json"] });
   });
 
-  it("runs another script in the folder when the first argument is a .mjs file", async () => {
+  it("runs another entry point when the first argument is a .mjs file", async () => {
     const out = await launch({ PATH: pathWithoutBun }, "hook.mjs", "SessionEnd");
-    assert.deepEqual(JSON.parse(out.stdout), { runtime: "node", script: "hook", args: ["SessionEnd"] });
+    assert.deepEqual(JSON.parse(out.stdout), { runtime: "node", script: "dist:hook", args: ["SessionEnd"] });
+  });
+
+  it("runs the source file when the bundle is missing or OPENCODE_COMPANION_FROM_SOURCE=1", async () => {
+    const PATH = pathWithoutBun;
+    assert.equal(JSON.parse((await launch({ PATH }, "unbuilt.mjs")).stdout).script, "source:unbuilt");
+    assert.equal(JSON.parse((await launch({ PATH, OPENCODE_COMPANION_FROM_SOURCE: "1" }, "status")).stdout).script, "source:companion");
+  });
+
+  it("explains how to switch to the release when there is no dist/ and no @opencode/client", async (t) => {
+    const plugin = path.join(dir, "unbuilt-plugin");
+    fs.mkdirSync(path.join(plugin, "scripts"), { recursive: true });
+    fs.copyFileSync(LAUNCHER, path.join(plugin, "scripts", "run.sh"));
+    fs.writeFileSync(path.join(plugin, "scripts", "opencode-companion.mjs"), probe("source:companion"));
+    const run = (env = {}) => runCommand(SH, [path.join(plugin, "scripts", "run.sh"), "status"], {
+      env: { PATH: pathWithoutBun, OPENCODE_COMPANION_RUNTIME: "", OPENCODE_COMPANION_FROM_SOURCE: "", ...env },
+    });
+    for (let parent = plugin; parent !== path.dirname(parent); parent = path.dirname(parent)) {
+      if (fs.existsSync(path.join(parent, "node_modules", "@opencode", "client"))) return t.skip(`${parent} has @opencode/client`);
+    }
+
+    const missing = await run();
+    assert.equal(missing.exitCode, 1);
+    assert.match(missing.stderr, /no compiled files \(dist\/\)/);
+    assert.match(missing.stderr, /marketplace add CTroncoso11\/opencode-plugin-cc#release/);
+    assert.equal(JSON.parse((await run({ OPENCODE_COMPANION_FROM_SOURCE: "1" })).stdout).script, "source:companion");
+
+    fs.mkdirSync(path.join(plugin, "node_modules", "@opencode", "client"), { recursive: true });
+    assert.equal(JSON.parse((await run()).stdout).script, "source:companion");
   });
 
   it("uses bun 1.4 or later when it is on PATH", async () => {
     fakeBun("1.4.0");
     const out = await launch({ PATH: `${fakeBin}${path.delimiter}${pathWithoutBun}` }, "status");
-    assert.match(out.stdout, /^fake-bun .*opencode-companion\.mjs status$/);
+    assert.match(out.stdout, /^fake-bun .*dist\/opencode-companion\.mjs status$/);
   });
 
   it("falls back to node for bun older than 1.4, and honors OPENCODE_COMPANION_RUNTIME", async () => {
@@ -65,6 +101,6 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     if (resolveExecutable("node", { env: { PATH: shDir } })) return t.skip("node sits next to sh");
     const out = await launch({ PATH: `${fakeBin}${path.delimiter}${shDir}`, OPENCODE_COMPANION_RUNTIME: "node" }, "status");
     assert.equal(out.exitCode, 1);
-    assert.match(out.stderr, /Node\.js 22 or later, or Bun 1\.4 or later, is required/);
+    assert.match(out.stderr, /Node\.js 22\.6 or later, or Bun 1\.4 or later, is required/);
   });
 });

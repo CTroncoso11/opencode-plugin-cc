@@ -9,22 +9,11 @@ import { enrichJob, findJob, locateJob } from "./job-control.mjs";
 import { formatJobReport } from "./report-summary.mjs";
 import { readJson } from "./fs.mjs";
 import { WAITING_STATUS } from "./inbox.mjs";
+import { commandName, setCommandName } from "../../src/lib/command-name.ts";
 
-let currentCommand = "";
+export { commandName, setCommandName };
+
 let currentOptions = {};
-
-/**
- * Remember the running subcommand, for messages that name it.
- * @param {string} name
- */
-export function setCommandName(name) {
-  currentCommand = name;
-}
-
-/** @returns {string} */
-export function commandName() {
-  return currentCommand;
-}
 
 /**
  * Parse a subcommand's arguments, including options added with
@@ -34,7 +23,7 @@ export function commandName() {
  * @param {import("./args.mjs").OptionSchema} schema
  * @param {string} [command] - whose extensions apply, when another subcommand shares its options
  */
-export async function commandContext(argv, schema, command = currentCommand) {
+export async function commandContext(argv, schema, command = commandName()) {
   const full = commandSchema(command, schema);
   const { options, positional } = parseArgs(argv, full);
   currentOptions = options;
@@ -70,10 +59,10 @@ export function printJobReport(workspace, jobId) {
   console.log(formatJobReport(workspace, enrichJob(job, workspace), readJson(jobDataPath(workspace, job.id)), currentOptions));
   if (job.status === "completed") return EXIT.OK;
   if (job.status === WAITING_STATUS) {
-    console.error(`opencode-companion ${currentCommand}: job ${job.id} is waiting for input; reply with answer ${job.id} <answer>.`);
+    console.error(`opencode-companion ${commandName()}: job ${job.id} is waiting for input; reply with answer ${job.id} <answer>.`);
     return EXIT.WAITING;
   }
-  console.error(`opencode-companion ${currentCommand}: job ${job.id} ${job.status}: ${oneLine(job.errorMessage ?? "no details")}`);
+  console.error(`opencode-companion ${commandName()}: job ${job.id} ${job.status}: ${oneLine(job.errorMessage ?? "no details")}`);
   return EXIT.FAILED;
 }
 

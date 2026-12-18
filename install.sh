@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Marketplace preparation for opencode-plugin-cc (install explicitly in Claude Code)
+# Marketplace preparation for opencode-plugin-cc (install explicitly in Claude Code).
+# Clones the built plugin from the `release` branch, or from the ref in
+# OPENCODE_PLUGIN_REF (such as opencode--v2.3.0), and registers the marketplace.
 # Usage (inside Claude Code):
 #   ! curl -fsSL https://raw.githubusercontent.com/CTroncoso11/opencode-plugin-cc/main/install.sh | bash
 #
@@ -11,7 +13,7 @@ set -euo pipefail
 REPO="CTroncoso11/opencode-plugin-cc"
 PLUGIN_NAME="opencode"
 MARKETPLACE_NAME="ctroncoso-opencode-plugin-cc"
-BRANCH="main"
+REF="${OPENCODE_PLUGIN_REF:-release}"
 
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 MARKETPLACES_DIR="$CLAUDE_DIR/plugins/marketplaces"
@@ -29,28 +31,36 @@ error() { echo -e "${RED}[opencode-plugin]${NC} $1"; exit 1; }
 
 # --- Pre-checks ---
 [ -d "$CLAUDE_DIR" ] || error "Claude Code directory not found at $CLAUDE_DIR. Is Claude Code installed?"
-command -v node >/dev/null || error "Node.js 22 or later is required."
-node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' || error "Node.js 22 or later is required."
-command -v npm >/dev/null || error "npm is required to install the V2 client."
+command -v node >/dev/null || error "Node.js 22.6 or later is required."
+node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 6) ? 0 : 1)' || error "Node.js 22.6 or later is required."
 
 mkdir -p "$MARKETPLACES_DIR"
 
 # --- Step 1: Clone marketplace ---
 MKT_DIR="$MARKETPLACES_DIR/$MARKETPLACE_NAME"
 
-if [ -d "$MKT_DIR" ]; then
-  info "Marketplace already exists, pulling latest..."
-  git -C "$MKT_DIR" pull --ff-only origin "$BRANCH" 2>/dev/null || true
-else
-  info "Cloning marketplace from GitHub..."
-  # Try SSH first, fall back to HTTPS
-  if git clone --depth 1 -b "$BRANCH" "git@github.com:$REPO.git" "$MKT_DIR" 2>/dev/null; then
-    info "Cloned via SSH."
-  elif git clone --depth 1 -b "$BRANCH" "https://github.com/$REPO.git" "$MKT_DIR" 2>/dev/null; then
-    info "Cloned via HTTPS."
+# clone_ref <dir>: shallow clone of $REF, SSH first, then HTTPS.
+clone_ref() {
+  git clone -q --depth 1 --branch "$REF" "git@github.com:$REPO.git" "$1" 2>/dev/null ||
+    git clone -q --depth 1 --branch "$REF" "https://github.com/$REPO.git" "$1" 2>/dev/null
+}
+
+if [ -d "$MKT_DIR/.git" ]; then
+  info "Marketplace already exists, updating it to $REF..."
+  TMP_DIR="$MARKETPLACES_DIR/.$MARKETPLACE_NAME.tmp"
+  rm -rf "$TMP_DIR"
+  if clone_ref "$TMP_DIR"; then
+    rm -rf "$MKT_DIR"
+    mv "$TMP_DIR" "$MKT_DIR"
   else
-    error "Failed to clone repository. Please check your network and GitHub access."
+    rm -rf "$TMP_DIR"
+    warn "Could not fetch $REF; keeping the existing marketplace."
   fi
+elif [ -d "$MKT_DIR" ]; then
+  warn "$MKT_DIR is not a git checkout; keeping it as it is."
+else
+  info "Cloning $REF of the marketplace from GitHub..."
+  clone_ref "$MKT_DIR" || error "Failed to clone $REF of $REPO. Please check your network and GitHub access."
 fi
 
 # --- Step 2: Read plugin version ---
@@ -62,12 +72,7 @@ NOW=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
 
 info "Plugin version: $VERSION"
 
-# --- Step 3: Prepare dependencies in the marketplace source ---
-# Claude Code will copy this source into its cache on explicit /plugin install.
-npm --prefix "$MKT_DIR/plugins/$PLUGIN_NAME" ci --omit=dev --ignore-scripts --workspaces=false
-info "Plugin dependencies prepared in the marketplace."
-
-# --- Step 4: Register marketplace in known_marketplaces.json ---
+# --- Step 3: Register marketplace in known_marketplaces.json ---
 if [ ! -f "$KNOWN_MKT" ]; then
   echo '{}' > "$KNOWN_MKT"
 fi
@@ -76,11 +81,11 @@ fi
 node -e '
 const fs = require("fs");
 const path = require("path");
-const [file, name, repo, location, now] = process.argv.slice(1);
+const [file, name, repo, ref, location, now] = process.argv.slice(1);
 const data = JSON.parse(fs.readFileSync(file, "utf8"));
-data[name] = { source: { source: "github", repo }, installLocation: path.resolve(location), lastUpdated: now };
+data[name] = { source: { source: "github", repo, ref }, installLocation: path.resolve(location), lastUpdated: now };
 fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
-' "$KNOWN_MKT" "$MARKETPLACE_NAME" "$REPO" "$MKT_DIR" "$NOW" || warn "Could not update known_marketplaces.json (non-fatal)"
+' "$KNOWN_MKT" "$MARKETPLACE_NAME" "$REPO" "$REF" "$MKT_DIR" "$NOW" || warn "Could not update known_marketplaces.json (non-fatal)"
 
 # --- Done ---
 echo ""

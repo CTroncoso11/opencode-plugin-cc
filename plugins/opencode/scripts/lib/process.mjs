@@ -1,3 +1,4 @@
+// @ts-check
 // Process utilities for the OpenCode companion.
 //
 // Nothing here runs through a shell by default: arguments reach the child
@@ -8,12 +9,13 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { errorCode } from "./errors.mjs";
+import { entryArgs } from "../../src/lib/plugin-paths.ts";
 
 const IS_WINDOWS = process.platform === "win32";
 const NATIVE_EXTENSIONS = [".exe", ".com"];
 const SHIM_EXTENSIONS = [".cmd", ".bat", ".ps1"];
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
-const ORPHAN_LAUNCHER = path.join(import.meta.dirname, "orphan-launcher.mjs");
 
 /**
  * Read an environment variable without caring about its case (Windows uses "Path").
@@ -45,6 +47,7 @@ export function mergeEnv(extra = {}) {
   return env;
 }
 
+/** @param {string} file */
 function isFile(file) {
   try {
     return fs.statSync(file).isFile();
@@ -53,6 +56,7 @@ function isFile(file) {
   }
 }
 
+/** @param {string} file */
 function isExecutable(file) {
   try {
     fs.accessSync(file, fs.constants.X_OK);
@@ -76,6 +80,7 @@ export function resolveExecutable(name, opts = {}) {
   const pathApi = windows ? path.win32 : path.posix;
   const check = opts.exists ?? (windows ? isFile : isExecutable);
   const hasExtension = pathApi.extname(name) !== "";
+  /** @type {(base: string, extensions: string[]) => string[]} */
   const candidates = (base, extensions) =>
     hasExtension && windows ? [base] : windows ? extensions.map((ext) => base + ext) : [base];
 
@@ -196,11 +201,11 @@ export function runCommand(cmd, args, opts = {}) {
     }
     let stdout = "";
     let stderr = "";
-    proc.stdout.on("data", (d) => (stdout += d));
-    proc.stderr.on("data", (d) => (stderr += d));
+    proc.stdout?.on("data", (d) => (stdout += d));
+    proc.stderr?.on("data", (d) => (stderr += d));
     proc.on("close", (exitCode) => resolve({ stdout, stderr, exitCode: exitCode ?? 1 }));
     proc.on("error", (err) => resolve({ stdout, stderr: stderr + String(err), exitCode: 1 }));
-    if (opts.input !== undefined) proc.stdin.end(opts.input);
+    if (opts.input !== undefined) proc.stdin?.end(opts.input);
   });
 }
 
@@ -244,7 +249,7 @@ export function spawnDetached(cmd, args, opts = {}) {
 export function spawnOrphan(cmd, args, opts = {}) {
   const spec = JSON.stringify({ cmd, args, cwd: opts.cwd, logFile: opts.logFile });
   return new Promise((resolve, reject) => {
-    const launcher = spawn(process.execPath, [ORPHAN_LAUNCHER, spec], {
+    const launcher = spawn(process.execPath, entryArgs("lib/orphan-launcher.mjs", [spec]), {
       stdio: ["ignore", "pipe", "pipe"],
       cwd: opts.cwd,
       env: mergeEnv(opts.env),
@@ -283,7 +288,7 @@ export function isProcessAlive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return err.code === "EPERM";
+    return errorCode(err) === "EPERM";
   }
 }
 

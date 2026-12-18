@@ -6,17 +6,31 @@
   "description": "Use OpenCode from Claude Code to review code or delegate tasks.",
   "license": "MIT",
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=22.6.0",
     "bun": ">=1.4.0"
   },
   "workspaces": [
     "plugins/opencode"
   ],
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "test:bun": "bun test --timeout 60000 tests/"
+    "build": "bun scripts/build.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p scripts/tsconfig.json",
+    "lint": "eslint --max-warnings 0 .",
+    "pretest": "npm run build",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.mjs tests/core/*.test.ts",
+    "pretest:bun": "npm run build",
+    "test:bun": "bun test --timeout 60000 tests/",
+    "bench": "npm run build && node scripts/bench-startup.mjs",
+    "version:sync": "node scripts/version.mjs",
+    "version:check": "node scripts/version.mjs --check",
+    "release:dry-run": "node scripts/release-dry-run.mjs",
+    "check": "npm run version:check && npm run typecheck && npm run lint && npm test"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0"
+    "@types/bun": "1.4.5",
+    "@types/node": "22.20.8",
+    "eslint": "10.17.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0"
   }
 }

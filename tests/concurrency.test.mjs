@@ -33,7 +33,7 @@ afterEach(() => {
 function runScript(name, source, args = []) {
   const file = path.join(dataDir, name);
   fs.writeFileSync(file, source);
-  return runCommand(process.execPath, [file, ...args], {
+  return runCommand(process.execPath, [...process.execArgv, file, ...args], {
     env: { ...process.env, OPENCODE_COMPANION_DATA: dataDir },
   });
 }

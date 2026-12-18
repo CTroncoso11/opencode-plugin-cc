@@ -117,8 +117,8 @@ test("the CLI runs when started through a symlink", async (t) => {
   assert.match(result.stderr, /Unknown option --bogus/);
 });
 
-test("the test workflow runs weekly and on PRs with a pinned and a latest client on Node 22", () => {
-  const workflow = fs.readFileSync(".github/workflows/test.yml", "utf8").replace(/\r\n/g, "\n");
+test("the CI workflow runs weekly and on PRs with a pinned and a latest client on Node 22", () => {
+  const workflow = fs.readFileSync(".github/workflows/ci.yml", "utf8").replace(/\r\n/g, "\n");
   assert.match(workflow, /^\s+pull_request:/m);
   assert.match(workflow, /^\s+schedule:\n\s+- cron: "\d+ \d+ \* \* [0-6]"/m);
   assert.match(workflow, /runs-on: ubuntu-latest/);

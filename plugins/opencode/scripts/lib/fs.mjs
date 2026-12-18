@@ -1,8 +1,10 @@
+// @ts-check
 // Filesystem utilities for the OpenCode companion.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { errorCode } from "./errors.mjs";
 
 // Windows reports these while another process briefly holds the file
 // (a reader, an antivirus scan, a concurrent rename). They clear in moments.
@@ -32,7 +34,7 @@ function retryTransient(operation) {
     try {
       return operation();
     } catch (err) {
-      if (!TRANSIENT_CODES.has(err?.code) || attempt >= RETRY_ATTEMPTS) throw err;
+      if (!TRANSIENT_CODES.has(errorCode(err) ?? "") || attempt >= RETRY_ATTEMPTS) throw err;
       sleepSync(RETRY_DELAY_MS);
     }
   }
@@ -49,7 +51,7 @@ export function ensureDir(dirPath) {
 /**
  * Read a JSON file, returning null on failure.
  * @param {string} filePath
- * @returns {any|null}
+ * @returns {unknown}
  */
 export function readJson(filePath) {
   try {
@@ -63,14 +65,14 @@ export function readJson(filePath) {
  * Read a JSON file and tell a missing file apart from one that cannot be
  * read or parsed. Transient read errors are retried; a lasting one throws.
  * @param {string} filePath
- * @returns {{ exists: false } | { exists: true, data: any } | { exists: true, invalid: true }}
+ * @returns {{ exists: false } | { exists: true, data: unknown } | { exists: true, invalid: true }}
  */
 export function readJsonDetailed(filePath) {
   let text;
   try {
     text = retryTransient(() => fs.readFileSync(filePath, "utf8"));
   } catch (err) {
-    if (err?.code === "ENOENT") return { exists: false };
+    if (errorCode(err) === "ENOENT") return { exists: false };
     throw err;
   }
   try {
@@ -85,7 +87,7 @@ export function readJsonDetailed(filePath) {
  * rename it over the target. Readers see the old or the new file, never a
  * partial one.
  * @param {string} filePath
- * @param {any} data
+ * @param {unknown} data
  */
 export function writeJson(filePath, data) {
   ensureDir(path.dirname(filePath));

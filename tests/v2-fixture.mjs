@@ -3,9 +3,8 @@
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import path from "node:path";
 import { createClient } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
-import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { createTmpDir, cleanupTmpDir, entryPoint } from "./helpers.mjs";
 import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 
 const model = (providerID, id, variants = []) => ({ id, modelID: id, providerID, variants: variants.map((v) => ({ id: v })) });
@@ -171,12 +170,12 @@ export async function serveV2(t, {
 /**
  * Run the companion CLI against a fixture server. The returned function runs
  * a command in a fresh data directory; `run.exec({ cwd, input }, ...args)`
- * runs it from another folder or with stdin.
+ * runs it from another folder or with stdin; `run.env` is its environment.
  */
 export function cli(t, baseUrl, overrides = {}) {
   const workspace = createTmpDir();
   t.after(() => cleanupTmpDir(workspace));
-  const script = path.resolve("plugins/opencode/scripts/opencode-companion.mjs");
+  const script = entryPoint("opencode-companion.mjs");
   const env = {
     ...process.env,
     OPENCODE_SERVER_URL: baseUrl,
@@ -190,7 +189,7 @@ export function cli(t, baseUrl, overrides = {}) {
     ...overrides,
   };
   const exec = (opts, ...args) => runCommand(process.execPath, [script, ...args], { cwd: opts.cwd ?? workspace, env, input: opts.input });
-  return Object.assign((...args) => exec({}, ...args), { exec, dataDir: workspace });
+  return Object.assign((...args) => exec({}, ...args), { exec, dataDir: workspace, env });
 }
 
 /**
@@ -199,7 +198,7 @@ export function cli(t, baseUrl, overrides = {}) {
  * @param {{ dataDir: string, workspace: string, input?: object, env?: Record<string, string> }} options
  */
 export function runStopHook(baseUrl, { dataDir, workspace, input = {}, env = {} }) {
-  const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
+  const script = entryPoint("stop-review-gate-hook.mjs");
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [script], {
       cwd: workspace,

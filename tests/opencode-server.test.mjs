@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 import { autoHealJob } from "../plugins/opencode/scripts/lib/auto-heal.mjs";
 import { formatModel, validateModel } from "../plugins/opencode/scripts/lib/opencode-server.mjs";

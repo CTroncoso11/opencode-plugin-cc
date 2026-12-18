@@ -1,5 +1,9 @@
 # Changelog
 
+All notable changes to this project are listed here. Entries after 3.0.0 are
+written by release-please from Conventional Commits; see
+[docs/release.md](docs/release.md).
+
 ## 3.0.0
 
 Version 3 adds cost control, model routing, safety, interactive jobs and

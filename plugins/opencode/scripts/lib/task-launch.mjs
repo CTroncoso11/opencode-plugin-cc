@@ -11,9 +11,8 @@ import { spawnOrphan } from "./process.mjs";
 import { jobLogPath, upsertJob } from "./state.mjs";
 import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "./job-wait.mjs";
 import { runRoutedTask } from "./model-routing.mjs";
+import { entryArgs } from "../../src/lib/plugin-paths.ts";
 
-const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "../..");
-export const COMPANION_SCRIPT = path.join(PLUGIN_ROOT, "scripts", "opencode-companion.mjs");
 
 /**
  * Run `<subcommand> --job-id <jobId> --cwd <workspace>` in a detached process
@@ -31,7 +30,8 @@ export async function spawnJobProcess(workspace, jobId, subcommand) {
   upsertJob(workspace, { id: jobId, status: "queued", phase: "queued", logFile });
   let pid;
   try {
-    pid = await spawnOrphan(process.execPath, [COMPANION_SCRIPT, subcommand, "--job-id", jobId, "--cwd", workspace], { cwd: workspace, logFile });
+    const args = entryArgs("opencode-companion.mjs", [subcommand, "--job-id", jobId, "--cwd", workspace]);
+    pid = await spawnOrphan(process.execPath, args, { cwd: workspace, logFile });
   } catch (err) {
     const errorMessage = `Worker did not start: ${err.message}`;
     upsertJob(workspace, { id: jobId, status: "failed", phase: "failed", completedAt: new Date().toISOString(), errorMessage });

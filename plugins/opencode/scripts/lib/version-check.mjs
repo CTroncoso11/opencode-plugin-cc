@@ -8,10 +8,12 @@ import { readJson } from "./fs.mjs";
 const CLIENT_PACKAGE = "@opencode/client";
 
 /**
- * The version of the installed @opencode/client package.
+ * The version of the @opencode/client package: set by the build in a bundle,
+ * else read from node_modules.
  * @returns {string|null}
  */
 export function bundledClientVersion() {
+  if (typeof __OPENCODE_CLIENT_VERSION__ === "string") return __OPENCODE_CLIENT_VERSION__;
   try {
     let dir = path.dirname(fileURLToPath(import.meta.resolve(CLIENT_PACKAGE)));
     while (dir !== path.dirname(dir)) {
