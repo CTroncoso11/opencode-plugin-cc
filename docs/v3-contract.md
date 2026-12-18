@@ -451,7 +451,8 @@ later flow):
   attempt of its chain does, and parent entries follow that attempt.
 - `cancel` stops a worker only when its pid still runs `opencode-companion.mjs`
   (`isScriptProcess` in lib/process.mjs).
-- `lib/parallel.mjs`: child creation in worktrees (each child's own
+- `src/core/parallel.ts` (with `src/lib/parallel.ts` and `src/lib/queue.ts`):
+  child creation in worktrees (each child's own
   `--verify` hook checks it), diff inspection, conflict-safe sequential apply, and the parent snapshot
   `job.parallel = { kind, base, children: [...] }` that the
   `flows-parallel` report section (order 260) renders, overlaid with the

@@ -23,14 +23,17 @@ Migrated so far (`src/lib/`): `args`, `auto-heal`, `claude-session`, `cli`,
 `command-name`, `commands` (the subcommand registry), `config`, `errors`,
 `extensions` (the pack list), `file-lock`, `fs`, `hook-input`, `job-control`,
 `job-filters`, `job-hooks`, `jobs`, `json`, `opencode-server`,
-`orphan-launcher`, `plugin-paths`, `process`, `progress-text`, `render`,
-`run-signal`, `state`, `task-launch`, `task-options`, `task-runner` (loads
-`src/core/task-runner.ts` on its first run), `tracked-jobs`, `workspace`.
+`orphan-launcher`, `parallel`, `plugin-paths`, `process`, `progress-text`,
+`queue`, `render`, `run-signal`, `state`, `task-launch`, `task-options`,
+`task-runner` (loads `src/core/task-runner.ts` on its first run),
+`tracked-jobs`, `workspace`; the report section pack
+`report-sections/flows-parallel`.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), the
-subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`
-and `cancel`, and the entry points `src/opencode-companion.ts` and
+subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`,
+`cancel`, `fanout`, `best-of` and `queue` (their coordination in
+`src/core/parallel.ts`), and the entry points `src/opencode-companion.ts` and
 `src/session-lifecycle-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
 not migrated yet: `legacyPromise` passes the command's interruption on as a
 run signal (`src/lib/run-signal.ts`), so a task run started deep inside
@@ -51,6 +54,7 @@ JavaScript (model routing, flows) is interrupted with its command.
 | `inbox.ts` | `WAITING_STATUS`, `FormItem`, `PermissionItem`, `InboxItem` |
 | `progress.ts` | `JobProgress`, `BackgroundJob` |
 | `audit.ts` | `AuditEntry`, `AuditFilter` |
+| `parallel.ts` | `ParallelEntry`, `ParallelInfo`, `ParallelKind`, `ChildRequest`, `ChildSpec`, `ApplyOutcome`, `QueueItem`, `QueueFile` |
 | `report.ts` | `ReportJob`, `ResultData`, `SectionText`, `ReportSection`, `REPORT_ORDER` |
 | `hooks.ts` | `JOB_HOOK_EVENTS`, `JobContext`, `RunResult`, `JobHook`, `JobFinishedListener` |
 | `decode.ts` | `asRecord`, `lenientDecoder` (decode known fields, drop the invalid ones, keep unknown keys) |

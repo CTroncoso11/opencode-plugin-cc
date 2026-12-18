@@ -6,7 +6,7 @@
 
 export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/cost-limits.mjs": () => import("../../scripts/lib/report-sections/cost-limits.mjs"),
-  "report-sections/flows-parallel.mjs": () => import("../../scripts/lib/report-sections/flows-parallel.mjs"),
+  "report-sections/flows-parallel.ts": () => import("./report-sections/flows-parallel.ts"),
   "report-sections/flows-verify.mjs": () => import("../../scripts/lib/report-sections/flows-verify.mjs"),
   "report-sections/interactive.mjs": () => import("../../scripts/lib/report-sections/interactive.mjs"),
   "report-sections/model-routing.mjs": () => import("../../scripts/lib/report-sections/model-routing.mjs"),

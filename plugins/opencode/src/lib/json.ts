@@ -13,3 +13,9 @@ export function stringField(value: unknown, key: string): string | undefined {
   const field = value[key];
   return typeof field === "string" ? field : undefined;
 }
+
+/** An object field of an unknown value, or null. */
+export function recordField(value: unknown, key: string): JsonRecord | null {
+  const field = isRecord(value) ? value[key] : undefined;
+  return isRecord(field) ? field : null;
+}

@@ -35,6 +35,18 @@ const COMMANDS = {
     const { cancel, layer } = await import("./commands/cancel.ts");
     return runCommand("cancel", cancel(argv), layer);
   },
+  fanout: async (argv) => {
+    const { fanout, layer } = await import("./commands/fanout.ts");
+    return runCommand("fanout", fanout(argv), layer);
+  },
+  "best-of": async (argv) => {
+    const { bestOf, layer } = await import("./commands/best-of.ts");
+    return runCommand("best-of", bestOf(argv), layer);
+  },
+  queue: async (argv) => {
+    const { queue, layer } = await import("./commands/queue.ts");
+    return runCommand("queue", queue(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof COMMANDS;
