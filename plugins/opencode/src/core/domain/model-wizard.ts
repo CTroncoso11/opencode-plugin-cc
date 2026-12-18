@@ -27,11 +27,11 @@ export interface CandidateFilter {
   readonly search?: string | undefined;
 }
 
-/** Priced models, cheapest first; free models stay out unless asked for. */
+/** Priced models, cheapest first; free models show only when `--provider` or `--search` asks for them. */
 export function candidatesOf(prices: Iterable<ModelPrice>, { provider, search }: CandidateFilter = {}): ReadonlyArray<Candidate> {
   const needle = search?.toLowerCase();
   return [...prices]
-    .filter((price) => blended(price) > 0)
+    .filter((price) => blended(price) > 0 || Boolean(provider || needle))
     .filter((price) => !provider || price.model.startsWith(`${provider}/`))
     .filter((price) => !needle || price.model.toLowerCase().includes(needle))
     .map((price) => ({ model: price.model, input: price.input, output: price.output, cacheRead: price.cacheRead, blended: blended(price) }))

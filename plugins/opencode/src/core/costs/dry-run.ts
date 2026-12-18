@@ -30,6 +30,7 @@ export interface DryRunRequest {
   readonly models?: ReadonlyArray<string>;
   readonly files: ReadonlyArray<string>;
   readonly outputTokens?: number | undefined;
+  readonly notes?: ReadonlyArray<string>;
 }
 
 const titleOf = (prompt: string): string => {
@@ -59,6 +60,7 @@ export const dryRunOf = (request: DryRunRequest) =>
       tasks.push({ title: request.models ? `${titleOf(task.prompt)} [${task.model ?? "default"}]` : task.title ?? titleOf(task.prompt), estimate, files, runs: 1 });
     }
     const warnings = [
+      ...(request.notes ?? []),
       ...(tracked === null ? ["Not a git repository: the files it would touch cannot be guessed."] : []),
       ...(tasks.some(({ estimate }) => estimate.costUSD === null) ? ["At least one model has no price, so the total cost is unknown."] : []),
       ...tasks.flatMap(({ estimate }) => estimate.warnings),

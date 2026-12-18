@@ -7,9 +7,22 @@ import { getConfig } from "../config.ts";
 import { messageOf } from "../errors.ts";
 import { registerJobHook } from "../job-hooks.ts";
 import { notifier } from "../notify.ts";
+import { registerReportSection } from "../render.ts";
+import { REPORT_ORDER } from "../../core/domain/report.ts";
 import { jobLog, onJobFinished } from "../tracked-jobs.ts";
 
-for (const command of ["task", "run"]) extendOptions(command, { booleanOptions: ["estimate", "dry-run"] });
+for (const command of ["task", "run", "fanout", "best-of"]) extendOptions(command, { booleanOptions: ["estimate", "dry-run"] });
+
+const warningsOf = (job: object): ReadonlyArray<string> => {
+  const stored: unknown = Reflect.get(job, "estimateWarnings");
+  return Array.isArray(stored) ? stored.filter((entry): entry is string => typeof entry === "string") : [];
+};
+
+registerReportSection({
+  id: "estimate-warnings",
+  order: REPORT_ORDER.headerFields,
+  render: (job) => warningsOf(job).map((warning) => `- **Estimate warning**: ${warning}`).join("\n") || null,
+});
 
 registerJobHook({
   id: "costs",
@@ -34,10 +47,14 @@ onJobFinished(async (job, workspace) => {
   if (job.status === "cancelled") return;
   const { budgets } = getConfig(workspace);
   if (!budgets.weeklyUSD && !budgets.monthlyUSD) return;
-  const { budgetAlertsFor } = await import("../../core/costs/job-finished.ts");
-  const alerts = await budgetAlertsFor(workspace, { jobId: job.id, costUSD: job.usage?.costUSD ?? 0 });
-  if (alerts.length === 0) return;
   const { log } = jobLog(workspace, job.id);
-  for (const alert of alerts) log(`[budget] ${alert}`);
-  if (getConfig(workspace).notify) notifier.send("OpenCode budget alert", alerts.join("; "));
+  try {
+    const { budgetAlertsFor } = await import("../../core/costs/job-finished.ts");
+    const alerts = await budgetAlertsFor(workspace, { jobId: job.id, costUSD: job.usage?.costUSD ?? 0 });
+    if (alerts.length === 0) return;
+    for (const alert of alerts) log(`[budget] ${alert}`);
+    if (getConfig(workspace).notify) notifier.send("OpenCode budget alert", alerts.join("; "));
+  } catch (error) {
+    log(`[budget] skipped: ${messageOf(error)}`);
+  }
 });

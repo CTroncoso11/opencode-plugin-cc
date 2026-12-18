@@ -1,6 +1,6 @@
 // `costs budget`: weekly and monthly budgets per project, with alerts as the
-// spend passes the alert percents (50, 80 and 100 once `costs budget --set-*`
-// has stored them).
+// spend passes the alert percents (50, 80 and 100 unless `budgets.alertPercents`
+// says otherwise).
 
 import { Clock, Console, Effect, Layer } from "effect";
 import { formatUSD } from "../../lib/cost.ts";
@@ -9,7 +9,7 @@ import { EXIT, type ExitCode } from "../../lib/errors.ts";
 import { commandInput } from "../cli.ts";
 import { DEFAULT_ALERT_PERCENTS, GLOBAL_SCOPE } from "../domain/config.ts";
 import {
-  alertKey, BUDGET_PERIODS, describeAlert, limitOf, periodStart, periodStatus, pruneAlerts, WIZARD_ALERT_PERCENTS,
+  alertKey, BUDGET_PERIODS, describeAlert, limitOf, periodStart, periodStatus, pruneAlerts,
   type BudgetPeriod, type PeriodStatus,
 } from "../domain/cost-budget.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
@@ -51,10 +51,12 @@ export const raiseBudgetAlerts = (workspace: string, pending?: PendingJob) =>
     const { statuses, alerts, now } = yield* budgetStatuses(workspace, pending);
     const fresh = statuses.filter((status) => status.fresh.length > 0);
     if (fresh.length === 0) return [];
-    const next = { ...pruneAlerts(alerts, now) };
-    for (const status of fresh) next[alertKey(workspace, status.period, status.startMs)] = status.reached;
-    yield* (yield* AlertStore).write(next).pipe(Effect.ignore);
-    return fresh.map((status) => describeAlert(status, Math.max(...status.fresh)));
+    const messages = fresh.map((status) => describeAlert(status, Math.max(...status.fresh)));
+    const saved = yield* (yield* AlertStore).update((current) => ({
+      ...pruneAlerts(current, now),
+      ...Object.fromEntries(fresh.map((status) => [alertKey(workspace, status.period, status.startMs), status.reached])),
+    })).pipe(Effect.as(null), Effect.catch((error) => Effect.succeed(error.message)));
+    return saved === null ? messages : [...messages, `Could not save the alert state (${saved}); these alerts may repeat.`];
   });
 
 const describePeriod = (status: PeriodStatus): string => {
@@ -90,9 +92,6 @@ export const budgetCommand = (argv: ReadonlyArray<string>): Effect.Effect<ExitCo
     const changes = [["week", options["set-weekly"], "--set-weekly"], ["month", options["set-monthly"], "--set-monthly"]] as const;
     for (const [period, text, flag] of changes) {
       if (text !== undefined) yield* settings.set(target, BUDGET_KEYS[period], yield* amountOf(text, flag));
-    }
-    if (changes.some(([, text]) => text !== undefined) && (yield* settings.get(workspace)).budgets.alertPercents === undefined) {
-      yield* settings.set(target, "budgets.alertPercents", WIZARD_ALERT_PERCENTS);
     }
     const alerts = options.check ? yield* raiseBudgetAlerts(workspace) : [];
     const { statuses } = yield* budgetStatuses(workspace);

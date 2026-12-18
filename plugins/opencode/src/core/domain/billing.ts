@@ -1,16 +1,13 @@
 // Provider billing, to compare with the costs the plugin recorded.
 
 import { Option, Schema } from "effect";
-import type { Env } from "./batch.ts";
 import type { HttpRequest } from "./http.ts";
+import { ANTHROPIC_VERSION, baseOf, type Env } from "./provider.ts";
 
 export const BILLING_PROVIDERS = ["anthropic", "openai"] as const;
 export type BillingProvider = (typeof BILLING_PROVIDERS)[number];
 
 const DEFAULT_KEY_ENV: Readonly<Record<BillingProvider, string>> = { anthropic: "ANTHROPIC_ADMIN_KEY", openai: "OPENAI_ADMIN_KEY" };
-const BASE: Readonly<Record<BillingProvider, string>> = { anthropic: "https://api.anthropic.com", openai: "https://api.openai.com" };
-const BASE_ENV: Readonly<Record<BillingProvider, string>> = { anthropic: "ANTHROPIC_BASE_URL", openai: "OPENAI_BASE_URL" };
-const ANTHROPIC_VERSION = "2023-06-01";
 const PAGE_DAYS = 31;
 
 /** The name of the environment variable that holds a provider's admin key: `billing.keys`, else the default. */
@@ -21,11 +18,9 @@ export interface BillingRange {
   readonly toMs: number;
 }
 
-const base = (provider: BillingProvider, env: Env): string => (env[BASE_ENV[provider]] ?? BASE[provider]).replace(/\/+$/, "");
-
 /** The request for one page of the provider's cost report. */
 export function costCall(provider: BillingProvider, range: BillingRange, adminKey: string, page: string | null, env: Env): HttpRequest {
-  const url = new URL(provider === "anthropic" ? "/v1/organizations/cost_report" : "/v1/organization/costs", base(provider, env));
+  const url = new URL(provider === "anthropic" ? "/v1/organizations/cost_report" : "/v1/organization/costs", baseOf(provider, env));
   if (provider === "anthropic") {
     url.searchParams.set("starting_at", new Date(range.fromMs).toISOString());
     url.searchParams.set("ending_at", new Date(range.toMs).toISOString());

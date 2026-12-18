@@ -12,7 +12,7 @@ export const BudgetOptions = defineOptions({ json: Flag, check: Flag, "set-weekl
 export const ReportOptions = defineOptions({ json: Flag, csv: Flag, all: Flag, days: Value, since: Value, by: Value, out: Value });
 export const WizardOptions = defineOptions({ json: Flag, provider: Value, search: Value, apply: List, "apply-suggested": Flag, scope: Value, limit: Value });
 export const BatchOptions = defineOptions({
-  json: Flag, kind: Value, model: Value, "diff-file": List, file: List, base: Value, focus: Value, "prompt-file": Value,
+  json: Flag, all: Flag, kind: Value, model: Value, "diff-file": List, file: List, base: Value, focus: Value, "prompt-file": Value,
 });
 export const BillingOptions = defineOptions({ json: Flag, days: Value, since: Value });
 

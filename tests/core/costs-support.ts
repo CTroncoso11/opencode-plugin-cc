@@ -45,11 +45,11 @@ export function makeCostWorld(world: CostWorld = {}) {
     }),
     Layer.succeed(AlertStore, {
       read: Effect.sync(() => stores.alerts),
-      write: (alerts) => Effect.sync(() => void (stores.alerts = alerts)),
+      update: (change) => Effect.sync(() => void (stores.alerts = change(stores.alerts))),
     }),
     Layer.succeed(BatchStore, {
       read: Effect.sync(() => stores.batches),
-      write: (file) => Effect.sync(() => void (stores.batches = file)),
+      update: (change) => Effect.sync(() => void (stores.batches = change(stores.batches))),
     }),
     Layer.succeed(Http, {
       send: (request) => Effect.suspend(() => {

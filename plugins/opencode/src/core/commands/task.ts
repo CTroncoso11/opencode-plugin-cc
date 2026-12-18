@@ -100,7 +100,7 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
     const startedAt = yield* Clock.currentTimeMillis;
     const input = yield* taskInput(argv);
     const { options, raw, positional, workspace } = input;
-    const previewed = yield* previewRun({ raw, positional, workspace });
+    const previewed = yield* previewRun({ command: "task", raw, positional, workspace });
     if (previewed !== null) return previewed;
     const wait = yield* legacy(() => blockingWait(raw, startedAt));
     if (options.approve) {

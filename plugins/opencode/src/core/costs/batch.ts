@@ -14,9 +14,10 @@ import { commandInput } from "../cli.ts";
 import {
   BATCH_KINDS, BATCH_PRICE_FACTOR, batchProviderOf, batchUnavailable, createdId, FINAL_STATUSES, parseResults, parseState, resultsCall, reviewPrompt,
   statusCall, submitCalls, summaryPrompt,
-  type BatchKind, type BatchProvider, type BatchRecord, type BatchRequest, type Env,
+  type BatchKind, type BatchProvider, type BatchRecord, type BatchRequest,
 } from "../domain/batch.ts";
 import { isOk, type HttpRequest } from "../domain/http.ts";
+import type { Env } from "../domain/provider.ts";
 import { CommandFailedError, fromLegacy, NotFoundError, UsageError, type CompanionFailure } from "../errors.ts";
 import { BatchStore, BatchStoreLive } from "../services/CostStore.ts";
 import { Http, HttpLive } from "../services/Http.ts";
@@ -40,11 +41,22 @@ const call = (provider: BatchProvider, request: HttpRequest) =>
     return response.text;
   });
 
+const insideWorkspace = (workspace: string, target: string): boolean => {
+  const relative = path.relative(workspace, target);
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+};
+
+/** A file of the workspace as text: a batch sends it to a provider, so nothing outside the workspace is read. */
 const readText = (workspace: string, file: string) =>
   Effect.try({
-    try: () => fs.readFileSync(path.resolve(workspace, file), "utf8").replace(/^\uFEFF/, ""),
+    try: () => {
+      const target = path.resolve(workspace, file);
+      if (!insideWorkspace(workspace, target)) return undefined;
+      return fs.readFileSync(target, "utf8").replace(/^\uFEFF/, "");
+    },
     catch: () => new UsageError({ message: `Cannot read ${file}.` }),
-  });
+  }).pipe(Effect.flatMap((text) =>
+    text === undefined ? Effect.fail(new UsageError({ message: `${file} is outside the workspace; a batch sends file contents to the provider, so it reads only workspace files.` })) : Effect.succeed(text)));
 
 const kindOf = (flags: BatchFlags): Effect.Effect<BatchKind, UsageError> => {
   const kind = BATCH_KINDS.find((known) => known === flags.kind);
@@ -102,7 +114,10 @@ const submit = (flags: BatchFlags, workspace: string, env: Env) =>
 
     const calls = submitCalls({ provider, model, requests }, env);
     const fileId = calls.upload ? yield* call(provider, calls.upload).pipe(Effect.flatMap((text) => idOf(text, "file"))) : "";
-    const providerBatchId = yield* call(provider, calls.create(fileId)).pipe(Effect.flatMap((text) => idOf(text, "batch")));
+    const providerBatchId = yield* call(provider, calls.create(fileId)).pipe(
+      Effect.flatMap((text) => idOf(text, "batch")),
+      Effect.mapError((error) => fileId ? new CommandFailedError({ message: `${error.message} The uploaded file ${fileId} stays on ${provider}; delete it there if you do not retry.` }) : error),
+    );
 
     const record: BatchRecord = {
       id: `batch-${crypto.randomUUID().slice(0, 8)}`, provider, providerBatchId, model, kind, workspace,
@@ -110,8 +125,7 @@ const submit = (flags: BatchFlags, workspace: string, env: Env) =>
       items: requests.map(({ customId, title }) => ({ customId, title })),
       estimatedCostUSD: standardUSD === null ? null : standardUSD * BATCH_PRICE_FACTOR,
     };
-    const store = yield* BatchStore;
-    yield* store.write({ batches: [...(yield* store.read).batches, record] });
+    yield* (yield* BatchStore).update(({ batches }) => ({ batches: [...batches, record] }));
     return { record, standardUSD };
   });
 
@@ -124,46 +138,66 @@ const refresh = (record: BatchRecord, env: Env) =>
     const state = parseState(record.provider, yield* call(record.provider, statusCall(record, env)));
     if (state._tag === "None") return record;
     const next: BatchRecord = { ...record, status: state.value.status, ...(state.value.outputFileId ? { outputFileId: state.value.outputFileId } : {}) };
-    const store = yield* BatchStore;
-    yield* store.write({ batches: (yield* store.read).batches.map((stored) => (stored.id === next.id ? next : stored)) });
+    yield* (yield* BatchStore).update(({ batches }) => ({ batches: batches.map((stored) => (stored.id === next.id ? next : stored)) }));
     return next;
   });
 
-const findBatch = (ref: string | undefined) =>
+/** The stored batches of this workspace, or of every workspace with `all`. */
+const storedBatches = (workspace: string, all: boolean) =>
   Effect.gen(function* () {
     const { batches } = yield* (yield* BatchStore).read;
+    return all ? batches : batches.filter((batch) => batch.workspace === workspace);
+  });
+
+const findBatch = (ref: string | undefined, workspace: string, all: boolean) =>
+  Effect.gen(function* () {
     if (!ref) return yield* new UsageError({ message: "Pass the batch id (costs batch list shows them)." });
+    const batches = yield* storedBatches(workspace, all);
     const matches = batches.filter((batch) => batch.id === ref || batch.id.startsWith(ref));
     const found = matches.find((batch) => batch.id === ref) ?? (matches.length === 1 ? matches[0] : undefined);
     if (!found) return yield* new NotFoundError({ message: matches.length > 1 ? `"${ref}" matches ${matches.length} batches; use more of the id.` : `No batch "${ref}".` });
     return found;
   });
 
-const describe = (batch: BatchRecord): string =>
-  `- **${batch.id}**: ${batch.status}, ${batch.kind} x${batch.items.length} on ${batch.model}${batch.estimatedCostUSD == null ? "" : `, about ${formatUSD(batch.estimatedCostUSD)}`} (${batch.createdAt.slice(0, 16).replace("T", " ")})`;
+interface Listed {
+  readonly batch: BatchRecord;
+  /** Why the provider's state could not be read; the stored state is shown instead. */
+  readonly refreshError?: string;
+}
 
-const list = (ref: string | undefined, env: Env, json: boolean) =>
+const describe = ({ batch, refreshError }: Listed): string =>
+  `- **${batch.id}**: ${batch.status}, ${batch.kind} x${batch.items.length} on ${batch.model}${batch.estimatedCostUSD == null ? "" : `, about ${formatUSD(batch.estimatedCostUSD)}`} (${batch.createdAt.slice(0, 16).replace("T", " ")})`
+  + (refreshError ? ` (could not refresh: ${refreshError})` : "");
+
+const list = (ref: string | undefined, env: Env, flags: { readonly json: boolean; readonly all: boolean; readonly workspace: string }) =>
   Effect.gen(function* () {
-    const stored = ref ? [yield* findBatch(ref)] : (yield* (yield* BatchStore).read).batches;
-    const batches = yield* Effect.forEach(stored, (batch) => refresh(batch, env).pipe(Effect.catch(() => Effect.succeed(batch))));
-    yield* Console.log(json ? JSON.stringify(batches, null, 2) : batches.length > 0 ? ["## Batches", "", ...batches.map(describe)].join("\n") : "No batches yet. Start one: costs batch submit --kind review --model <provider/model>");
+    const stored = ref ? [yield* findBatch(ref, flags.workspace, flags.all)] : yield* storedBatches(flags.workspace, flags.all);
+    const listed = yield* Effect.forEach(stored, (batch): Effect.Effect<Listed, never, BatchStore | Http> => refresh(batch, env).pipe(
+      Effect.map((fresh): Listed => ({ batch: fresh })),
+      Effect.catch((error) => Effect.succeed<Listed>({ batch, refreshError: error.message })),
+    ));
+    const json = JSON.stringify(listed.map(({ batch, refreshError }) => ({ ...batch, ...(refreshError ? { refreshError } : {}) })), null, 2);
+    yield* Console.log(flags.json ? json : listed.length > 0 ? ["## Batches", "", ...listed.map(describe)].join("\n") : "No batches yet. Start one: costs batch submit --kind review --model <provider/model>");
     return EXIT.OK;
   });
 
-const results = (ref: string | undefined, env: Env, json: boolean) =>
+const results = (ref: string | undefined, env: Env, flags: { readonly json: boolean; readonly all: boolean; readonly workspace: string }) =>
   Effect.gen(function* () {
-    const batch = yield* refresh(yield* findBatch(ref), env);
+    const batch = yield* refresh(yield* findBatch(ref, flags.workspace, flags.all), env);
     if (batch.status === "submitted") {
       yield* Console.log(`Batch ${batch.id} is not finished. The provider answers within a day; check again later: costs batch results ${batch.id}`);
       return EXIT.RUNNING;
     }
     const request = resultsCall(batch, env);
     if (batch.status !== "completed" || !request) return yield* new CommandFailedError({ message: `Batch ${batch.id} ended as ${batch.status}; it has no results.` });
-    const answers = parseResults(batch.provider, yield* call(batch.provider, request));
+    const { results: answers, skipped } = parseResults(batch.provider, yield* call(batch.provider, request));
     const titleOf = (customId: string): string => batch.items.find((item) => item.customId === customId)?.title ?? customId;
-    yield* Console.log(json
+    yield* Console.log(flags.json
       ? JSON.stringify(answers.map((answer) => ({ ...answer, title: titleOf(answer.customId) })), null, 2)
       : answers.map((answer) => `### ${titleOf(answer.customId)}${answer.ok ? "" : " (failed)"}\n\n${answer.text}`).join("\n\n"));
+    if (skipped > 0 || answers.length < batch.items.length) {
+      yield* Console.error(`Warning: ${answers.length} of ${batch.items.length} answers could be read (${skipped} result line(s) were not valid JSON); the rest are missing.`);
+    }
     return EXIT.OK;
   });
 
@@ -180,8 +214,9 @@ export const batchCommand = (argv: ReadonlyArray<string>): Effect.Effect<ExitCod
       yield* Console.log(options.json ? JSON.stringify(record, null, 2) : `Batch ${record.id} sent to ${record.provider}: ${record.items.length} job(s), ${cost}.\nThe answer comes within a day. Check: costs batch status ${record.id}`);
       return EXIT.OK;
     }
-    if (action === "status" || action === "list") return yield* list(ref, env, Boolean(options.json));
-    if (action === "results") return yield* results(ref, env, Boolean(options.json));
+    const flags = { json: Boolean(options.json), all: Boolean(options.all), workspace };
+    if (action === "status" || action === "list") return yield* list(ref, env, flags);
+    if (action === "results") return yield* results(ref, env, flags);
     return yield* new UsageError({ message: `batch needs an action: ${ACTIONS.join(", ")}.` });
   });
 

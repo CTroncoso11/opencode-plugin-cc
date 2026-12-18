@@ -191,7 +191,7 @@ export type ConfigKey = keyof Config;
 export const DAY_MS = 86_400_000;
 
 /** The spend percents of a budget that alert when `budgets.alertPercents` is unset. */
-export const DEFAULT_ALERT_PERCENTS: ReadonlyArray<number> = [80, 100];
+export const DEFAULT_ALERT_PERCENTS: ReadonlyArray<number> = [50, 80, 100];
 
 export const CONFIG_DEFAULTS: Config = Object.freeze<Config>({
   defaultModel: null,

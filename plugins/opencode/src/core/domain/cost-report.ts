@@ -89,8 +89,11 @@ export function groupRecords(records: ReadonlyArray<LedgerRecord>, dimensions: R
     byTime ? (a.keys.join("\u0000") < b.keys.join("\u0000") ? -1 : 1) : b.costUSD - a.costUSD);
 }
 
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+/** A cell that a spreadsheet cannot read as a formula: text that starts like one gets a leading quote. */
 const csvCell = (value: string | number): string => {
-  const text = String(value);
+  const text = typeof value === "string" && FORMULA_START.test(value) ? `'${value}` : String(value);
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };
 

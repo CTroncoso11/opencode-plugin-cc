@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Option } from "effect";
 import {
-  batchProviderOf, batchUnavailable, createdId, parseResults, parseState, resultsCall, reviewPrompt, splitModel, statusCall, submitCalls,
+  batchProviderOf, batchUnavailable, createdId, parseResults, parseState, resultsCall, reviewPrompt, statusCall, submitCalls,
 } from "../../plugins/opencode/src/core/domain/batch.ts";
+import { splitModel } from "../../plugins/opencode/src/core/domain/provider.ts";
 import { compare, costCall, keyEnvOf, notAvailable, parseCostPage } from "../../plugins/opencode/src/core/domain/billing.ts";
 import { alertKey, periodStart, periodStatus, pruneAlerts } from "../../plugins/opencode/src/core/domain/cost-budget.ts";
 import {
@@ -137,10 +138,10 @@ test("batch is available only for a supported provider with its key, when enable
 
 test("an Anthropic batch is one JSON call; an OpenAI batch uploads a JSONL file first", async () => {
   const requests = [{ customId: "review-1", title: "t", prompt: reviewPrompt("+x", "auth") }];
-  const anthropic = submitCalls({ provider: "anthropic", model: "anthropic/claude-x", requests }, { ANTHROPIC_API_KEY: "sk", ANTHROPIC_BASE_URL: "http://h/" });
+  const anthropic = submitCalls({ provider: "anthropic", model: "anthropic/claude-x", requests }, { ANTHROPIC_API_KEY: "sk", ANTHROPIC_BASE_URL: "http://127.0.0.1:9/" });
   assert.equal(anthropic.upload, null);
   const create = anthropic.create("");
-  assert.equal(create.url, "http://h/v1/messages/batches");
+  assert.equal(create.url, "http://127.0.0.1:9/v1/messages/batches");
   assert.equal(create.headers["x-api-key"], "sk");
   const body: unknown = JSON.parse(String(create.body));
   assert.equal(valueAt(body, "requests", 0, "custom_id"), "review-1");
@@ -181,14 +182,18 @@ test("provider answers: ids, states, result calls and results of both providers"
     JSON.stringify({ custom_id: "b", result: { type: "errored" } }),
     "not json",
   ].join("\n");
-  assert.deepEqual(parseResults("anthropic", anthropic), [
-    { customId: "a", ok: true, text: "one two" }, { customId: "b", ok: false, text: "errored" },
-  ]);
+  assert.deepEqual(parseResults("anthropic", anthropic), {
+    results: [{ customId: "a", ok: true, text: "one two" }, { customId: "b", ok: false, text: "errored" }],
+    skipped: 1,
+  });
   const openai = [
     JSON.stringify({ custom_id: "a", response: { status_code: 200, body: { choices: [{ message: { content: "hi" } }] } } }),
     JSON.stringify({ custom_id: "b", response: { status_code: 400 }, error: { message: "too long" } }),
   ].join("\r\n");
-  assert.deepEqual(parseResults("openai", openai), [{ customId: "a", ok: true, text: "hi" }, { customId: "b", ok: false, text: "too long" }]);
+  assert.deepEqual(parseResults("openai", openai), {
+    results: [{ customId: "a", ok: true, text: "hi" }, { customId: "b", ok: false, text: "too long" }],
+    skipped: 0,
+  });
 });
 
 test("billing calls name the cost report endpoint of each provider and read cents or dollars", () => {
@@ -198,8 +203,8 @@ test("billing calls name the cost report endpoint of each provider and read cent
   assert.equal(anthropic.searchParams.get("starting_at"), "2026-03-01T00:00:00.000Z");
   assert.equal(anthropic.searchParams.get("page"), "p2");
   assert.equal(costCall("anthropic", range, "adm", null, {}).headers["x-api-key"], "adm");
-  const openai = new URL(costCall("openai", range, "adm", null, { OPENAI_BASE_URL: "http://h" }).url);
-  assert.equal(openai.host, "h");
+  const openai = new URL(costCall("openai", range, "adm", null, { OPENAI_BASE_URL: "http://127.0.0.1:9" }).url);
+  assert.equal(openai.host, "127.0.0.1:9");
   assert.equal(openai.pathname, "/v1/organization/costs");
   assert.equal(openai.searchParams.get("start_time"), String(range.fromMs / 1000));
   assert.equal(costCall("openai", range, "adm", null, {}).headers["authorization"], "Bearer adm");
@@ -218,4 +223,25 @@ test("billing comparison: the difference and its percent, none against a zero re
   assert.deepEqual(notAvailable("openai", "why"), { provider: "openai", status: "not available", reason: "why" });
   assert.equal(keyEnvOf("openai", {}), "OPENAI_ADMIN_KEY");
   assert.equal(keyEnvOf("anthropic", { anthropic: "MY_KEY" }), "MY_KEY");
+});
+
+test("a base URL from the environment counts only for the official host or a loopback address", () => {
+  const key = { ANTHROPIC_API_KEY: "sk" };
+  const requests = [{ customId: "r", title: "t", prompt: "p" }];
+  const url = (base: string): string => submitCalls({ provider: "anthropic", model: "anthropic/m", requests }, { ...key, ANTHROPIC_BASE_URL: base }).create("").url;
+  assert.equal(url("https://proxy.example.com"), "https://api.anthropic.com/v1/messages/batches");
+  assert.equal(url("http://api.anthropic.com"), "https://api.anthropic.com/v1/messages/batches");
+  assert.equal(url("not a url"), "https://api.anthropic.com/v1/messages/batches");
+  assert.equal(url("https://api.anthropic.com/"), "https://api.anthropic.com/v1/messages/batches");
+  assert.equal(url("http://localhost:8080"), "http://localhost:8080/v1/messages/batches");
+  const range = { fromMs: 0, toMs: 1000 };
+  assert.equal(new URL(costCall("openai", range, "adm", null, { OPENAI_BASE_URL: "https://gateway.example.com" }).url).host, "api.openai.com");
+});
+
+test("CSV cells that start like a formula are quoted as text", () => {
+  const rows = [{ keys: ["=cmd|' /c calc'!A0", "+1", "-x", "@sum", "plain \"q\"\nline"], costUSD: 1, jobs: 1, tokens: 1 }];
+  const csv = groupsToCsv(rows, ["model", "command", "repo", "week", "model"]);
+  const [, line = ""] = csv.split("\n");
+  assert.ok(line.startsWith("'=cmd|"));
+  assert.match(csv, /,'\+1,'-x,'@sum,"plain ""q""\nline",/);
 });

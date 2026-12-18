@@ -8,10 +8,9 @@ import { EXIT, type ExitCode } from "../../lib/errors.ts";
 import { commandInput } from "../cli.ts";
 import { reportRange } from "../commands/cost.ts";
 import { BILLING_PROVIDERS, compare, costCall, keyEnvOf, notAvailable, parseCostPage, type BillingComparison, type BillingProvider, type BillingRange } from "../domain/billing.ts";
-import type { Env } from "../domain/batch.ts";
-import { splitModel } from "../domain/batch.ts";
 import type { LedgerRecord } from "../domain/cost-report.ts";
 import { isOk } from "../domain/http.ts";
+import { splitModel, type Env } from "../domain/provider.ts";
 import { type CompanionFailure } from "../errors.ts";
 import { startOfDay } from "../time.ts";
 import { CostLedger, CostLedgerLive } from "../services/CostLedger.ts";
@@ -21,6 +20,7 @@ import { Workspace, WorkspaceOnGit } from "../services/Workspace.ts";
 import { BillingOptions } from "./options.ts";
 
 const MAX_PAGES = 20;
+const SNIPPET_CHARS = 200;
 
 /** What a provider billed for the range; the first problem as `Error` text when it cannot be read. */
 const billedUSD = (provider: BillingProvider, range: BillingRange, adminKey: string, env: Env) =>
@@ -30,7 +30,7 @@ const billedUSD = (provider: BillingProvider, range: BillingRange, adminKey: str
     let page: string | null = null;
     for (let pages = 0; pages < MAX_PAGES; pages++) {
       const response = yield* http.send(costCall(provider, range, adminKey, page, env));
-      if (!isOk(response)) return yield* Effect.fail(`${provider} answered ${response.status}`);
+      if (!isOk(response)) return yield* Effect.fail(`${provider} answered ${response.status}: ${response.text.slice(0, SNIPPET_CHARS).replace(/\s+/g, " ")}${response.status === 401 || response.status === 403 ? " (the key needs organization admin rights)" : ""}`);
       const parsed = parseCostPage(provider, response.text);
       if (parsed._tag === "None") return yield* Effect.fail(`${provider} sent an answer that is not a cost report`);
       total += parsed.value.costUSD;

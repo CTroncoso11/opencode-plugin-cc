@@ -1,3 +1,4 @@
+import { previewRun } from "../costs/preview-gate.ts";
 import { Console, Effect } from "effect";
 import { readPrompt } from "../../lib/args.ts";
 import { EXIT, usageError } from "../../lib/errors.ts";
@@ -149,6 +150,8 @@ export const bestOf = (argv: ReadonlyArray<string>) =>
     if (isFollowUp(positional, raw)) {
       return yield* followUpParent(positional, workspace, { type: "best-of", noun: "candidate", actions: { pick } });
     }
+    const previewed = yield* previewRun({ command: "best-of", raw, positional, workspace });
+    if (previewed !== null) return previewed;
     return yield* startParent(workspace, "best-of", yield* bestOfPlan(input));
   });
 

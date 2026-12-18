@@ -28,7 +28,7 @@ export interface WizardReport {
 /** `rows` entries spread evenly over a sorted list, so the cheapest and the dearest both show. */
 export function spread<A>(items: ReadonlyArray<A>, rows: number): ReadonlyArray<A> {
   if (items.length <= rows || rows < 2) return items.slice(0, rows);
-  return Array.from({ length: rows }, (_, index) => items[Math.round((index * (items.length - 1)) / (rows - 1))] as A);
+  return Array.from({ length: rows }, (_, index) => items[Math.round((index * (items.length - 1)) / (rows - 1))]).filter((item): item is A => item !== undefined);
 }
 
 const usd = (price: number): string => `$${price.toFixed(2)}`;
@@ -63,7 +63,7 @@ export const wizardCommand = (argv: ReadonlyArray<string>): Effect.Effect<ExitCo
     const table = yield* (yield* Pricing).table(workspace);
     const all = candidatesOf(table.prices.values());
     const candidates = candidatesOf(table.prices.values(), { provider: options.provider, search: options.search });
-    const suggestions = suggestionsOf(candidates);
+    const suggestions = suggestionsOf(candidates.filter(({ blended }) => blended > 0));
 
     const assignments = options["apply-suggested"] ? suggestions.map((s) => [s.profile, s.model] as const) : parseAssignments(options.apply ?? []);
     if (typeof assignments === "string") return yield* new UsageError({ message: assignments });

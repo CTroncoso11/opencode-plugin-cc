@@ -163,7 +163,7 @@ value in the workspace scope (`config --scope workspace`).
 | Setting | Type | Default |
 | --- | --- | --- |
 | `budgets.weeklyUSD`, `budgets.monthlyUSD` | USD >= 0 | unset |
-| `budgets.alertPercents` | list of whole numbers 0 to 100 | unset (`DEFAULT_ALERT_PERCENTS`: 80, 100) |
+| `budgets.alertPercents` | list of whole numbers 0 to 100 | unset (`DEFAULT_ALERT_PERCENTS`: 50, 80, 100) |
 | `estimate` | `{ warnUSD, warnTokens, outputTokens }` | `{ outputTokens: 2000 }` |
 | `pricing` | `{ ttlMs, fallback: [{ model, input, output, cacheRead?, cacheWrite? }] }`, USD per 1M tokens | `{ ttlMs: 86400000, fallback: [] }` |
 | `routing` | `{ cheapFirst, cheapModel, reviewSmallModel, reviewLargeModel, reviewLargeLines, planModel, buildModel, fallback: [model], adaptive, localModel, warnDisagreement }` | `{ cheapFirst: false, reviewLargeLines: 400, fallback: [], adaptive: false, warnDisagreement: true }` |

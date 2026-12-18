@@ -14,7 +14,8 @@ import { reportCommand } from "../../plugins/opencode/src/core/costs/report.ts";
 import { wizardCommand } from "../../plugins/opencode/src/core/costs/wizard.ts";
 import { CONFIG_DEFAULTS, type Config } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { LedgerRecord } from "../../plugins/opencode/src/core/domain/cost-report.ts";
-import { exitCodeOf } from "../../plugins/opencode/src/core/errors.ts";
+import { exitCodeOf, StateError } from "../../plugins/opencode/src/core/errors.ts";
+import { AlertStore } from "../../plugins/opencode/src/core/services/CostStore.ts";
 import { EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { field, parseStdout } from "../support.ts";
 import { WORKSPACE } from "./fakes.ts";
@@ -116,12 +117,12 @@ test("dry-run needs a known command and a task, and says when git cannot list fi
 
 test("task --estimate and --dry-run print and stop", async () => {
   const world = makeCostWorld({ prices: PRICES, modelChoices: { task: MODEL }, run: () => Effect.succeed({ stdout: "a.ts\n", stderr: "", exitCode: 0 }) });
-  const estimated = await runAt(NOW, preview({ raw: { estimate: true, model: "p/m" }, positional: ["do it"], workspace: WORKSPACE }), world.layer);
+  const estimated = await runAt(NOW, preview({ command: "task", raw: { estimate: true, model: "p/m" }, positional: ["do it"], workspace: WORKSPACE }), world.layer);
   assert.equal(estimated.value, EXIT.OK);
   assert.match(estimated.stdout.join("\n"), /^## Estimate/);
-  const dry = await runAt(NOW, preview({ raw: { "dry-run": true, file: ["a.ts"] }, positional: ["touch a.ts"], workspace: WORKSPACE }), world.layer);
+  const dry = await runAt(NOW, preview({ command: "task", raw: { "dry-run": true, file: ["a.ts"] }, positional: ["touch a.ts"], workspace: WORKSPACE }), world.layer);
   assert.match(dry.stdout.join("\n"), /## Dry run: task[\s\S]*a\.ts \(/);
-  const none = await runAt(NOW, Effect.flip(preview({ raw: { estimate: true }, positional: [], workspace: WORKSPACE })), world.layer);
+  const none = await runAt(NOW, Effect.flip(preview({ command: "task", raw: { estimate: true }, positional: [], workspace: WORKSPACE })), world.layer);
   assert.equal(exitCodeOf(none.value), EXIT.USAGE);
 });
 
@@ -142,7 +143,7 @@ test("budgets count this project's spend since Monday and the first of the month
   const statuses = field(parseStdout(out.stdout), "statuses");
   assert.ok(Array.isArray(statuses));
   assert.deepEqual(statuses.map((s) => [field(s, "period"), field(s, "spentUSD"), field(s, "limitUSD")]), [["week", 5.5, 10], ["month", 55.5, 100]]);
-  assert.deepEqual(statuses.map((s) => field(s, "reached")), [[], []]);
+  assert.deepEqual(statuses.map((s) => field(s, "reached")), [[50], [50]]);
   const text = (await runAt(NOW, budgetCommand([]), layer)).stdout.join("\n");
   assert.match(text, /\*\*Weekly\*\* \(since 2026-03-09\): \$5\.50 of \$10\.00 \(55%\)/);
   assert.match(text, /\*\*Monthly\*\* \(since 2026-03-01\): \$55\.50 of \$100\.00 \(56%\)/);
@@ -175,13 +176,12 @@ test("a job counts once, even when the audit log already has it, and budgets def
   assert.deepEqual(out.value, ["weekly budget 80% reached: $9.00 of $10.00"]);
 });
 
-test("budget --set-weekly stores the amount, the default alert percents once, and off removes it", async () => {
+test("budget --set-weekly stores the amount and off removes it", async () => {
   const world = makeCostWorld();
   await runAt(NOW, budgetCommand(["--set-weekly", "20", "--set-monthly", "off"]), world.layer);
   assert.deepEqual(world.recorder.settingWrites, [
     { scope: WORKSPACE, keyPath: "budgets.weeklyUSD", value: 20 },
     { scope: WORKSPACE, keyPath: "budgets.monthlyUSD", value: undefined },
-    { scope: WORKSPACE, keyPath: "budgets.alertPercents", value: [50, 80, 100] },
   ]);
   const global = makeCostWorld({ config: withConfig({ budgets: { alertPercents: [90] } }) });
   await runAt(NOW, budgetCommand(["--scope", "global", "--set-monthly", "40"]), global.layer);
@@ -337,7 +337,7 @@ test("an OpenAI summary batch uploads a file, then creates the batch, and reads 
     assert.equal(field(record, "estimatedCostUSD"), null);
     assert.deepEqual(world.requests.map((request) => request.url), ["https://api.openai.com/v1/files", "https://api.openai.com/v1/batches"]);
     assert.equal(valueAt(JSON.parse(String(world.requests[1]?.body)), "input_file_id"), "file-in");
-    const results = await runAt(NOW, batchCommand(["results", String(field(record, "id")), "--json"]), world.layer);
+    const results = await runAt(NOW, batchCommand(["results", String(field(record, "id")), "--cwd", dir, "--json"]), world.layer);
     assert.deepEqual(parseStdout(results.stdout), [{ customId: "summary-1", ok: true, text: "A summary.", title: "notes.md" }]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -417,5 +417,71 @@ test("billing compares the recorded cost with the provider's bill, and says not 
     const world = makeCostWorld({ records, config: withConfig({ billing: { compare: true, keys: { anthropic: "MY_ADMIN" } } }), http: () => ({ status: 200, text: BILLING("100") }) });
     const out = await runAt(NOW, billingCommand(["--json"]), world.layer);
     assert.equal(field(items(field(parseStdout(out.stdout), "comparisons"))[0], "status"), "compared");
+  });
+});
+
+test("a failed save of the alert state is reported with the alerts, not hidden", async () => {
+  const world = makeCostWorld({
+    config: withConfig({ budgets: { weeklyUSD: 10 } }),
+    records: [record({ atMs: day(10), costUSD: 7, jobId: "a" })],
+  });
+  const failing = raiseBudgetAlerts(WORKSPACE, { jobId: "b", costUSD: 2 }).pipe(
+    Effect.provideService(AlertStore, { read: Effect.succeed({}), update: () => Effect.fail(new StateError({ message: "disk full" })) }),
+  );
+  const out = await runAt(NOW, failing, world.layer);
+  assert.deepEqual(out.value, [
+    "weekly budget 80% reached: $9.00 of $10.00",
+    "Could not save the alert state (disk full); these alerts may repeat.",
+  ]);
+});
+
+test("--dry-run and --estimate preview a fanout and a best-of with their cost, and name a resumed session", async () => {
+  const world = makeCostWorld({ prices: PRICES, modelChoices: { task: MODEL }, run: () => Effect.succeed({ stdout: "a.ts\n", stderr: "", exitCode: 0 }) });
+  const fanout = await runAt(NOW, preview({ command: "fanout", raw: { "dry-run": true, task: ["fix a.ts", "fix b.ts"] }, positional: [], workspace: WORKSPACE }), world.layer);
+  assert.match(fanout.stdout.join("\n"), /## Dry run: fanout[\s\S]*fix a\.ts[\s\S]*fix b\.ts/);
+  const bestOf = await runAt(NOW, preview({ command: "best-of", raw: { estimate: true, models: ["p/m", "p/big"] }, positional: ["do it"], workspace: WORKSPACE }), world.layer);
+  assert.match(bestOf.stdout.join("\n"), /## Dry run: best-of[\s\S]*\[p\/m\][\s\S]*\[p\/big\]/);
+  const resumed = await runAt(NOW, preview({ command: "task", raw: { estimate: true, "resume-job": "job-1", "plan-first": true }, positional: ["go on"], workspace: WORKSPACE }), world.layer);
+  assert.match(resumed.stdout.join("\n"), /continues an earlier session[\s\S]*--plan-first adds a planning run/);
+  const approve = await runAt(NOW, Effect.flip(preview({ command: "task", raw: { estimate: true, approve: true }, positional: [], workspace: WORKSPACE })), world.layer);
+  assert.equal(exitCodeOf(approve.value), EXIT.USAGE);
+});
+
+test("batch files outside the workspace are refused, list says why a refresh failed, and an orphaned upload is named", async () => {
+  await withEnv({ OPENAI_API_KEY: "sk-o" }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "costs-batch-"));
+    const outside = path.join(os.tmpdir(), `costs-outside-${path.basename(dir)}.md`);
+    fs.writeFileSync(path.join(dir, "notes.md"), "notes");
+    fs.writeFileSync(outside, "secret notes");
+    const base = { config: batchConfig, modelChoices: { review: { ...MODEL, model: "openai/gpt-x" } }, fileSizes: {} };
+    const refused = await runAt(NOW, Effect.flip(batchCommand(["submit", "--kind", "summary", "--file", outside, "--cwd", dir])), makeCostWorld(base).layer);
+    assert.match(String(Reflect.get(refused.value, "message")), /outside the workspace/);
+    const parent = await runAt(NOW, Effect.flip(batchCommand(["submit", "--kind", "summary", "--file", "../x.md", "--cwd", dir])), makeCostWorld(base).layer);
+    assert.match(String(Reflect.get(parent.value, "message")), /outside the workspace/);
+
+    const orphan = await runAt(NOW, Effect.flip(batchCommand(["submit", "--kind", "summary", "--file", "notes.md", "--cwd", dir])), makeCostWorld({
+      ...base,
+      http: (request) => (request.url.endsWith("/v1/files") ? { status: 200, text: '{"id":"file-in"}' } : { status: 500, text: "boom" }),
+    }).layer);
+    assert.match(String(Reflect.get(orphan.value, "message")), /uploaded file file-in stays on openai/);
+
+    let online = true;
+    const world = makeCostWorld({
+      ...base,
+      http: (request) => {
+        if (request.method === "POST") return request.url.endsWith("/v1/files") ? { status: 200, text: '{"id":"file-in"}' } : { status: 200, text: '{"id":"batch_9"}' };
+        return online ? { status: 200, text: '{"status":"in_progress"}' } : { status: 401, text: "bad key" };
+      },
+    });
+    await runAt(NOW, batchCommand(["submit", "--kind", "summary", "--file", "notes.md", "--cwd", dir]), world.layer);
+    online = false;
+    const listed = await runAt(NOW, batchCommand(["list", "--cwd", dir]), world.layer);
+    assert.match(listed.stdout.join("\n"), /submitted[\s\S]*could not refresh: openai answered 401: bad key/);
+    const elsewhere = await runAt(NOW, batchCommand(["list", "--cwd", os.tmpdir()]), world.layer);
+    assert.match(elsewhere.stdout.join("\n"), /No batches yet/);
+    const all = await runAt(NOW, batchCommand(["list", "--all", "--cwd", os.tmpdir()]), world.layer);
+    assert.match(all.stdout.join("\n"), /## Batches/);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outside, { force: true });
   });
 });

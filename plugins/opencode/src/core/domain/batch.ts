@@ -3,6 +3,7 @@
 
 import { Option, Schema } from "effect";
 import type { HttpRequest } from "./http.ts";
+import { ANTHROPIC_VERSION, baseOf, splitModel, type Env } from "./provider.ts";
 
 export const BATCH_PROVIDERS = ["anthropic", "openai"] as const;
 export type BatchProvider = (typeof BATCH_PROVIDERS)[number];
@@ -50,27 +51,10 @@ export interface BatchResult {
 }
 
 const KEY_ENV: Readonly<Record<BatchProvider, string>> = { anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY" };
-const BASE_ENV: Readonly<Record<BatchProvider, string>> = { anthropic: "ANTHROPIC_BASE_URL", openai: "OPENAI_BASE_URL" };
-const DEFAULT_BASE: Readonly<Record<BatchProvider, string>> = { anthropic: "https://api.anthropic.com", openai: "https://api.openai.com" };
 const MAX_OUTPUT_TOKENS = 4096;
-const ANTHROPIC_VERSION = "2023-06-01";
-
-export interface Model {
-  readonly provider: string;
-  readonly id: string;
-}
-
-/** "provider/model#variant" as the provider's own model id. */
-export function splitModel(ref: string): Model {
-  const [name = ""] = ref.split("#");
-  const slash = name.indexOf("/");
-  return slash < 0 ? { provider: "", id: name } : { provider: name.slice(0, slash), id: name.slice(slash + 1) };
-}
 
 export const batchProviderOf = (ref: string): BatchProvider | undefined =>
   BATCH_PROVIDERS.find((provider) => provider === splitModel(ref).provider);
-
-export type Env = Readonly<Record<string, string | undefined>>;
 
 /** Why a model cannot run as a batch; none when it can. */
 export function batchUnavailable(ref: string, enabled: boolean, env: Env): string | undefined {
@@ -83,8 +67,6 @@ export function batchUnavailable(ref: string, enabled: boolean, env: Env): strin
   if (!env[KEY_ENV[provider]]) return `${KEY_ENV[provider]} is not set; a batch needs the ${provider} API key in that environment variable.`;
   return undefined;
 }
-
-const baseOf = (provider: BatchProvider, env: Env): string => (env[BASE_ENV[provider]] ?? DEFAULT_BASE[provider]).replace(/\/+$/, "");
 
 const authHeaders = (provider: BatchProvider, env: Env): Record<string, string> =>
   provider === "anthropic"
@@ -221,10 +203,18 @@ function openaiText(row: Readonly<Record<string, unknown>>): BatchResult {
   return { customId, ok: true, text: textOf(asRow(first["message"])["content"]) };
 }
 
-/** The answers of a result file, one JSON line each; a line that is not JSON is skipped. */
-export function parseResults(provider: BatchProvider, text: string): ReadonlyArray<BatchResult> {
-  return text.split(/\r?\n/).filter(Boolean).flatMap((line) => {
+export interface ParsedResults {
+  readonly results: ReadonlyArray<BatchResult>;
+  /** Lines that were not JSON, so their answers are missing. */
+  readonly skipped: number;
+}
+
+/** The answers of a result file, one JSON line each; a line that is not JSON is counted in `skipped`. */
+export function parseResults(provider: BatchProvider, text: string): ParsedResults {
+  const lines = text.split(/\r?\n/).filter(Boolean);
+  const results = lines.flatMap((line) => {
     const parsed = parseJson(line);
     return parsed === undefined ? [] : [(provider === "anthropic" ? anthropicText : openaiText)(asRow(parsed))];
   });
+  return { results, skipped: lines.length - results.length };
 }

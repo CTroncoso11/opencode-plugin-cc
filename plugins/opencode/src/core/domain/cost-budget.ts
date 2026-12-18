@@ -11,9 +11,6 @@ export type BudgetPeriod = (typeof BUDGET_PERIODS)[number];
 export const AlertFile = Schema.Record(Schema.String, Schema.Array(Schema.Number));
 export type AlertFile = typeof AlertFile.Type;
 
-/** The alert percents `costs budget --set-*` stores when none are set. */
-export const WIZARD_ALERT_PERCENTS: ReadonlyArray<number> = [50, 80, 100];
-
 const MAX_ALERT_AGE_MS = 70 * 86_400_000;
 
 export const monthStart = (ms: number): number => {
