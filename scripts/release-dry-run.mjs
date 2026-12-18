@@ -20,6 +20,7 @@ import { builtinModules } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { startMcpServer } from "./mcp-client.mjs";
 import { LICENSES_FILE, listFiles, unlicensedPackages } from "./third-party.mjs";
 import { isRecord, syncVersions } from "./version.mjs";
 import { createZip, readZip } from "./zip.mjs";
@@ -42,12 +43,17 @@ try {
 }
 console.log(JSON.stringify({ jobs: jobs.length, missing, args: process.argv.slice(2) }));
 `;
+/** How a plugin MCP server must start: through the launcher, so it runs dist/ with the runtime run.sh picks. */
+const MCP_LAUNCHER = "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh";
+/** The tools the plugin's MCP server lists. */
+const MCP_TOOLS = ["task", "wait", "status", "result", "cancel", "changes", "review", "cost"];
 const OUT_MARKER = ".opencode-release-dry-run";
 const BUILTINS = new Set(builtinModules);
 
 /** @typedef {import("./zip.mjs").ZipEntry} ZipEntry */
 /** @typedef {{ label: string, kind: "node" | "bun", bin: string }} Runtime */
 /** @typedef {{ status: number | null, stdout: string, stderr: string, ms: number }} RunResult */
+/** @typedef {{ name: string, command: unknown, args: unknown }} McpServerEntry */
 
 /**
  * @param {string} command
@@ -196,6 +202,50 @@ function hookCommands(pluginDir, errors) {
 }
 
 /**
+ * The MCP servers a plugin declares: in .mcp.json (with or without the
+ * mcpServers wrapper) and in the mcpServers field of plugin.json.
+ * @param {string} pluginDir
+ * @param {Record<string, unknown>} manifest
+ * @param {string[]} errors
+ * @returns {McpServerEntry[]}
+ */
+function mcpServers(pluginDir, manifest, errors) {
+  const file = path.join(pluginDir, ".mcp.json");
+  const fromFile = fs.existsSync(file) ? readRecord(file, errors) : undefined;
+  const fileServers = fromFile && isRecord(fromFile.mcpServers) ? fromFile.mcpServers : fromFile;
+  /** @type {unknown[]} */
+  const sources = [fileServers, manifest.mcpServers];
+  return sources.flatMap((servers) => {
+    if (servers === undefined) return [];
+    if (!isRecord(servers)) {
+      errors.push(`MCP servers ${JSON.stringify(servers)} must be an object of servers (a path or a .mcpb is not checked here).`);
+      return [];
+    }
+    return Object.entries(servers).map(([name, server]) => ({
+      name,
+      command: isRecord(server) ? server.command : undefined,
+      args: isRecord(server) ? server.args : undefined,
+    }));
+  });
+}
+
+/**
+ * A stdio MCP server must start as `sh ${CLAUDE_PLUGIN_ROOT}/scripts/run.sh <entry>.mjs`, with the entry in dist/.
+ * @param {string} pluginDir
+ * @param {McpServerEntry} server
+ * @returns {string | undefined} the problem, if any
+ */
+function mcpServerProblem(pluginDir, server) {
+  const args = Array.isArray(server.args) ? server.args : [];
+  const entry = args[1];
+  if (server.command !== "sh" || args[0] !== MCP_LAUNCHER || typeof entry !== "string" || !entry.endsWith(".mjs")) {
+    return `MCP server "${server.name}" must start as "sh" with args ["${MCP_LAUNCHER}", "<entry>.mjs", ...].`;
+  }
+  if (!fs.existsSync(path.join(pluginDir, "dist", entry))) return `MCP server "${server.name}" needs dist/${entry}, which is missing.`;
+  return undefined;
+}
+
+/**
  * @param {string} pluginDir
  * @param {string[]} errors
  */
@@ -252,6 +302,13 @@ function validateTree(dir, version) {
     const scripts = fs.existsSync(path.join(pluginDir, "scripts")) ? fs.readdirSync(path.join(pluginDir, "scripts")) : [];
     if (scripts.join() !== "run.sh") errors.push(`${label}: scripts/ must hold only run.sh (found ${scripts.join(", ")}).`);
     if (fs.existsSync(path.join(pluginDir, "src"))) errors.push(`${label}: src/ is shipped; the launcher must run dist/ only.`);
+
+    const servers = mcpServers(pluginDir, manifest, errors);
+    if (servers.length === 0) errors.push(`${label}: declares no MCP server (.mcp.json).`);
+    for (const server of servers) {
+      const problem = mcpServerProblem(pluginDir, server);
+      if (problem) errors.push(`${label}: ${problem}`);
+    }
 
     const commands = hookCommands(pluginDir, errors);
     for (const command of commands) {
@@ -357,6 +414,54 @@ function smokeTest(dir, runtimes) {
 }
 
 /**
+ * Start each MCP server of the release as Claude Code would (its command and
+ * args, with ${CLAUDE_PLUGIN_ROOT} substituted), under each runtime, and
+ * call initialize, tools/list and the status tool in an empty workspace.
+ * @param {string} dir
+ * @param {Runtime[]} runtimes
+ */
+async function mcpSmokeTest(dir, runtimes) {
+  assertNoNodeModulesAbove(dir);
+  const pluginRoot = posix(path.join(dir, "plugins", "opencode"));
+  const manifest = readRecord(path.join(pluginRoot, ".claude-plugin", "plugin.json"), []) ?? {};
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-release-mcp-"));
+  try {
+    for (const runtime of runtimes) {
+      for (const server of mcpServers(pluginRoot, manifest, [])) {
+        const args = (Array.isArray(server.args) ? server.args : []).map((arg) => String(arg).replace("${CLAUDE_PLUGIN_ROOT}", pluginRoot));
+        /** @type {NodeJS.ProcessEnv} */
+        const env = { ...process.env, CLAUDE_PLUGIN_ROOT: pluginRoot, OPENCODE_COMPANION_RUNTIME: runtime.kind, OPENCODE_COMPANION_DATA: path.join(workspace, "data") };
+        for (const name of ["CLAUDE_PLUGIN_DATA", "NODE_PATH", "OPENCODE_COMPANION_FROM_SOURCE"]) delete env[name];
+        if (runtime.kind === "node") env.PATH = `${path.dirname(runtime.bin)}${path.delimiter}${process.env.PATH ?? ""}`;
+        const start = performance.now();
+        const client = startMcpServer(String(server.command), args, { cwd: workspace, env });
+        const label = `[${runtime.label}] MCP server "${server.name}"`;
+        try {
+          const initialized = await client.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "release-dry-run", version: "1" } });
+          if (!isRecord(initialized.result)) throw new Error(`initialize failed: ${JSON.stringify(initialized.error)}`);
+          const listed = await client.request("tools/list");
+          const tools = isRecord(listed.result) && Array.isArray(listed.result.tools) ? listed.result.tools : [];
+          const names = tools.map((tool) => (isRecord(tool) ? tool.name : undefined));
+          if (JSON.stringify(names) !== JSON.stringify(MCP_TOOLS)) throw new Error(`tools/list gave ${JSON.stringify(names)}, not ${JSON.stringify(MCP_TOOLS)}`);
+          const status = await client.request("tools/call", { name: "status", arguments: {} });
+          const content = isRecord(status.result) ? status.result.structuredContent : undefined;
+          if (!isRecord(status.result) || status.result.isError === true || JSON.stringify(content) !== JSON.stringify({ jobs: [] })) {
+            throw new Error(`the status tool gave ${JSON.stringify(status)}`);
+          }
+        } catch (error) {
+          throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}\n${client.stderr()}`);
+        } finally {
+          await client.close();
+        }
+        console.log(`  ok  ${label}: initialize, tools/list, status  ${(performance.now() - start).toFixed(0)} ms`);
+      }
+    }
+  } finally {
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
+}
+
+/**
  * `claude plugin validate` on the marketplace and the plugin, when the CLI is installed.
  * @param {string} dir
  */
@@ -384,7 +489,7 @@ function runtimesFor(nodes) {
   return runtimes;
 }
 
-function main() {
+async function main() {
   const { values } = parseArgs({
     options: {
       out: { type: "string", default: path.join(os.tmpdir(), "opencode-plugin-cc-release") },
@@ -428,7 +533,9 @@ function main() {
 
   const unzippedErrors = validateTree(unzipped, version);
   if (unzippedErrors.length > 0) throw new Error(`The extracted zip is invalid:\n- ${unzippedErrors.join("\n- ")}`);
-  smokeTest(unzipped, runtimesFor(values.node));
+  const runtimes = runtimesFor(values.node);
+  smokeTest(unzipped, runtimes);
+  await mcpSmokeTest(unzipped, runtimes);
   claudeValidate(unzipped);
 
   const remote = path.join(out, "remote.git");
@@ -455,7 +562,7 @@ Users install it with:
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   console.error(`release dry run failed: ${error instanceof Error ? error.message : String(error)}`);
   process.exit(1);
