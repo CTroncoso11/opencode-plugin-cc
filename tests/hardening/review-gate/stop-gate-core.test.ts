@@ -8,7 +8,7 @@ import { serveV2, type V2Options } from "../../v2-fixture.mjs";
 import { makeWorld, run, type World } from "../../core/fakes.ts";
 import { buildStopReviewPrompt, gateOutcome, gateReview } from "../../../plugins/opencode/src/core/stop-gate.ts";
 import { GLOBAL_SCOPE, setConfigValue } from "../../../plugins/opencode/src/lib/config.ts";
-import { failureTag } from "./review-world.ts";
+import { failureTag, finalAnswer } from "./review-world.ts";
 
 async function setup(t: TestContext, options: V2Options, world: World = {}) {
   useDataDir(t, createTmpDir("opencode-hard-gate"));
@@ -147,6 +147,15 @@ describe("gate review outcomes", () => {
     assert.equal(value.ok, false);
     assert.match(value.ok ? "" : value.reason, /returned no final output/);
     assert.equal(recorder.appended.length, 1);
+  });
+
+  it("blocks on an answer without content", async (t) => {
+    const answer = await finalAnswer(t);
+    const { content: _content, ...bare } = answer as typeof answer & { content?: unknown };
+    const { workspace, layer } = await setup(t, {}, { prompt: () => Effect.succeed(bare as typeof answer) });
+    const { value } = await run(gateReview({ workspace, startedAt: 0 }), layer);
+    assert.equal(value.ok, false);
+    assert.match(value.ok ? "" : value.reason, /returned no final output/);
   });
 
   it("turns a failed prompt into a reason to block and audits it as failed", async (t) => {

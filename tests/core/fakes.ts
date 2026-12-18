@@ -89,6 +89,8 @@ export interface World {
   readonly worktree?: WorktreeWorld;
   /** What every session waits on (Inbox.pending); without it Inbox.pending fails. */
   readonly inbox?: ReadonlyArray<InboxItem>;
+  /** Called by OpenCode.createSession before the session is recorded; fails to refuse the session. */
+  readonly createSession?: (title: string) => Effect.Effect<void, OpenCodeError>;
 }
 
 /** Job worktrees and snapshots as the Worktree service sees them. */
@@ -248,10 +250,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         }));
       }),
       client: () => (world.client ? Effect.succeed(world.client) : Effect.fail(new OpenCodeError({ message: "no client in unit tests" }))),
-      createSession: (_client, { title }) => Effect.sync(() => {
+      createSession: (_client, { title }) => (world.createSession?.(title) ?? Effect.void).pipe(Effect.map(() => {
         recorder.sessions.push(title);
         return `session-${recorder.sessions.length}`;
-      }),
+      })),
       prompt: (_client, sessionId, text) => Effect.suspend(() => {
         recorder.prompts.push({ sessionId, text });
         return world.prompt?.(sessionId, text) ?? Effect.fail(new OpenCodeError({ message: "no prompts in unit tests" }));
