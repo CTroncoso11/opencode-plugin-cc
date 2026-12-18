@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 
-export const WAITING_STATUS = "waiting-input";
+export { WAITING_STATUS } from "../../lib/inbox.ts";
 
 export const InboxOption = Schema.Struct({ value: Schema.String, label: Schema.String, description: Schema.NullOr(Schema.String) });
 

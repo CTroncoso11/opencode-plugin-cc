@@ -476,7 +476,7 @@ records without the fields.
 | `stopReason` | string or null | `ctx.abort(reason)` |
 | `worktree` | `{ path, branch, base }` or null | `--isolate` |
 | `verify` | `{ cmd, passed, attempts, output }` or null | `--verify` |
-| `inbox` | list | questions waiting for `answer` (`lib/inbox.mjs`: `{ id, kind: "question"\|"form", title, fields }` or `{ id, kind: "permission", action, resources, save, message }`) |
+| `inbox` | list | questions waiting for `answer` (`src/lib/inbox.ts`: `{ id, kind: "question"\|"form", title, fields }` or `{ id, kind: "permission", action, resources, save, message }`) |
 | `parentJobId` | string or null | `followup`, `fanout`, `best-of`, escalation |
 | `recipe` | string or null | `--recipe` |
 | `files` | list of paths | `--file` |
@@ -485,8 +485,9 @@ records without the fields.
 A job paused on such an item has status `waiting-input` (an active status);
 `result`, `wait-and-result` and `printJobReport` exit with `EXIT.WAITING` (5)
 for it. Only detached task runs without `--unattended` relay input
-(`lib/job-hooks/interactive.mjs`). `lib/inbox-state.mjs` `saveInbox` checks and
-writes the inbox under the state lock and keeps the last answered item IDs in
+(`src/lib/job-hooks/interactive.ts`). `saveInbox` (`src/lib/inbox-state.ts`)
+and `Inbox.save` (`src/core/services/Inbox.ts`) check and write the inbox
+under the state lock and keeps the last answered item IDs in
 `answeredInput`, so a stale poll cannot bring an answered item back. `cancel`
 and the end of a run clear `inbox`.
 

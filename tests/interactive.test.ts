@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { describe, it, test } from "node:test";
+import { describe, it, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { cli, serveV2 } from "./v2-fixture.mjs";
+import { Effect } from "effect";
+import { cli, serveV2, type CliRunner, type RecordedCall } from "./v2-fixture.mjs";
 import {
   formItem, permissionItem, readPendingInput, pickInboxItem, permissionDecision, formAnswer,
-  describeInboxItem, renderInbox, waitingInputLines,
-} from "../plugins/opencode/scripts/lib/inbox.mjs";
-import { renderStatus } from "../plugins/opencode/scripts/lib/render.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
-import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+  describeInboxItem, renderInbox, waitingInputLines, type InboxItem,
+} from "../plugins/opencode/src/lib/inbox.ts";
+import { saveInbox } from "../plugins/opencode/src/lib/inbox-state.ts";
+import { findJob } from "../plugins/opencode/src/lib/job-control.ts";
+import { renderStatus } from "../plugins/opencode/src/lib/render.ts";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { upsertJob } from "../plugins/opencode/src/lib/state.ts";
+import { Inbox, InboxWithDeps } from "../plugins/opencode/src/core/services/Inbox.ts";
+import { createTmpDir } from "./helpers.mjs";
+import { callWhere, field, jsonField, records, usageError, useDataDir } from "./support.ts";
 
 const colorForm = () => ({
   id: "frm_color", sessionID: "ses_fixture", title: "Questions",
@@ -25,7 +31,7 @@ describe("inbox items", () => {
   it("normalizes forms and permission requests", () => {
     const question = formItem(colorForm());
     assert.equal(question.kind, "question");
-    assert.deepEqual(question.fields[0].options[0], { value: "Red", label: "Red", description: "Warm" });
+    assert.deepEqual(question.fields[0]?.options[0], { value: "Red", label: "Red", description: "Warm" });
     assert.equal(formItem({ ...colorForm(), metadata: {} }).kind, "form");
     assert.equal(formItem({ ...colorForm(), fields: [{ key: "x", type: "string", hidden: true }] }).fields.length, 0);
     assert.deepEqual(permissionItem(shellPermission()), {
@@ -43,7 +49,7 @@ describe("inbox items", () => {
     const items = [permissionItem(shellPermission()), formItem(colorForm())];
     assert.equal(pickInboxItem(items).id, "per_shell");
     assert.equal(pickInboxItem(items, "frm").id, "frm_color");
-    assert.throws(() => pickInboxItem(items, "zzz"), /No waiting item matches --item zzz/);
+    assert.throws(() => pickInboxItem(items, "zzz"), usageError(/No waiting item matches --item zzz/));
   });
 
   it("parses permission decisions", () => {
@@ -51,7 +57,7 @@ describe("inbox items", () => {
     assert.deepEqual(permissionDecision("Always."), { decision: "always", message: undefined });
     assert.deepEqual(permissionDecision("no, use the fixture instead"), { decision: "reject", message: "use the fixture instead" });
     assert.deepEqual(permissionDecision("not now", true), { decision: "reject", message: "not now" });
-    assert.throws(() => permissionDecision("maybe"), /once, always or reject/);
+    assert.throws(() => permissionDecision("maybe"), usageError(/once, always or reject/));
     assert.deepEqual(permissionDecision("allow always"), { decision: "always", message: undefined });
     assert.deepEqual(permissionDecision("yes always, for this repo"), { decision: "always", message: "for this repo" });
     assert.deepEqual(permissionDecision("allow once"), { decision: "once", message: undefined });
@@ -66,7 +72,7 @@ describe("inbox items", () => {
     });
     assert.deepEqual(formAnswer(retries, "1"), { q0: "1" });
     assert.deepEqual(formAnswer(retries, "3"), { q0: "3" });
-    assert.throws(() => formAnswer(retries, "4"), /Options: 3, 1, 2\./);
+    assert.throws(() => formAnswer(retries, "4"), usageError(/Options: 3, 1, 2\./));
     assert.deepEqual(describeInboxItem(retries), ["- Question `frm_color`: How many retries?", "  Options: 3; 1; 2"]);
     const multi = formItem({
       ...colorForm(),
@@ -79,7 +85,7 @@ describe("inbox items", () => {
     const question = formItem(colorForm());
     assert.deepEqual(formAnswer(question, "2"), { q0: "Blue" });
     assert.deepEqual(formAnswer(question, "red"), { q0: "Red" });
-    assert.throws(() => formAnswer(question, "green"), /not an option for Color. Options: 1\) Red, 2\) Blue/);
+    assert.throws(() => formAnswer(question, "green"), usageError(/not an option for Color. Options: 1\) Red, 2\) Blue/));
     const custom = formItem({ ...colorForm(), fields: [{ ...colorForm().fields[0], custom: true }] });
     assert.deepEqual(formAnswer(custom, "green"), { q0: "green" });
 
@@ -93,21 +99,19 @@ describe("inbox items", () => {
     });
     assert.deepEqual(formAnswer(several, "", ["tags=Alpha, 2", "ok=yes", "3=4"]), { tags: ["a", "b"], ok: true, count: 4 });
     assert.deepEqual(formAnswer(several, '{"ok": false, "count": 2}'), { ok: false, count: 2 });
-    assert.throws(() => formAnswer(several, "plain text"), /3 fields \(tags, ok, count\); answer each with --field/);
-    assert.throws(() => formAnswer(several, "", ["count=2.5"]), /count needs a whole number/);
-    assert.throws(() => formAnswer(several, "", ["nope=1"]), /No field "nope"/);
+    assert.throws(() => formAnswer(several, "plain text"), usageError(/3 fields \(tags, ok, count\); answer each with --field/));
+    assert.throws(() => formAnswer(several, "", ["count=2.5"]), usageError(/count needs a whole number/));
+    assert.throws(() => formAnswer(several, "", ["nope=1"]), usageError(/No field "nope"/));
   });
 
   it("renders the waiting items in reports and status", () => {
-    const job = {
-      id: "task-1", type: "task", status: "waiting-input", elapsed: "3s",
-      inbox: [permissionItem(shellPermission()), formItem(colorForm())],
-    };
-    assert.deepEqual(describeInboxItem(job.inbox[1]), [
+    const inbox: InboxItem[] = [permissionItem(shellPermission()), formItem(colorForm())];
+    const job = { id: "task-1", type: "task", status: "waiting-input", elapsed: "3s", inbox };
+    assert.deepEqual(describeInboxItem(formItem(colorForm())), [
       "- Question `frm_color`: Color: Red or blue?",
       "  Options: 1) Red - Warm; 2) Blue",
     ]);
-    const report = renderInbox(job);
+    const report = renderInbox(job) ?? "";
     assert.match(report, /^### Waiting for Input/);
     assert.match(report, /- Permission `per_shell`: shell npm test\n {2}Reply: once, always \(saves npm \*\) or reject/);
     assert.match(report, /\/opencode:answer task-1 <answer>/);
@@ -125,28 +129,37 @@ describe("inbox items", () => {
 // well above the time a loaded test machine needs for the answer calls.
 const relayEnv = { OPENCODE_PROMPT_TIMEOUT_MS: "120000" };
 
-async function waitForStatus(run, jobID, status) {
+const backgroundJobId = (stdout: string): string => {
+  const id = /background: (\S+)/.exec(stdout)?.[1];
+  assert.ok(id, `no background job ID in: ${stdout}`);
+  return id;
+};
+
+async function waitForStatus(run: CliRunner, jobID: string, status: string): Promise<unknown> {
   for (let i = 0; i < 200; i++) {
-    const view = JSON.parse((await run("status", jobID, "--json")).stdout).job;
-    if (view.status === status) return view;
+    const view = jsonField((await run("status", jobID, "--json")).stdout, "job");
+    if (field(view, "status") === status) return view;
     await delay(25);
   }
   throw new Error(`job ${jobID} never reached ${status}`);
 }
+
+/** The permission rules of the last session update. */
+const lastRules = (calls: ReadonlyArray<RecordedCall>) => records(field(calls.filter((c) => c.method === "PATCH").at(-1)?.body, "permissions"));
 
 test("a background task relays questions and permission requests until answer replies", async (t) => {
   const { baseUrl, calls, waiting } = await serveV2(t, { waiting: { forms: [colorForm()], permissions: [shellPermission()] } });
   const run = cli(t, baseUrl, relayEnv);
   const started = await run("task", "--background", "Ask before you act");
   assert.equal(started.exitCode, 0, started.stderr);
-  const jobID = started.stdout.match(/background: (\S+)/)[1];
+  const jobID = backgroundJobId(started.stdout);
 
   const view = await waitForStatus(run, jobID, "waiting-input");
-  assert.equal(view.phase, "waiting-input");
-  assert.deepEqual(view.inbox.map((item) => item.id), ["per_shell", "frm_color"]);
-  const permissions = calls.filter((c) => c.method === "PATCH").at(-1).body.permissions;
-  assert.ok(permissions.some((p) => p.action === "question" && p.effect === "allow"));
-  assert.equal(permissions.some((p) => p.action === "question" && p.effect === "deny"), false);
+  assert.equal(field(view, "phase"), "waiting-input");
+  assert.deepEqual(records(field(view, "inbox")).map((item) => item["id"]), ["per_shell", "frm_color"]);
+  const permissions = lastRules(calls);
+  assert.ok(permissions.some((p) => p["action"] === "question" && p["effect"] === "allow"));
+  assert.equal(permissions.some((p) => p["action"] === "question" && p["effect"] === "deny"), false);
 
   const paused = await run("wait-and-result", jobID, "--max-wait", "10");
   assert.equal(paused.exitCode, 5, paused.stderr);
@@ -166,21 +179,19 @@ test("a background task relays questions and permission requests until answer re
   assert.equal(first.exitCode, 0, first.stderr);
   assert.match(first.stdout, /Answered permission per_shell of job \S+: once\./);
   assert.match(first.stdout, /Still waiting:\n- Question `frm_color`/);
-  assert.deepEqual(calls.find((c) => c.path.endsWith("/permission/per_shell/reply")).body, { decision: "once" });
+  assert.deepEqual(callWhere(calls, (c) => c.path.endsWith("/permission/per_shell/reply")).body, { decision: "once" });
 
   const second = await run("answer", jobID, "--json", "2");
   assert.equal(second.exitCode, 0, second.stderr);
-  const reply = JSON.parse(second.stdout);
-  assert.deepEqual(reply.reply, { answer: { q0: "Blue" } });
-  assert.deepEqual(reply.remaining, []);
-  assert.deepEqual(calls.find((c) => c.path.endsWith("/form/frm_color/reply")).body, { answer: { q0: "Blue" } });
+  assert.deepEqual(jsonField(second.stdout, "reply"), { answer: { q0: "Blue" } });
+  assert.deepEqual(jsonField(second.stdout, "remaining"), []);
+  assert.deepEqual(callWhere(calls, (c) => c.path.endsWith("/form/frm_color/reply")).body, { answer: { q0: "Blue" } });
 
   const done = await run("wait-and-result", jobID, "--max-wait", "10");
   assert.equal(done.exitCode, 0, done.stderr);
   assert.match(done.stdout, /Final V2 output/);
   assert.doesNotMatch(done.stdout, /Waiting for Input/);
-  const finished = JSON.parse((await run("status", jobID, "--json")).stdout).job;
-  assert.deepEqual(finished.inbox, []);
+  assert.deepEqual(jsonField((await run("status", jobID, "--json")).stdout, "job", "inbox"), []);
 
   const late = await run("answer", jobID, "once");
   assert.equal(late.exitCode, 1);
@@ -190,23 +201,22 @@ test("a background task relays questions and permission requests until answer re
 test("answer --reject dismisses a question and --no-questions keeps them denied", async (t) => {
   const { baseUrl, calls } = await serveV2(t, { waiting: { forms: [colorForm()], permissions: [] } });
   const run = cli(t, baseUrl, relayEnv);
-  const jobID = (await run("task", "--background", "Ask")).stdout.match(/background: (\S+)/)[1];
+  const jobID = backgroundJobId((await run("task", "--background", "Ask")).stdout);
   await waitForStatus(run, jobID, "waiting-input");
   const dismissed = await run("answer", jobID, "--reject", "decide yourself");
   assert.equal(dismissed.exitCode, 0, dismissed.stderr);
   assert.match(dismissed.stdout, /dismissed \(decide yourself\)/);
   assert.match(dismissed.stdout, /ends OpenCode's current step[\s\S]*followup /, "a dismissed question is not reported as a run that goes on");
   assert.doesNotMatch(dismissed.stdout, /OpenCode continues/);
-  const cancel = calls.find((c) => c.method === "DELETE" && c.path.endsWith("/form/frm_color"));
+  const cancel = callWhere(calls, (c) => c.method === "DELETE" && c.path.endsWith("/form/frm_color"));
   assert.equal(cancel.query.get("message"), "decide yourself");
   assert.equal((await run("wait-and-result", jobID, "--max-wait", "10")).exitCode, 0);
 
   const plain = await serveV2(t);
   const plainRun = cli(t, plain.baseUrl);
-  const quiet = (await plainRun("task", "--background", "--no-questions", "Do it")).stdout.match(/background: (\S+)/)[1];
+  const quiet = backgroundJobId((await plainRun("task", "--background", "--no-questions", "Do it")).stdout);
   assert.equal((await plainRun("wait-and-result", quiet, "--max-wait", "10")).exitCode, 0);
-  const rules = plain.calls.filter((c) => c.method === "PATCH").at(-1).body.permissions;
-  assert.ok(rules.some((p) => p.action === "question" && p.effect === "deny"));
+  assert.ok(lastRules(plain.calls).some((p) => p["action"] === "question" && p["effect"] === "deny"));
 });
 
 test("answer checks its arguments and the job", async (t) => {
@@ -217,7 +227,6 @@ test("answer checks its arguments and the job", async (t) => {
   assert.equal(noText.exitCode, 3);
   assert.match(noText.stderr, /Give the answer text/);
   assert.equal((await run("answer", "task-missing", "yes")).exitCode, 4);
-
 });
 
 test("a foreground task still fails fast on a permission request and points to --background", async (t) => {
@@ -231,96 +240,82 @@ test("a foreground task still fails fast on a permission request and points to -
 test("a background task with --unattended fails fast on a permission request and denies questions", async (t) => {
   const { baseUrl, calls } = await serveV2(t, { permission: true });
   const run = cli(t, baseUrl);
-  const jobID = (await run("task", "--background", "--unattended", "Read external files")).stdout.match(/background: (\S+)/)[1];
+  const jobID = backgroundJobId((await run("task", "--background", "--unattended", "Read external files")).stdout);
   const failed = await run("wait-and-result", jobID, "--max-wait", "10");
   assert.equal(failed.exitCode, 1, failed.stderr);
   assert.match(failed.stdout, /needs permission for external_directory/);
-  const rules = calls.filter((c) => c.method === "PATCH").at(-1).body.permissions;
-  assert.ok(rules.some((p) => p.action === "question" && p.effect === "deny"));
+  assert.ok(lastRules(calls).some((p) => p["action"] === "question" && p["effect"] === "deny"));
 });
 
 test("cancel clears the inbox, and result without an ID shows a waiting job", async (t) => {
   const { baseUrl } = await serveV2(t, { waiting: { forms: [colorForm()], permissions: [] } });
   const run = cli(t, baseUrl, relayEnv);
-  const jobID = (await run("task", "--background", "Ask")).stdout.match(/background: (\S+)/)[1];
+  const jobID = backgroundJobId((await run("task", "--background", "Ask")).stdout);
   await waitForStatus(run, jobID, "waiting-input");
   const latest = await run("result");
   assert.equal(latest.exitCode, 5, latest.stderr);
   assert.match(latest.stdout, new RegExp(`## Job: ${jobID}`));
   assert.equal((await run("cancel", jobID)).exitCode, 0);
-  const view = JSON.parse((await run("status", jobID, "--json")).stdout).job;
-  assert.equal(view.status, "cancelled");
-  assert.deepEqual(view.inbox, []);
+  const view = jsonField((await run("status", jobID, "--json")).stdout, "job");
+  assert.equal(field(view, "status"), "cancelled");
+  assert.deepEqual(field(view, "inbox"), []);
 });
 
-test("the stop hook tells Claude that a job waits for an answer", async (t) => {
+/** Store jobs in a fresh data directory, then run the Stop hook there. */
+async function stopHookWith(t: TestContext, jobs: ReadonlyArray<{ readonly id: string } & Record<string, unknown>>) {
   const workspace = createTmpDir();
-  t.after(() => cleanupTmpDir(workspace));
-  const env = { ...process.env, OPENCODE_COMPANION_DATA: workspace };
-  const state = await import("../plugins/opencode/scripts/lib/state.mjs");
-  const previous = process.env.OPENCODE_COMPANION_DATA;
-  process.env.OPENCODE_COMPANION_DATA = workspace;
-  try {
-    state.upsertJob(workspace, { id: "task-wait", type: "task", status: "waiting-input", sessionId: "claude-session", inbox: [permissionItem(shellPermission())] });
-  } finally {
-    if (previous === undefined) delete process.env.OPENCODE_COMPANION_DATA;
-    else process.env.OPENCODE_COMPANION_DATA = previous;
-  }
+  useDataDir(t, workspace);
+  for (const job of jobs) upsertJob(workspace, job);
   const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
-  const result = await runCommand(process.execPath, [script], {
-    cwd: workspace, env, input: JSON.stringify({ cwd: workspace, session_id: "claude-session" }),
+  return runCommand(process.execPath, [script], {
+    cwd: workspace, env: { ...process.env }, input: JSON.stringify({ cwd: workspace, session_id: "claude-session" }),
   });
+}
+
+test("the stop hook tells Claude that a job waits for an answer", async (t) => {
+  const result = await stopHookWith(t, [
+    { id: "task-wait", type: "task", status: "waiting-input", sessionId: "claude-session", inbox: [permissionItem(shellPermission())] },
+  ]);
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stderr, /task-wait is waiting for an answer\. .*\/opencode:answer task-wait <answer>/);
 });
 
-test("saveInbox ignores answered items and jobs that are no longer active", async (t) => {
-  const data = createTmpDir();
-  t.after(() => cleanupTmpDir(data));
-  const previous = process.env.OPENCODE_COMPANION_DATA;
-  process.env.OPENCODE_COMPANION_DATA = data;
-  t.after(() => {
-    if (previous === undefined) delete process.env.OPENCODE_COMPANION_DATA;
-    else process.env.OPENCODE_COMPANION_DATA = previous;
+/** saveInbox of src/lib, and Inbox.save of the Effect core on the same files. */
+const SAVERS = {
+  "saveInbox": async (workspace: string, jobId: string, items: ReadonlyArray<InboxItem>, answered?: ReadonlyArray<string>) =>
+    saveInbox(workspace, jobId, items, answered ? { answered } : {}),
+  "Inbox.save": (workspace: string, jobId: string, items: ReadonlyArray<InboxItem>, answered?: ReadonlyArray<string>) =>
+    Effect.runPromise(Effect.gen(function* () {
+      return yield* (yield* Inbox).save(workspace, jobId, items, answered);
+    }).pipe(Effect.provide(InboxWithDeps))),
+};
+
+for (const [name, save] of Object.entries(SAVERS)) {
+  test(`${name} ignores answered items and jobs that are no longer active`, async (t) => {
+    const workspace = createTmpDir();
+    useDataDir(t, workspace);
+    const question = formItem(colorForm());
+    upsertJob(workspace, { id: "task-race", type: "task", status: "running" });
+
+    assert.equal(await save(workspace, "task-race", [question]), true);
+    assert.equal(findJob(workspace, "task-race")?.status, "waiting-input");
+    assert.equal(await save(workspace, "task-race", [question]), false, "an unchanged inbox is not saved again");
+
+    assert.equal(await save(workspace, "task-race", [], [question.id]), true);
+    assert.equal(await save(workspace, "task-race", [question]), false, "a stale poll cannot bring the answered item back");
+    assert.equal(findJob(workspace, "task-race")?.status, "running");
+
+    upsertJob(workspace, { id: "task-race", status: "completed" });
+    assert.equal(await save(workspace, "task-race", [], ["frm_other"]), false);
+    assert.equal(findJob(workspace, "task-race")?.status, "completed");
   });
-  const state = await import("../plugins/opencode/scripts/lib/state.mjs");
-  const { findJob } = await import("../plugins/opencode/scripts/lib/job-control.mjs");
-  const { saveInbox } = await import("../plugins/opencode/scripts/lib/inbox-state.mjs");
-  const workspace = data;
-  const question = formItem(colorForm());
-  state.upsertJob(workspace, { id: "task-race", type: "task", status: "running" });
-
-  assert.equal(saveInbox(workspace, "task-race", [question]), true);
-  assert.equal(findJob(workspace, "task-race").status, "waiting-input");
-  assert.equal(saveInbox(workspace, "task-race", [question]), false, "an unchanged inbox is not saved again");
-
-  assert.equal(saveInbox(workspace, "task-race", [], { answered: [question.id] }), true);
-  assert.equal(saveInbox(workspace, "task-race", [question]), false, "a stale poll cannot bring the answered item back");
-  assert.equal(findJob(workspace, "task-race").status, "running");
-
-  state.upsertJob(workspace, { id: "task-race", status: "completed" });
-  assert.equal(saveInbox(workspace, "task-race", [], { answered: ["frm_other"] }), false);
-  assert.equal(findJob(workspace, "task-race").status, "completed");
-});
+}
 
 test("the stop hook names every waiting job, also behind a running one", async (t) => {
-  const workspace = createTmpDir();
-  t.after(() => cleanupTmpDir(workspace));
-  const env = { ...process.env, OPENCODE_COMPANION_DATA: workspace };
-  const state = await import("../plugins/opencode/scripts/lib/state.mjs");
-  const previous = process.env.OPENCODE_COMPANION_DATA;
-  process.env.OPENCODE_COMPANION_DATA = workspace;
-  try {
-    state.upsertJob(workspace, { id: "task-run", type: "task", status: "running", sessionId: "claude-session" });
-    state.upsertJob(workspace, { id: "task-ask", type: "task", status: "waiting-input", sessionId: "claude-session", inbox: [permissionItem(shellPermission())] });
-  } finally {
-    if (previous === undefined) delete process.env.OPENCODE_COMPANION_DATA;
-    else process.env.OPENCODE_COMPANION_DATA = previous;
-  }
-  const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
-  const result = await runCommand(process.execPath, [script], {
-    cwd: workspace, env, input: JSON.stringify({ cwd: workspace, session_id: "claude-session" }),
-  });
+  const result = await stopHookWith(t, [
+    { id: "task-run", type: "task", status: "running", sessionId: "claude-session" },
+    { id: "task-ask", type: "task", status: "waiting-input", sessionId: "claude-session", inbox: [permissionItem(shellPermission())] },
+  ]);
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stderr, /task-ask is waiting for an answer\./);
   assert.match(result.stderr, /task-run is still running\./);

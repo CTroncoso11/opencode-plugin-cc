@@ -1,6 +1,6 @@
 // Output rendering for the OpenCode companion.
 
-import { WAITING_STATUS, isWaitingForInput, waitingInputLines } from "../../scripts/lib/inbox.mjs";
+import { WAITING_STATUS, isWaitingForInput, waitingInputLines } from "./inbox.ts";
 import type { ReportJob, ReportSection, ResultData, SectionText } from "../core/domain/report.ts";
 import type { StatusSnapshot } from "../core/domain/job.ts";
 import { jobTitle, statusLabel } from "./jobs.ts";

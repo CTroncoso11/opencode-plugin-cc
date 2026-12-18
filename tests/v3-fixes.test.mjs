@@ -30,9 +30,17 @@ function useData(t) {
   return workspace;
 }
 
+/**
+ * Import every pack of a folder: the JavaScript files in scripts/lib and the
+ * migrated TypeScript files in src/lib with the same folder name.
+ * @param {string} dir
+ */
 async function importAll(dir) {
-  for (const name of fs.readdirSync(dir).filter((file) => file.endsWith(".mjs")).sort()) {
-    await import(new URL(`file:///${path.join(dir, name).replace(/\\/g, "/")}`).href);
+  const migrated = path.resolve("plugins/opencode/src/lib", path.basename(dir));
+  const files = (folder, extension) =>
+    fs.existsSync(folder) ? fs.readdirSync(folder).filter((file) => file.endsWith(extension)).sort().map((file) => path.join(folder, file)) : [];
+  for (const file of [...files(dir, ".mjs"), ...files(migrated, ".ts")]) {
+    await import(new URL(`file:///${file.replace(/\\/g, "/")}`).href);
   }
 }
 

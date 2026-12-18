@@ -45,7 +45,7 @@ export interface SessionInput {
 const ProviderList = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) });
 const decodeBackgroundJobs = Schema.decodeUnknownOption(Schema.Array(BackgroundJob));
 
-const toOpenCodeError = (cause: unknown) => new OpenCodeError({ message: errorText(cause), cause });
+export const toOpenCodeError = (cause: unknown) => new OpenCodeError({ message: errorText(cause), cause });
 
 const request = <A>(run: (signal: AbortSignal) => Promise<A>) => Effect.tryPromise({ try: run, catch: toOpenCodeError });
 

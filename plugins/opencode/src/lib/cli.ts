@@ -1,6 +1,6 @@
 // Plumbing shared by the companion subcommands.
 
-import { WAITING_STATUS } from "../../scripts/lib/inbox.mjs";
+import { WAITING_STATUS } from "./inbox.ts";
 import { formatJobReport } from "../../scripts/lib/report-summary.mjs";
 import { commandSchema, parseArgs, workspaceOption, type OptionSchema, type ParsedOptions } from "./args.ts";
 import { commandName, setCommandName } from "./command-name.ts";

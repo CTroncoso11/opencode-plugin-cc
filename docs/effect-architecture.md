@@ -3,7 +3,7 @@
 The companion moves from plain JavaScript to TypeScript and
 [Effect](https://effect.website) 4.1.0, the version `@opencode/client` already
 depends on. This document is the target design and the plan to get there. The
-`setup`, `status` and the task path (`task`, `task-worker`,
+`setup`, `status`, `answer` and the task path (`task`, `task-worker`,
 `task-resume-candidate`, `cancel`, the task runner and job cancel) already run
 on it (`plugins/opencode/src/core/`); the other subcommands are still JavaScript.
 
@@ -468,4 +468,4 @@ when its last caller is migrated:
 
 | Effect | Plain TypeScript |
 | --- | --- |
-| `locateJob` in `commands/status.ts` (on `StateStore`) | `locateJob` in `src/lib/job-control.ts` (used by `requireJob`) |
+| `locateJob` in `src/core/job-lookup.ts` (on `StateStore`) | `locateJob` in `src/lib/job-control.ts` (used by `requireJob`) |

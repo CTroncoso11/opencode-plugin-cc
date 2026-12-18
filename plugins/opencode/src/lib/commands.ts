@@ -44,7 +44,7 @@ export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | Co
   doctor: () => import("../../scripts/commands/doctor.mjs"),
   config: () => import("../../scripts/commands/config.mjs"),
   // v3 commands (alphabetical)
-  answer: () => import("../../scripts/commands/answer.mjs"),
+  answer: () => core("answer"),
   apply: () => import("../../scripts/commands/apply.mjs"),
   approve: () => import("../../scripts/commands/approve.mjs"),
   "best-of": () => import("../../scripts/commands/best-of.mjs"),

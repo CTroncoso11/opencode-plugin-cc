@@ -3,10 +3,12 @@
 import { Duration, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
+import type { InboxItem } from "../../plugins/opencode/src/core/domain/inbox.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CommandFailedError, OpenCodeError, UsageError } from "../../plugins/opencode/src/core/errors.ts";
 import { AuditLog } from "../../plugins/opencode/src/core/services/AuditLog.ts";
 import { CompanionConfig } from "../../plugins/opencode/src/core/services/CompanionConfig.ts";
+import { Inbox } from "../../plugins/opencode/src/core/services/Inbox.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
 import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts";
 import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
@@ -14,6 +16,7 @@ import { Process, type CommandResult } from "../../plugins/opencode/src/core/ser
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
+import type { InboxReply } from "../../plugins/opencode/src/lib/inbox.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
 import type { JobData, StateData } from "../../plugins/opencode/src/lib/state.ts";
 
@@ -40,6 +43,8 @@ export interface World {
   readonly alivePids?: ReadonlyArray<number>;
   /** The client OpenCode.client returns; without one it fails. */
   readonly client?: ConnectedClient;
+  /** What every session waits on (Inbox.pending); without it Inbox.pending fails. */
+  readonly inbox?: ReadonlyArray<InboxItem>;
 }
 
 export interface Recorder {
@@ -53,15 +58,19 @@ export interface Recorder {
   readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
   readonly killed: number[];
   readonly audited: string[];
+  readonly inboxReads: Array<{ readonly directory: string; readonly sessionId: string }>;
+  readonly inboxReplies: Array<{ readonly sessionId: string; readonly itemId: string; readonly reply: InboxReply }>;
+  readonly inboxSaves: Array<{ readonly workspace: string; readonly jobId: string; readonly items: ReadonlyArray<InboxItem>; readonly answered: ReadonlyArray<string> }>;
 }
 
-export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
+export type TestServices = AuditLog | CompanionConfig | Git | Inbox | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
 
 const notInTests = (what: string) => Effect.die(`${what} is not available in unit tests`);
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
     healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], audited: [],
+    inboxReads: [], inboxReplies: [], inboxSaves: [],
   };
   const stateOf = (workspace: string): WorkspaceState => ({
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
@@ -88,6 +97,21 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       changes: () => Effect.succeed(Option.none()),
     }),
     Layer.succeed(CompanionConfig, { claudeSessionId: world.claudeSessionId, setupRetry: SETUP_RETRY }),
+    Layer.succeed(Inbox, {
+      pending: (directory, sessionId) => Effect.suspend(() => {
+        recorder.inboxReads.push({ directory, sessionId });
+        const items = world.inbox;
+        if (!items) return Effect.fail(new OpenCodeError({ message: "no OpenCode inbox in unit tests" }));
+        return Effect.succeed({
+          items,
+          send: (itemId: string, reply: InboxReply) => Effect.sync(() => void recorder.inboxReplies.push({ sessionId, itemId, reply })),
+        });
+      }),
+      save: (workspace, jobId, items, answered = []) => Effect.sync(() => {
+        recorder.inboxSaves.push({ workspace, jobId, items, answered });
+        return true;
+      }),
+    }),
     Layer.succeed(JobHealer, {
       heal: (workspace, jobIds) => Effect.sync(() => void recorder.healed.push({ workspace, jobIds })),
     }),
