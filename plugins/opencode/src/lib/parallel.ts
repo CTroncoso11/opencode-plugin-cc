@@ -47,9 +47,11 @@ const rejectIsolate: OptionValidator = (options) => {
 /**
  * A parent command's schema: its own options plus every task option (also
  * those other modules added with extendOptions), so task flags such as
- * --model, --agent, --verify or --max-cost reach each child.
+ * --model, --agent, --verify or --max-cost reach each child. The task
+ * validators see the positional words after `leadingWords` (such as the
+ * action word of queue), the way the task text is read.
  */
-export function withTaskOptions(taskSchema: OptionSchema, own: OptionSchema): FullOptionSchema {
+export function withTaskOptions(taskSchema: OptionSchema, own: OptionSchema, leadingWords = 0): FullOptionSchema {
   const task = commandSchema("task", taskSchema);
   const merge = (key: OptionListKey): string[] =>
     [...new Set([...task[key].filter((name) => !TASK_OPTIONS_NOT_ACCEPTED.has(name)), ...(own[key] ?? [])])];
@@ -58,7 +60,11 @@ export function withTaskOptions(taskSchema: OptionSchema, own: OptionSchema): Fu
     booleanOptions: merge("booleanOptions"),
     listOptions: merge("listOptions"),
     optionalValueOptions: merge("optionalValueOptions"),
-    validators: [...task.validators, rejectIsolate, ...(own.validators ?? [])],
+    validators: [
+      ...task.validators.map((validate): OptionValidator => (options, positional, workspace) => validate(options, positional.slice(leadingWords), workspace)),
+      rejectIsolate,
+      ...(own.validators ?? []),
+    ],
   };
 }
 

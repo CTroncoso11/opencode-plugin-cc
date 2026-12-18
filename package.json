@@ -20,11 +20,13 @@
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.mjs tests/*.test.ts tests/core/*.test.ts",
     "pretest:bun": "npm run build",
     "test:bun": "bun test --timeout 60000 --parallel=4 tests/",
+    "test:live": "node scripts/live-e2e.mjs",
     "bench": "npm run build && node scripts/bench-startup.mjs",
     "version:sync": "node scripts/version.mjs",
     "version:check": "node scripts/version.mjs --check",
     "release:dry-run": "node scripts/release-dry-run.mjs",
-    "check": "npm run version:check && npm run typecheck && npm run lint && npm test"
+    "check": "npm run version:check && npm run typecheck && npm run lint && npm test",
+    "coverage": "node --experimental-strip-types --disable-warning=ExperimentalWarning --experimental-test-coverage --test-coverage-include=\"plugins/opencode/src/**\" --test tests/*.test.mjs tests/*.test.ts tests/core/*.test.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
