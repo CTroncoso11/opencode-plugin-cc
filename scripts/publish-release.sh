@@ -44,6 +44,8 @@ if git fetch -q --no-tags --depth=1 "$remote" "refs/heads/$branch" 2>/dev/null; 
 fi
 
 git add --all --force .
+# Source maps ship as a separate release asset, never on the branch.
+git ls-files -z -- '*.map' | xargs -0 -r git rm -q --cached --
 git ls-files -z -- '*.sh' | xargs -0 -r git update-index --chmod=+x --
 tree_id=$(git write-tree)
 

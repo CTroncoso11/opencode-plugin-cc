@@ -9,7 +9,8 @@
 //
 // <out>/tree/                                 contents of the `release` branch (a marketplace)
 // <out>/opencode-plugin-cc-v<version>.zip     the same tree, zipped
-// <out>/SHA256SUMS                            checksum of the zip
+// <out>/opencode-plugin-cc-v<version>-sourcemaps.zip  the dist/ source maps, a separate asset
+// <out>/SHA256SUMS                            checksums of both zips
 // <out>/unzipped/                             the zip, extracted; the smoke tests run here
 // <out>/remote.git, <out>/clone/              publish rehearsal and a clone of its tag
 
@@ -47,6 +48,12 @@ console.log(JSON.stringify({ jobs: jobs.length, missing, args: process.argv.slic
 const MCP_LAUNCHER = "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh";
 /** The tools the plugin's MCP server lists. */
 const MCP_TOOLS = ["task", "wait", "status", "result", "cancel", "apply", "discard", "review", "cost"];
+/** Source maps stay out of the release tree and zip; they ship as their own asset. */
+const isSourceMap = (/** @type {string} */ file) => file.endsWith(".map");
+const SOURCE_MAP_COMMENT = /^\/\/# sourceMappingURL=.*\r?\n?/gm;
+/** A bundle without its `//# sourceMappingURL=` comment: the maps are not in the release, so debuggers must not look for them. */
+const withoutMapComment = (/** @type {string} */ file, /** @type {Buffer} */ data) =>
+  /\.m?js$/.test(file) ? Buffer.from(data.toString("utf8").replace(SOURCE_MAP_COMMENT, "")) : data;
 const OUT_MARKER = ".opencode-release-dry-run";
 const BUILTINS = new Set(builtinModules);
 
@@ -97,7 +104,8 @@ function shipped(file) {
 }
 
 /**
- * Tracked files as the index holds them (line endings as committed), plus the bundles in dist/.
+ * Tracked files as the index holds them (line endings as committed), plus the
+ * bundles in dist/ without their source maps.
  * @returns {ZipEntry[]}
  */
 function releaseEntries() {
@@ -126,11 +134,22 @@ function releaseEntries() {
 
   const dist = path.join(ROOT, PLUGIN_PREFIX, "dist");
   if (!fs.existsSync(dist)) throw new Error(`${dist} is missing. Run "npm run build" first.`);
-  for (const name of listFiles(dist)) {
-    entries.push({ name: `${PLUGIN_PREFIX}dist/${name}`, mode: 0o644, data: fs.readFileSync(path.join(dist, name)) });
+  for (const name of listFiles(dist).filter((file) => !isSourceMap(file))) {
+    entries.push({ name: `${PLUGIN_PREFIX}dist/${name}`, mode: 0o644, data: withoutMapComment(name, fs.readFileSync(path.join(dist, name))) });
   }
   entries.push({ name: ".gitattributes", mode: 0o644, data: Buffer.from("* -text\n") });
   return entries.sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+
+/**
+ * The source maps of dist/, for the separate sourcemaps asset.
+ * @returns {ZipEntry[]}
+ */
+function sourceMapEntries() {
+  const dist = path.join(ROOT, PLUGIN_PREFIX, "dist");
+  return listFiles(dist)
+    .filter(isSourceMap)
+    .map((name) => ({ name: `${PLUGIN_PREFIX}dist/${name}`, mode: 0o644, data: fs.readFileSync(path.join(dist, name)) }));
 }
 
 /**
@@ -330,7 +349,8 @@ function validateTree(dir, version) {
     if (fs.existsSync(path.join(pluginDir, "dist"))) {
       for (const name of CODE_MODE_FILES) if (!fs.existsSync(path.join(pluginDir, "dist", name))) errors.push(`${label}: dist/${name} is missing.`);
       validateBundles(pluginDir, errors);
-      for (const name of unlicensedPackages(path.join(pluginDir, "dist"))) errors.push(`${label}: dist/${LICENSES_FILE} does not cover the bundled package ${name}.`);
+      const maps = listFiles(path.join(pluginDir, "dist")).filter(isSourceMap);
+      if (maps.length > 0) errors.push(`${label}: dist/ ships source maps (${maps.join(", ")}); they belong in the sourcemaps asset.`);
     } else errors.push(`${label}: dist/ is missing.`);
   }
   return [...new Set(errors)];
@@ -514,6 +534,9 @@ async function main() {
   fs.writeFileSync(path.join(out, OUT_MARKER), "");
 
   console.log(`Release ${version} from ${sourceSha} into ${out}`);
+  const unlicensed = unlicensedPackages(path.join(ROOT, PLUGIN_PREFIX, "dist"));
+  if (unlicensed.length > 0) throw new Error(`dist/${LICENSES_FILE} does not cover the bundled packages ${unlicensed.join(", ")}.`);
+  console.log("  ok  licenses: every package the source maps name is covered");
   const entries = releaseEntries();
   const tree = path.join(out, "tree");
   writeTree(tree, entries);
@@ -524,7 +547,14 @@ async function main() {
   const zip = createZip(entries);
   fs.writeFileSync(path.join(out, zipName), zip);
   const sha256 = crypto.createHash("sha256").update(zip).digest("hex");
-  fs.writeFileSync(path.join(out, "SHA256SUMS"), `${sha256}  ${zipName}\n`);
+  const mapsZipName = `opencode-plugin-cc-v${version}-sourcemaps.zip`;
+  const maps = sourceMapEntries();
+  if (maps.length === 0) throw new Error("dist/ has no source maps. Run \"npm run build\" first.");
+  const mapsZip = createZip(maps);
+  fs.writeFileSync(path.join(out, mapsZipName), mapsZip);
+  const mapsSha256 = crypto.createHash("sha256").update(mapsZip).digest("hex");
+  fs.writeFileSync(path.join(out, "SHA256SUMS"), `${sha256}  ${zipName}\n${mapsSha256}  ${mapsZipName}\n`);
+  console.log(`  ok  ${mapsZipName}: ${maps.length} source maps (${(mapsZip.length / 1024).toFixed(1)} KiB)`);
   const unzipped = path.join(out, "unzipped");
   writeTree(unzipped, readZip(zip));
   assertSameFiles("The extracted zip", unzipped, entries);
@@ -555,6 +585,7 @@ CI would publish:
   tag     ${tag}  on that commit
   release source-v${version} (created by release-please), with assets:
           ${zipName}  sha256 ${sha256}
+          ${mapsZipName}  sha256 ${mapsSha256}
           SHA256SUMS
 Users install it with:
   /plugin marketplace add CTroncoso11/opencode-plugin-cc#${RELEASE_BRANCH}     (latest release)

@@ -167,3 +167,33 @@ test("Dependabot keeps the pinned actions and the npm dependencies up to date", 
   assert.match(dependabot, /package-ecosystem: npm/);
   assert.match(dependabot, /dependency-name: typescript/);
 });
+
+test("a macOS check failure does not fail CI: GitHub often has no free macOS runner", () => {
+  const check = jobs(readFile(".github/workflows/ci.yml").split(/^jobs:\n/m)[1] ?? "").find((job) => job.startsWith("check:")) ?? "";
+  assert.match(check, /^    continue-on-error: \$\{\{ matrix\.os == 'macos-latest' \}\}$/m);
+});
+
+test("source maps ship as their own release asset, never in the release zip or on the release branch", () => {
+  const release = readFile(".github/workflows/release.yml");
+  assert.match(release, /gh release upload "\$TAG" "\$OUT\/opencode-plugin-cc-v\$VERSION\.zip" "\$OUT\/opencode-plugin-cc-v\$VERSION-sourcemaps\.zip" "\$OUT\/SHA256SUMS"/);
+  assert.match(release, /unzip -tq "\$OUT\/opencode-plugin-cc-v\$VERSION-sourcemaps\.zip"/);
+  const dryRun = readFile("scripts/release-dry-run.mjs");
+  assert.ok(dryRun.indexOf("unlicensedPackages(path.join(ROOT") < dryRun.indexOf("const entries = releaseEntries()"), "the license check reads the maps before they are stripped");
+  assert.match(dryRun, /listFiles\(dist\)\.filter\(\(file\) => !isSourceMap\(file\)\)/);
+});
+
+test("publish-release.sh leaves source maps off the release branch", async (t) => {
+  const root = createTmpDir("opencode-publish");
+  t.after(() => cleanupTmpDir(root));
+  const tree = path.join(root, "tree");
+  fs.mkdirSync(path.join(tree, "dist"), { recursive: true });
+  fs.writeFileSync(path.join(tree, "dist", "a.mjs"), "export {};\n//# sourceMappingURL=a.mjs.map\n");
+  fs.writeFileSync(path.join(tree, "dist", "a.mjs.map"), "{}");
+  const remote = path.join(root, "remote.git");
+  assert.equal((await runCommand("git", ["init", "-q", "--bare", remote])).exitCode, 0);
+  const posixPath = (file) => file.split(path.sep).join("/");
+  const published = await runCommand("sh", ["scripts/publish-release.sh", posixPath(tree), "9.9.9", "abc", posixPath(remote)]);
+  assert.equal(published.exitCode, 0, published.stderr);
+  const files = await runCommand("git", ["--git-dir", remote, "ls-tree", "-r", "--name-only", "release"]);
+  assert.deepEqual(files.stdout.trim().split("\n"), ["dist/a.mjs"]);
+});

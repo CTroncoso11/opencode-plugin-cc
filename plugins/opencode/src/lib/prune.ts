@@ -29,6 +29,12 @@ export interface PruneReport {
   readonly freedBytes: number;
   readonly keptJobs: number;
   readonly dryRun: boolean;
+  /** Audit lines older than the audit retention (`prune` only). */
+  readonly auditRemoved?: number;
+  /** Job worktree folders no job owns, left by a killed process (`prune` only). */
+  readonly orphanWorktrees?: ReadonlyArray<string>;
+  /** Lock files of dead holders (`prune` only). */
+  readonly staleLocks?: number;
 }
 
 const timeOf = (value: unknown): number => (typeof value === "string" || typeof value === "number" ? new Date(value).getTime() || 0 : 0);

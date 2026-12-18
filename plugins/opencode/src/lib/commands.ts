@@ -12,8 +12,8 @@ export const COMMANDS: ReadonlyArray<CoreCommand> = [
   "setup", "review", "task", "task-worker", "task-resume-candidate", "status", "result", "wait-and-result", "cancel",
   "heal", "doctor", "config",
   // v3 commands (alphabetical)
-  "answer", "apply", "approve", "best-of", "cost", "costs", "discard", "fanout", "followup", "history", "models", "prune",
-  "queue", "route", "run", "statusline", "sync-rules", "undo", "verify-related",
+  "answer", "apply", "approve", "best-of", "cost", "costs", "daemon", "discard", "fanout", "followup", "history", "models",
+  "pool", "prune", "queue", "route", "run", "statusline", "sync-rules", "undo", "verify-related",
 ];
 
 export const isCommand = (name: string | undefined): name is CoreCommand => COMMANDS.some((command) => command === name);
@@ -25,7 +25,11 @@ export const isCommand = (name: string | undefined): name is CoreCommand => COMM
  * compiling Effect in every process.
  */
 export async function runCommand(name: CoreCommand, argv: ReadonlyArray<string>): Promise<ExitCode> {
-  module.enableCompileCache?.();
-  const { runCoreCommand } = await import("../core/main.ts");
-  return runCoreCommand(name, argv);
+  const cold = async (): Promise<ExitCode> => {
+    module.enableCompileCache?.();
+    const { runCoreCommand } = await import("../core/main.ts");
+    return runCoreCommand(name, argv);
+  };
+  if (process.env["OPENCODE_COMPANION_WARM"] === "1") return (await import("./warm-client.ts")).warmOrCold(name, argv, cold);
+  return cold();
 }

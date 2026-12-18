@@ -2,6 +2,7 @@ import { Clock, Context, Effect, Layer } from "effect";
 import { loadExtensions } from "../../lib/extensions.ts";
 import { hasState, planPrune, removeJobFiles, type PrunePlan, type PruneReport, type Retention } from "../../lib/prune.ts";
 import { loadState } from "../../lib/state.ts";
+import { pruneResources, resourceFields } from "../resources.ts";
 import { commandFailed, stateError, type CommandFailedError, type LockTimeoutError, type StateError } from "../errors.ts";
 import { StateStore, StateStoreWithLock } from "./StateStore.ts";
 
@@ -42,7 +43,8 @@ const JobPrunerOnStore = Layer.effect(JobPruner, Effect.gen(function* () {
         yield* Effect.tryPromise({ try: loadExtensions, catch: commandFailed });
         const now = yield* Clock.currentTimeMillis;
         const planned = yield* plan(workspace, retention, dryRun, now);
-        return yield* Effect.try({ try: () => removeJobFiles(workspace, planned, { dryRun, now }), catch: stateError });
+        const report = yield* Effect.try({ try: () => removeJobFiles(workspace, planned, { dryRun, now }), catch: stateError });
+        return { ...report, ...resourceFields(yield* pruneResources(workspace, { days: retention.days ?? 0, dryRun, now })) };
       }),
     sweepSnapshots: (workspace) =>
       Effect.tryPromise(async () => {

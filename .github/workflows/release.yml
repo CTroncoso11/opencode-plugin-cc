@@ -70,6 +70,7 @@ jobs:
       - name: Test the zip with an independent extractor
         run: |
           unzip -tq "$OUT/opencode-plugin-cc-v$VERSION.zip"
+          unzip -tq "$OUT/opencode-plugin-cc-v$VERSION-sourcemaps.zip"
           (cd "$OUT" && sha256sum -c SHA256SUMS)
       - name: Publish the release branch and the opencode--v tag
         env:
@@ -77,9 +78,9 @@ jobs:
         run: |
           sh scripts/publish-release.sh "$OUT/tree" "$VERSION" "$(git rev-parse HEAD)" \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-      - name: Attach the zip and checksums, then make the release public
+      - name: Attach the zips and checksums, then make the release public
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$TAG" "$OUT/opencode-plugin-cc-v$VERSION.zip" "$OUT/SHA256SUMS" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$OUT/opencode-plugin-cc-v$VERSION.zip" "$OUT/opencode-plugin-cc-v$VERSION-sourcemaps.zip" "$OUT/SHA256SUMS" --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$TAG" --title "v$VERSION" --draft=false --latest --repo "$GITHUB_REPOSITORY"

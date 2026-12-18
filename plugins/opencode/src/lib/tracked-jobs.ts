@@ -11,9 +11,10 @@ import { sessionMessages } from "./usage.ts";
 import type { JobFinishedListener } from "../core/domain/hooks.ts";
 import { getClaudeSessionId } from "./claude-session.ts";
 import { messageOf } from "./errors.ts";
-import { appendLine, ensureDir, writeJson } from "./fs.ts";
+import { ensureDir, writeJson } from "./fs.ts";
 import { findJob, type StoredJob } from "./job-control.ts";
 import { jobLabels } from "./job-labels.ts";
+import { appendLogLine } from "./log-rotation.ts";
 import { isRecord, type JsonRecord } from "./json.ts";
 import { formatModel, type CompanionClient, type SessionMessage } from "./opencode-server.ts";
 import {
@@ -75,7 +76,7 @@ export interface JobLog {
 export function jobLog(workspace: string, jobId: string): JobLog {
   const logFile = jobLogPath(workspace, jobId);
   ensureDir(path.dirname(logFile));
-  const log = (message: string): void => appendLine(logFile, `[${new Date().toISOString()}] ${message}`);
+  const log = (message: string): void => appendLogLine(logFile, `[${new Date().toISOString()}] ${message}`);
   return {
     log,
     report: (phase, message) => {

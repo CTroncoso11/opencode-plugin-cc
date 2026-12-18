@@ -1,10 +1,10 @@
 // Keeps a job's saved inbox and waiting-input status in step with its
 // OpenCode session.
 
-import { appendLine } from "./fs.ts";
 import { readPendingInput, WAITING_STATUS, type InboxItem } from "./inbox.ts";
 import { findJob, isActiveJob } from "./job-control.ts";
 import { isStringArray } from "./json.ts";
+import { appendLogLine } from "./log-rotation.ts";
 import { connect } from "./opencode-server.ts";
 import { jobLogPath, updateState, type StateData } from "./state.ts";
 
@@ -95,7 +95,7 @@ export function saveInbox(workspace: string, jobId: string, items: ReadonlyArray
     message = applyInboxChange(state, jobId, items, answered, now)?.message;
   });
   if (!message) return false;
-  appendLine(jobLogPath(workspace, jobId), inboxLogLine(now, message));
+  appendLogLine(jobLogPath(workspace, jobId), inboxLogLine(now, message));
   return true;
 }
 
