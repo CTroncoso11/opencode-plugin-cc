@@ -11,22 +11,26 @@ at runtime.
 | Path | Contents |
 | --- | --- |
 | `plugins/opencode/src/` | TypeScript sources (strict, no `any`) |
-| `plugins/opencode/src/core/` | The Effect core and the subcommands ported to it (`setup`, `status`) |
-| `plugins/opencode/scripts/` | JavaScript sources not migrated yet, and the launcher `run.sh` |
+| `plugins/opencode/src/lib/` | Migrated modules in plain TypeScript (no Effect at run time), shared by the JavaScript and the Effect core |
+| `plugins/opencode/src/core/` | The Effect core: domain types, services, and the subcommands ported to it (`setup`, `status`) |
+| `plugins/opencode/scripts/` | JavaScript sources not migrated yet, re-export shims of migrated modules, and the launcher `run.sh` |
 | `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point, `chunks/` with code they share or load lazily, and `THIRD_PARTY_LICENSES.txt`. Not committed. |
 | `scripts/build.ts` | Bundles the entry points with `Bun.build` |
 | `scripts/third-party.mjs`, `scripts/licenses/` | Lists the packages in the source maps and writes their licenses; `licenses/` holds the texts of packages that publish none |
 | `scripts/bench-startup.mjs` | Cold-start benchmark, optionally against the build of another commit |
 | `scripts/version.mjs`, `scripts/release-dry-run.mjs`, `scripts/publish-release.sh`, `scripts/zip.mjs` | Release tooling, see [release.md](release.md) |
+| `tests/*.test.ts` | Tests of the migrated modules (TypeScript, node:test and bun test); `tests/support.ts` has typed helpers, `tests/v2-fixture.d.mts` types the fake OpenCode server |
 | `tests/core/` | Unit tests of the Effect core (TypeScript, node:test and bun test) |
 | `tsconfig.json` | Type checking of the plugin (Node types only) |
 | `scripts/tsconfig.json` | Type checking of the build tooling (Bun types) |
 | `eslint.config.mjs` | Lint rules that forbid `any` |
 
-The entry points are `opencode-companion`, `stop-review-gate-hook` and
-`session-lifecycle-hook`. `scripts/build.ts` takes `src/<name>.ts` when it exists,
-else `scripts/<name>.mjs`, so an entry point moves to TypeScript without a
-change to the build.
+The entry points are `opencode-companion`, `stop-review-gate-hook`,
+`session-lifecycle-hook`, `cross-review-hook` and `lib/orphan-launcher` (the
+helper that starts detached background workers). `scripts/build.ts` takes
+`src/<name>.ts` when it exists, else `scripts/<name>.mjs`, so an entry point
+moves to TypeScript without a change to the build. The build also sets
+`__OPENCODE_CLIENT_VERSION__` to the bundled `@opencode/client` version.
 
 The build splits code (`splitting: true`): what a dynamic `import()` loads goes
 into `dist/chunks/` and is read only when that code runs. The companion imports
@@ -58,8 +62,10 @@ npm run release:dry-run -- --out <dir>   # build, check and package a release lo
 ```
 
 `npm test` and `npm run test:bun` build first (`pretest` scripts), so the tests
-never run a stale bundle. `npm test` runs `tests/*.test.mjs` and the TypeScript
-tests in `tests/core/`; set `OPENCODE_LIVE_SMOKE_DIR` to a throwaway folder to
+never run a stale bundle. `npm test` runs `tests/*.test.mjs`, `tests/*.test.ts`
+and `tests/core/*.test.ts`. `npm run test:bun` runs the same files in 4 worker
+processes (`--parallel=4`, which isolates each file: the report-section and
+job-hook registries of one file do not leak into the next); set `OPENCODE_LIVE_SMOKE_DIR` to a throwaway folder to
 add the live smoke test against the local OpenCode service. The tests that start the companion CLI or the Stop hook
 as a process run the bundles in `dist/`; the unit tests import the sources.
 Set `OPENCODE_COMPANION_FROM_SOURCE=1` to point the process tests at the
@@ -78,9 +84,12 @@ OPENCODE_COMPANION_FROM_SOURCE=1 sh plugins/opencode/scripts/run.sh status    # 
 ```
 
 A checkout that has a `dist/` from an earlier build keeps running that build
-until you rebuild or delete `dist/`. Background task workers start the same file
-as the companion that started them (`import.meta.filename`), so a bundled
-companion starts a bundled worker.
+until you rebuild or delete `dist/`. Background task workers, and the orphan
+launcher that starts them, run the entry point the companion runs:
+`entryScript()` in `src/lib/plugin-paths.ts` picks `dist/<entry>.mjs` when the
+companion is bundled, else `scripts/<entry>.mjs` with the strip-types flags.
+Code that needs a plugin folder (`prompts/`) finds it with `pluginRoot()`, which
+works from `dist/`, `dist/chunks/` and `scripts/` alike.
 
 ## Is `dist/` committed?
 
@@ -110,16 +119,8 @@ SDK results. Clean files opt in with `// @ts-check` on their first line:
 
 | Checked (`// @ts-check`) | Not checked yet |
 | --- | --- |
-| `scripts/lib/errors.mjs` (re-exports `src/lib/errors.ts`) | `scripts/opencode-companion.mjs` |
-| `scripts/lib/fs.mjs` | `scripts/stop-review-gate-hook.mjs` |
-| `scripts/lib/file-lock.mjs` | `scripts/session-lifecycle-hook.mjs` |
-| `scripts/lib/process.mjs` | `scripts/lib/args.mjs` |
-| `scripts/lib/git.mjs` | `scripts/lib/auto-heal.mjs` |
-| `scripts/lib/workspace.mjs` | `scripts/lib/job-control.mjs` |
-| | `scripts/lib/opencode-server.mjs` |
-| | `scripts/lib/render.mjs` |
-| | `scripts/lib/state.mjs` |
-| | `scripts/lib/tracked-jobs.mjs` |
+| `scripts/lib/git.mjs` | the entry points in `scripts/*.mjs` |
+| the re-export shims of migrated modules: `args`, `cli`, `config`, `errors`, `file-lock`, `fs`, `hook-input`, `job-filters`, `opencode-server`, `process`, `render`, `state`, `workspace` | every other `scripts/lib/*.mjs`, `scripts/commands/*.mjs` and pack module |
 
 `scripts/tsconfig.json` checks the build tooling with `checkJs` on.
 
@@ -140,66 +141,50 @@ Fix lint errors by hand. Do not run ESLint with `--fix`.
 
 ## Start-up benchmark
 
-`node scripts/bench-startup.mjs [runs]` times a cold `status --json` and a cold
-Stop hook (review gate off), from source and from the bundle, alternating the two
-so both see the same machine load. Numbers are wall-clock milliseconds per process
-on the development machine (Windows 11, 30 runs each); "source" is the unbundled
-state before this change, "dist" the bundle.
+`node scripts/bench-startup.mjs [runs]` (or `npm run bench`, which builds first)
+times a cold `status --json`, `setup --json` and Stop hook (review gate off),
+from source and from the bundle, under Node and Bun, alternating the variants so
+all of them see the same machine load. Numbers are wall-clock milliseconds per
+process. `--baseline <ref>` adds the bundle of another commit as a third variant
+(the ref needs the top-level `scripts/` folder, so `feat/v3` itself cannot be a
+baseline).
+
+### Baseline: feat/v3-ts
+
+The reference for the migration groups. Every later change must keep the `dist`
+median of each command within 20 ms of these numbers (`npm run bench -- 15
+--baseline feat/v3-ts`). Windows 11, 15 runs each, measured on the commit that
+merged v3 with the TypeScript base (Effect `setup` and `status`, `src/lib`
+modules, all other subcommands JavaScript):
 
 | Runtime | Command | Source median | Dist median | Source min | Dist min |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Node 24.24.0 | status | 215 | 139 | 171 | 110 |
-| Node 24.24.0 | Stop hook | 164 | 113 | 156 | 109 |
-| Node 22.15.0 | status | 367 | 243 | 300 | 169 |
-| Node 22.15.0 | Stop hook | 414 | 250 | 237 | 131 |
-| Bun 1.4.3 | status | 105 | 100 | 102 | 97 |
-| Bun 1.4.3 | Stop hook | 104 | 98 | 98 | 95 |
+| Node 24.24.0 | status | 540 | 141 | 534 | 137 |
+| Node 24.24.0 | setup | 704 | 296 | 693 | 289 |
+| Node 24.24.0 | Stop hook | 544 | 131 | 528 | 127 |
+| Bun 1.4.3 | status | 258 | 118 | 253 | 115 |
+| Bun 1.4.3 | setup | 402 | 263 | 399 | 258 |
+| Bun 1.4.3 | Stop hook | 185 | 108 | 182 | 106 |
 
-`status` also runs `git` to find the workspace root, which is most of what is
-left. The gap grows once modules use Effect: loading unbundled `effect` costs
-about 400 ms per process, a tree-shaken bundle about 6 ms. The companion uses the
-promise client of `@opencode/client`, which does not load Effect. Effect code is
-in the lazily loaded chunk of `setup` and `status` only; the cost of that chunk,
-measured against the JavaScript version, is in
-[effect-architecture.md](effect-architecture.md#benchmark).
+`setup` includes `opencode --version` and a probe of the local service, so it
+moves with the machine; compare it against a baseline run on the same machine,
+not against this table. "Source" runs the unbundled files with
+`--experimental-strip-types`; it loads every imported module, `effect` and
+`@opencode/client` included, which is why it is several times slower than
+`dist`. Users run `dist`.
+
+The Effect code is in the lazily loaded chunks of `setup` and `status` only.
+Loading unbundled `effect` costs about 400 ms per process, a tree-shaken bundle
+about 6 ms. The companion uses the promise client of `@opencode/client`, which
+does not load Effect. The cost of the Effect chunk against the JavaScript
+version is in [effect-architecture.md](effect-architecture.md#benchmark).
 
 ## Migration plan
 
-### How to migrate one module
-
-1. Move `scripts/lib/<name>.mjs` to `src/lib/<name>.ts` and type it.
-2. Replace the old file with a re-export, so every importer, and every branch
-   that is still changing those importers, keeps working:
-
-   ```js
-   // @ts-check
-   export { a, b } from "../../src/lib/<name>.ts";
-   ```
-
-3. Import other migrated modules from `src/` directly, with the `.ts` extension.
-4. Run `npm run check`.
-5. Delete a re-export when nothing imports it any more.
-
-`src/lib/errors.ts` is the first migrated module and shows the pattern.
-
-### Order
-
-Leaves first, so each module only imports modules that are typed already:
-
-1. `errors` (done), then `fs`, `file-lock`, `process`, `git`, `workspace`
-   (already `// @ts-check`, so typing them is mechanical).
-2. `args`, `state`, `tracked-jobs`, `job-control`: define the job and state
-   types here. Parse `state.json`, job files and plugin config with Effect Schema
-   instead of trusting `JSON.parse`.
-3. `render`, `auto-heal`, `opencode-server`: use the `@opencode/client` types
-   for the V2 API instead of untyped results.
-4. The subcommand modules.
-5. The entry points last: `src/opencode-companion.ts`,
-   `src/stop-review-gate-hook.ts`, `src/session-lifecycle-hook.ts`. The build
-   picks them up by name. Keep `scripts/<entry>.mjs` as a one-line
-   `import "../src/<entry>.ts";` so the source fallback in `run.sh` still works.
-   The companion already passes `process.execArgv` to the background worker,
-   so a worker started from source gets `--experimental-strip-types` too.
+[migration-guide.md](migration-guide.md) has the per-module checklist, the
+shim rule, the test conversion rule, and what each group gets from the domain
+types and services. [effect-architecture.md](effect-architecture.md#migration-order)
+has the order.
 
 ### Rules
 

@@ -41,9 +41,13 @@ scripts/
     job-control.mjs          findJob, locateJob, enrichJob, toJobView, ...
     auto-heal.mjs            healJobs, addBreadcrumbs, autoHealJobs, ...
     state.mjs                loadState, updateState, upsertJob, JOB_FIELD_DEFAULTS, ...
-    report-sections/<pack>.mjs   pack report sections (loaded automatically)
-    job-hooks/<pack>.mjs         pack job hooks and option extensions (loaded automatically)
+    report-sections/<pack>.mjs   pack report sections (listed in EXTENSIONS)
+    job-hooks/<pack>.mjs         pack job hooks and option extensions (listed in EXTENSIONS)
 ```
+
+Many `lib/*.mjs` files are now one-line re-exports of TypeScript modules in
+`src/lib/`; import them as before. `setup` and `status` run in the Effect core
+(`src/core/commands/`). See [migration-guide.md](migration-guide.md).
 
 ### A subcommand
 
@@ -65,10 +69,11 @@ export async function run(argv) {
 ```
 
 Add one line to `scripts/commands/index.mjs`, in alphabetical order inside the
-`// v3 commands (alphabetical)` block:
+`// v3 commands (alphabetical)` block. The registry loads a module only when its
+subcommand runs:
 
 ```js
-  cost: await import("./cost.mjs"),
+  cost: () => import("./cost.mjs"),
 ```
 
 - `--cwd` / `--workspace` work on every subcommand; `commandContext` resolves
@@ -87,12 +92,14 @@ Add one line to `scripts/commands/index.mjs`, in alphabetical order inside the
 
 ### Extension folders
 
-Before a subcommand runs, the dispatcher imports every `.mjs` file in
-`lib/report-sections/` and then in `lib/job-hooks/`, in file-name order. A pack
+Before a JavaScript subcommand runs, the dispatcher imports the pack files
+listed in `EXTENSIONS` (`scripts/commands/index.mjs`): those in
+`lib/report-sections/` and then those in `lib/job-hooks/`, in file-name order.
+The bundle needs static imports, so a new pack file gets a line there;
+`tests/extensions.test.ts` checks the list against the folders. A pack
 registers its sections, hooks and extra flags there, so it does not edit the
-registry, the renderer or the task runner. Name the file after the pack, for
-example `lib/job-hooks/budget.mjs`. Do not import `commands/index.mjs` from these
-files.
+renderer or the task runner. Name the file after the pack, for example
+`lib/job-hooks/budget.mjs`. Do not import `commands/index.mjs` from these files.
 
 ### Flags on an existing subcommand
 
@@ -482,7 +489,7 @@ and the end of a run clear `inbox`.
 
 `status --json` (`toJobView`) has a fixed key list that a test checks. Adding a
 key there is a schema change: bump `STATUS_SCHEMA_VERSION` in
-`commands/status.mjs` and update `skills/opencode-result-handling/SKILL.md`.
+`src/core/domain/job.ts` and update `skills/opencode-result-handling/SKILL.md`.
 
 ## Names
 
