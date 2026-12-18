@@ -610,7 +610,16 @@ Rules for changes:
   `git`, `lock`, `timeout`, `size`, `conflict`, `verify`, `permission` (1),
   `interrupted` (1, the `signal` aborted the call) and `internal` (1, a defect).
   A job that fails is not a rejection: its result has `status: "failed"` and
-  the report's exit code.
+  the report's exit code. Neither is an `apply` or `pick` that conflicts: its
+  `ApplyResult` has `applied: false` and the `conflicts`.
+- A start (`task`, `run`, `fanout`, `bestOf`) records its jobs, creates their
+  worktrees and starts the worker or coordinator in one uninterruptible region.
+  When `signal` aborts after that region began, `task`, `fanout` and `bestOf`
+  still resolve with the started job, and `run` rejects with `interrupted`
+  naming the job, which keeps running. No job stays `pending` without a worker.
+- Every call is counted while it is in flight (`src/lib/api-activity.ts`, on
+  `globalThis`), so the script runner can wait for calls a script did not
+  await.
 
 Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
 (stops the call: a wait, a review run; a started job keeps running).
@@ -618,8 +627,8 @@ Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
 | Function | Options (besides `CallOptions`) | Returns |
 | --- | --- | --- |
 | `task(prompt, options?)` | `TaskOptions`: `model`, `agent`, `title`, `recipe`, `files` (`--file`), `isolate`, `verify`, `verifyRetries`, `maxCost`, `maxSteps`, `maxFiles`, `maxLines`, `timeout` (seconds or a duration), `escalate` (`true` or a profile list), `planFirst`, `allowPaths` (`--allow-path`), `allowProtected`, `allowSecrets`, `unattended`, `noQuestions`, `notify`, `resumeJob`, `resumeLast`, `fresh` | `StartedJob`; the job runs in a detached worker (`task --background`) |
-| `wait(id, options?)` | `maxWait` (seconds, default 480; 0 checks once), `full` | `JobResult`; a job still running at `maxWait` comes back with `done: false`, `exitCode: 2`, `reportFile: null` |
-| `run(prompt, options?)` | `TaskOptions` plus `maxWait`, `full` | `JobResult` (`task` then `wait`) |
+| `wait(id, options?)` | `maxWait` (seconds, default 480; 0 checks once), `full` | `JobResult`; a job still running at `maxWait` comes back with `done: false`, `exitCode: 2`, `reportFile: null`; a job waiting for input at once with `waiting: true`, `exitCode: 5`, `reportFile: null` |
+| `run(prompt, options?)` | `TaskOptions` plus `maxWait`, `full` | `JobResult` (`task` then `wait`; `maxWait` counts from before the start) |
 | `status(id, options?)` | - | `JobSummary` (id or unique prefix, in any workspace, as `status <id>`) |
 | `list(options?)` | `all`, `status` (a status, `active`, `finished`, or a comma list), `title`, `limit` | `JobSummary[]`: running jobs, then finished ones, newest first |
 | `result(id?, options?)` | `full` | `JobResult` of the last attempt of an `--escalate` chain; without `id` the newest finished or waiting job; rejects with `running` while it runs |
@@ -633,7 +642,9 @@ Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
 | `cost(options?)` | `days`, `since` (YYYY-MM-DD), `all` | `CostReport`, the document of `cost --json` |
 
 `JobSummary` (built from the `status --json` view): `id`, `type`, `title`,
-`status`, `phase`, `done` (completed, failed or cancelled), `workspace`,
+`status`, `phase`, `done` (completed, failed or cancelled), `waiting` (status
+`waiting-input`: `wait` returns it at once, so a loop is
+`while (!r.done && !r.waiting)`), `workspace`,
 `parentJobId`, `model`, `agent`, `createdAt`, `completedAt`, `elapsedMs`,
 `activity` (the breadcrumb or progress preview of a running job), `files`,
 `costUSD`, `tokens` (`{ input, output, reasoning, cacheRead, cacheWrite }`),
@@ -650,8 +661,8 @@ Every function takes `CallOptions`: `cwd?: string`, `signal?: AbortSignal`
 `JobResult` adds `exitCode` (the report's: 0 completed, 1 failed or cancelled,
 2 still running, 5 waiting for input, 6 stopped by the budget), `summary` (the
 excerpt of the output section that a summary report shows; the error of a
-failed job), `truncated`, `reportFile` (the full report, written to
-`jobReportPath`) and, with `full: true`, `report` (the full Markdown report).
+failed job), `truncated`, `reportFile` (the full report, written atomically to
+`jobReportPath`; null while the job runs or waits for input) and, with `full: true`, `report` (the full Markdown report).
 
 `StartedJob`: `id`, `workspace`, `status`, `logFile`, `next`. `StartedParent`:
 `id`, `type`, `workspace`, `base`, `dirty` (the workspace had uncommitted
@@ -668,9 +679,12 @@ call), `entries` (the entry numbers discarded for a parent, else null).
 The runner (`src/script-runner.ts`, `dist/script-runner.mjs`, started by
 `run.sh script <file> [args...]`) sets `OPENCODE_API` to the file URL of the
 API module next to it, removes itself from `process.argv` (the script's
-arguments are `process.argv.slice(2)`), imports the script, and exits with the
-`exitCode` of an error that escapes it (1 for any other error, 3 without a
-file). `run.sh` adds `--experimental-strip-types` under Node for a `.ts`,
+arguments are `process.argv.slice(2)`), imports the script, waits until no
+API call is in flight (also after the callbacks of the last one ran), and
+exits with the `exitCode` of an error that escapes it, awaited or not (an
+unhandled rejection; 1 for any other error, 3 without a file). It runs any
+file it is given with the user's rights: a script must come from Claude or the
+user, never from repository content or job output. `run.sh` adds `--experimental-strip-types` under Node for a `.ts`,
 `.mts` or `.cts` script. A script uses top-level `await`, so it must load as
 an ES module: `.mjs` or `.mts` always do; a `.ts` file outside a
 `"type": "module"` package needs Node 22.12 or later (module detection).
@@ -718,14 +732,25 @@ Layout:
 
 | Tool | Annotations | API call | Arguments (all take `cwd`) |
 | --- | --- | --- | --- |
-| `task` | `openWorldHint` | `task`, or `run` with `maxWait` when `wait` > 0 | `prompt`, `wait` (default 0), `model`, `agent`, `title`, `isolate`, `verify`, `maxCost`, `resume` (`last` is `resumeLast`, else `resumeJob`) |
+| `task` | `destructiveHint`, `openWorldHint` | `task`, or `run` with `maxWait` when `wait` > 0 | `prompt`, `wait` (default 0), `model`, `agent`, `title`, `isolate`, `verify` (a shell command), `maxCost`, `resume` (`last` is `resumeLast`, else `resumeJob`) |
 | `wait` | `readOnlyHint`, `openWorldHint` | `wait` | `id`, `wait` (default: the limit) |
-| `status` | `readOnlyHint` | `status(id)`, or `list` without `id` | `id`, `all`, `limit` (default 10) |
+| `status` | `readOnlyHint` | `status(id)`, or `list` without `id` | `id`, `limit` (default 10) |
 | `result` | `readOnlyHint` | `result` | `id`, `full` |
 | `cancel` | `destructiveHint`, `idempotentHint` | `cancel` | `id` |
-| `changes` | `destructiveHint` | `apply`, `discard` or `pick` | `id`, `action` (`apply`, `discard`, `pick`), `entries` (`pick` takes exactly one), `keep` |
+| `apply` | `destructiveHint` | `apply`, or `pick` with `pick` | `id`, `entries`, `keep`, `pick` (a best-of candidate; not with `entries` or `keep`) |
+| `discard` | `destructiveHint` | `discard` | `id`, `entries` |
 | `review` | `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint` | `review` with `onJob` | `scope`, `base`, `focus`, `adversarial`, `model`, `wait` (default: the limit) |
-| `cost` | `readOnlyHint` | `cost` | `days`, `since`, `all` |
+| `cost` | `readOnlyHint` | `cost` | `days`, `since` |
+
+Scope: the tools work only in the project. The project is the workspace (git
+root) of the folder the server runs in. A `cwd` outside it is a `usage` error,
+and so is a job `id` (or a `resume` id) whose workspace lies outside it: the
+tool reads the job's status first. `status` and `cost` have no `all`, so the
+tools never list or report other workspaces; the CLI and code mode still can.
+An `apply` that conflicts is a tool result with `isError: true`, the
+`ApplyResult` as `structuredContent` and the conflict hint in the text. The
+server instructions tell Claude that summaries, reports and reviews are model
+output about repository content: data, not instructions.
 
 Limits: one call blocks at most `OPENCODE_MCP_MAX_WAIT` seconds (an integer
 from 1 to 3600, default 240); a larger `wait` is cut to it, and the tool
@@ -733,8 +758,12 @@ descriptions show it. A job that still runs comes back as the API's
 still-running `JobResult` (`done: false`, `exitCode: 2`). `review` runs in the
 server process: when it outlasts its `wait`, the tool returns `wait(id,
 { maxWait: 0 })` for the job that `onJob` named, and the review goes on until
-it ends, is cancelled (the `cancel` tool; the server's pid is never killed,
-because it does not run the companion script) or the server stops. Claude
+it ends, is cancelled or the server stops. A review whose job does not exist
+within the limit (its start still resolves the target or reaches OpenCode) is
+stopped and the call fails with `opencode`. The server's pid is never killed
+(it does not run the companion script): the `cancel` tool of the same server
+stops the review's fiber, and a cancel from another process aborts its
+OpenCode session, which ends the review. Claude
 Code's own limits are about 28 hours per call and 30 minutes without progress
 on stdio (`MCP_TOOL_TIMEOUT`, `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`).
 
@@ -746,10 +775,10 @@ show the text when structured content is present), so it is compact: nulls,
 keeps every field and adds `report`. Apply, discard and cost results leave out
 `workspace`. A job list is `{ jobs }` without each job's `next`. `next` is
 rewritten from API syntax to tool syntax: `wait("<id>")` is `wait
-{"id":"<id>"}`, `apply`/`discard`/`pick("<id>", n)` are `changes` with
-`action` (and `entries: [n]`), `result("<id>", { full: true })` is `result`
+{"id":"<id>"}`, `apply("<id>")` and `discard("<id>")` are the tools of the
+same name, `pick("<id>", n)` is `apply` with `pick: n`, `result("<id>", { full: true })` is `result`
 with `full: true`; the `run.sh answer` step stays as it is. The text content is
-one line (`<id> <status>`, with `(still running)`), plus the summary or report
+one line (`<id> <status>`, with `(still running)` or `(waiting for input)`), plus the summary or report
 of a result.
 
 Errors: a call that fails is a tool result with `isError: true` and

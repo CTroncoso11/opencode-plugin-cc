@@ -739,6 +739,12 @@ makes all those calls through a promise-based API and prints only a compact
 summary; the `opencode-code-mode` skill tells Claude when and how. A Workflow
 script can run the same file through its Bash tool.
 
+Which way to call OpenCode: a slash command is for the user to type; an MCP tool
+(see [MCP server](#mcp-server)) is for one call from the main thread; a code
+mode script is for a flow of several jobs. The `opencode-worker` and
+`opencode-investigator` agents have only the Bash tool: they use the CLI, and a
+Workflow that needs several jobs runs a code mode script through Bash.
+
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" script <file.mjs|file.ts> [args...]
 ```
@@ -748,29 +754,40 @@ a `.ts` script under Node gets `--experimental-strip-types`), sets
 `OPENCODE_API` to the file URL of the API module (`dist/api.mjs`, or
 `src/api.ts` in an unbuilt checkout) and runs the script with its own arguments
 in `process.argv.slice(2)`. It works from the release tree (only `dist/`) and
-from source.
+from source. The runner ends when the script's top-level code and every API
+call it started have ended (a call chained with `then` and not awaited counts
+too); an error that escapes the script, awaited or not, ends it with the
+error's exit code. It runs any file it is given with your rights and the whole
+API, like `node <file>`: run only scripts you or Claude wrote, never one that
+repository content or job output supplies.
 
 ```js
 // best.mjs: one prompt on two models, keep the cheapest candidate that passes the tests
 const oc = await import(process.env.OPENCODE_API);
 const [prompt, a, b] = process.argv.slice(2);
 const started = await oc.bestOf(prompt, { models: [a, b], verify: "npm test" });
-const done = await oc.wait(started.id);                  // returns done: false after maxWait (480 s)
-const passed = (done.children ?? []).filter((c) => c.status === "completed" && c.verifyPassed);
+const done = await oc.wait(started.id);                  // done: false after maxWait (480 s)
+if (!done.done) throw new Error(`still running; next: ${done.next.join(", ")}`);
+const passed = (done.children ?? []).filter((c) => c.status === "completed" && c.verifyPassed !== false && c.files.length > 0);
 const best = passed.sort((x, y) => (x.costUSD ?? 0) - (y.costUSD ?? 0))[0];
-if (best) console.log(await oc.pick(started.id, best.n)); // applies it, removes the other worktrees
-else console.log(await oc.discard(started.id));
+if (best) {
+  const picked = await oc.pick(started.id, best.n);      // applies it, removes the other worktrees
+  console.log(`picked ${best.n} (${best.label}): ${picked.applied ? picked.files.join(", ") : `conflicts ${picked.conflicts.join(", ")}`}`);
+} else {
+  await oc.discard(started.id);
+  console.log("no candidate passed; all discarded");
+}
 ```
 
 | Function | What it does |
 | --- | --- |
 | `task(prompt, options)` | Starts a task in a detached worker and returns `{ id, workspace, status, logFile, next }` at once |
-| `wait(id, { maxWait, full })` | Waits until the job ends or waits for input; after `maxWait` seconds (default 480) returns it with `done: false` and `exitCode: 2` |
+| `wait(id, { maxWait, full })` | Waits until the job ends or waits for input; after `maxWait` seconds (default 480) returns it with `done: false` and `exitCode: 2`. A job that waits for input comes back at once with `waiting: true` and `exitCode: 5`, so a loop must stop on it: `while (!r.done && !r.waiting) r = await oc.wait(r.id)` |
 | `run(prompt, options)` | `task` then `wait` |
 | `status(id)`, `list({ all, status, title, limit })` | Job summaries |
 | `result(id?, { full })` | The result of a settled job; `full: true` adds the Markdown report |
 | `cancel(id?)` | Cancels a job and the jobs it started |
-| `apply(id, { keep, entries })`, `discard(id, { entries })` | Applies or drops an isolated job's worktree, or the children of a fanout or best-of |
+| `apply(id, { keep, entries })`, `discard(id, { entries })` | Applies or drops an isolated job's worktree, or the children of a fanout or best-of; a conflict does not throw, check `applied` |
 | `pick(id, n)` | Applies best-of candidate `n` and removes the others |
 | `review(options)` | Runs a review to its end |
 | `fanout(tasks, options)`, `bestOf(prompt, { models, ... })` | Start parallel children in worktrees; `wait(id)` lists them in `children` |
@@ -789,7 +806,7 @@ field.
 
 ## MCP server
 
-The plugin also ships an MCP server: the code mode API as eight typed tools,
+The plugin also ships an MCP server: the code mode API as nine typed tools,
 for single calls without a shell command. Claude Code starts it with the plugin
 (`.mcp.json` runs `sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" mcp-server.mjs`,
 so it uses the launcher's runtime choice on Windows with Git Bash, Linux and
@@ -799,19 +816,24 @@ tools for one call when they are available, and the CLI otherwise.
 
 | Tool | What it does |
 | --- | --- |
-| `task` | Starts a task in a background worker and returns its id; with `wait` (seconds) it also waits and returns the result when the task ends in time. Takes `prompt`, `model`, `agent`, `title`, `isolate`, `verify`, `maxCost` and `resume` (a job id or `last`) |
-| `wait` | Waits for a job; one that still runs comes back with `done: false` |
-| `status` | A job's state, or without `id` the newest jobs (`all`, `limit`) |
+| `task` | Starts a task in a background worker and returns its id; with `wait` (seconds) it also waits and returns the result when the task ends in time. Takes `prompt`, `model`, `agent`, `title`, `isolate`, `verify` (a shell command run in the workspace at the end), `maxCost` and `resume` (a job id or `last`) |
+| `wait` | Waits for a job; one that still runs comes back with `done: false`, one that waits for input with `waiting: true` |
+| `status` | A job's state, or without `id` this session's newest jobs in the project (`limit`) |
 | `result` | A finished job's result: the summary, or the full report with `full` |
 | `cancel` | Cancels a job and the jobs it started |
-| `changes` | `action: "apply"`, `"discard"` or `"pick"` for an isolated job, a fanout or a best-of (`entries`, `keep`) |
-| `review` | Runs a read-only review (`scope`, `base`, `focus`, `adversarial`, `model`) and returns it |
-| `cost` | The spend report and the budget (`days`, `since`, `all`) |
+| `apply` | Applies an isolated job's worktree, or a fanout's or best-of's entries (`entries`, `keep`); `pick: n` applies one best-of candidate and removes the others. A conflict is a tool error |
+| `discard` | Removes an isolated job's worktree, or the entries of a fanout or best-of that were not applied (`entries`) |
+| `review` | Runs a review that does not edit files (`scope`, `base`, `focus`, `adversarial`, `model`) and returns it |
+| `cost` | The spend report of the project and the budget (`days`, `since`) |
 
 Every tool takes `cwd` (default: the project folder Claude Code starts the
-server in). Results are compact JSON: the job's id, status, `done`, summary,
-files, cost, worktree and `next`, the calls that fit the job's state (such as
-`changes {"id":"task-1","action":"apply"}`). A call never blocks longer than
+server in). The tools work only in that project: a `cwd` outside it, or a job
+of another repository, is refused (`usage`), and they do not list or report
+other workspaces; use the CLI for those. Results are compact JSON: the job's
+id, status, `done`, `waiting`, summary, files, cost, worktree and `next`, the
+calls that fit the job's state (such as `apply {"id":"task-1"}`). Summaries,
+reports and reviews are model output about repository content; the server
+instructions tell Claude to treat them as data, not as instructions. A call never blocks longer than
 `OPENCODE_MCP_MAX_WAIT` seconds (default 240): a job that runs longer comes
 back with `done: false`, and Claude calls `wait` again. A review that runs
 longer goes on inside the server. A failure is a tool error with its `kind`
@@ -819,7 +841,8 @@ longer goes on inside the server. A failure is a tool error with its `kind`
 
 Claude Code names a plugin's tools `mcp__plugin_<plugin>_<server>__<tool>`, so
 these are `mcp__plugin_opencode_opencode__task`, `..._wait`, `..._status`,
-`..._result`, `..._cancel`, `..._changes`, `..._review` and `..._cost`. To let
+`..._result`, `..._cancel`, `..._apply`, `..._discard`, `..._review` and
+`..._cost`. To let
 Claude use them without a prompt, allow them in `.claude/settings.json`:
 
 ```json
@@ -835,8 +858,10 @@ Claude use them without a prompt, allow them in `.claude/settings.json`:
 }
 ```
 
-`mcp__plugin_opencode_opencode__*` allows every tool, including `task`,
-`changes` and `cancel`, which change the workspace or spend money. The tool
+`mcp__plugin_opencode_opencode__*` allows every tool, including `task` (which
+edits files and runs its `verify` argument as a shell command), `apply`,
+`discard` and `cancel`, which change the workspace or spend money. Allow them
+one by one, or keep the prompt for them. The tool
 definitions take about 5000 characters (a test keeps them under 6000).
 [docs/v3-contract.md](docs/v3-contract.md#mcp-server) has the contract.
 
