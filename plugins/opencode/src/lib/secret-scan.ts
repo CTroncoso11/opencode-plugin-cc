@@ -37,8 +37,14 @@ const RULES: ReadonlyArray<SecretRule> = [
   { kind: "SendGrid key", pattern: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}\b/g },
   { kind: "JSON Web Token", pattern: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g },
   {
+    kind: "Bearer token",
+    pattern: /\bBearer\s+([A-Za-z0-9._~+/-]{20,}=*)/g,
+    group: 1,
+    accept: (value) => /[A-Za-z]/.test(value) && /\d/.test(value) && new Set(value).size >= 8,
+  },
+  {
     kind: "password in URL",
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/([^\s:/@'"]+):([^\s@/'"]{4,})@(\[[^\]\s/]+\]|[^\s/'":]+)/gi,
+    pattern: /\b[a-z][a-z0-9+.-]*:\/\/([^\s:/@'"]*):([^\s@/'"]{4,})@(\[[^\]\s/]+\]|[^\s/'":]+)/gi,
     group: 2,
     accept: (value, match) => value !== match[1] && !LOCAL_HOST.test(match[3] ?? ""),
   },

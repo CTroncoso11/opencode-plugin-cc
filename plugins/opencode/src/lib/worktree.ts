@@ -121,6 +121,12 @@ function keepLineEnds(repo: string, files: ReadonlyArray<string>, before: Readon
   }
 }
 
+/** The files whose part of the patch holds CRLF text: git writes those as the patch has them. */
+function crlfFiles(patch: string, files: ReadonlyArray<string>): Set<string> {
+  const sections = patch.split(/^(?=diff --git )/m).filter((section) => section.includes("\r\n"));
+  return new Set(files.filter((file) => sections.some((section) => section.startsWith(`diff --git a/${file} `))));
+}
+
 /**
  * Apply a patch to the repository's working tree, or reverse it. Nothing is
  * written unless every file applies cleanly; the index is never touched.
@@ -134,8 +140,9 @@ export async function applyPatch(
   if (files.length === 0) return { applied: !checkOnly, files, conflicts: [] };
   const mode = reverse ? ["--reverse"] : [];
   const steps = [["apply", "--check", "--binary", ...mode, "-"], ...(checkOnly ? [] : [["apply", "--binary", ...mode, "-"]])];
-  const keepEol = !checkOnly && !patch.includes("\r\n");
-  const before = new Map(keepEol ? files.map((file) => [file, readBytes(path.join(repo, file))] as const) : []);
+  const crlf = crlfFiles(patch, files);
+  const lfFiles = checkOnly ? [] : files.filter((file) => !crlf.has(file));
+  const before = new Map(lfFiles.map((file) => [file, readBytes(path.join(repo, file))] as const));
   for (const args of steps) {
     const result = await runCommand("git", args, { cwd: repo, input: patch });
     if (result.exitCode !== 0) {
@@ -143,7 +150,7 @@ export async function applyPatch(
       return { applied: false, files, conflicts: conflicts.length > 0 ? conflicts : files };
     }
   }
-  if (keepEol) keepLineEnds(repo, files, before, eolSource);
+  keepLineEnds(repo, lfFiles, before, eolSource);
   return { applied: !checkOnly, files, conflicts: [] };
 }
 

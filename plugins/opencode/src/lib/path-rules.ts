@@ -31,7 +31,7 @@ export function permissionRules(value: unknown): PermissionRule[] {
 }
 
 export const DEFAULT_PROTECTED_PATHS: ReadonlyArray<string> = Object.freeze([
-  ".env*",
+  ".env*", ".npmrc", "*.pem", "*.key", "id_rsa*", "id_ed25519*",
   "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
   "deno.lock", "Cargo.lock", "Gemfile.lock", "composer.lock", "poetry.lock", "Pipfile.lock", "uv.lock",
   "go.sum", "pubspec.lock", "packages.lock.json", "flake.lock", "Podfile.lock", "mix.lock",
