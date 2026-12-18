@@ -42,7 +42,7 @@ export function useFixtureServer(t: TestContext, baseUrl: string): void {
     OPENCODE_SERVER_PASSWORD: "fixture",
     OPENCODE_SERVER_USERNAME: "opencode",
     OPENCODE_COMPLETION_POLL_MS: "10",
-    OPENCODE_PROMPT_TIMEOUT_MS: "5000",
+    OPENCODE_PROMPT_TIMEOUT_MS: "30000",
     OPENCODE_SETTLE_TIMEOUT_MS: "100",
   });
 }

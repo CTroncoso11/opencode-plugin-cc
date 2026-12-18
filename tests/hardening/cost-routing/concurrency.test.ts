@@ -15,14 +15,23 @@ import { dataDir, tmpWorkspace, useEnv, useFixtureServer } from "./fixtures/env.
 
 const WRITER = path.resolve(import.meta.dirname, "fixtures/writer.ts");
 
+const WRITER_TIMEOUT_MS = 60_000;
+
 function runWriter(data: string, workspace: string, name: string, lines: number): Promise<number | null> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", WRITER, workspace, name, String(lines)], {
       env: { ...process.env, OPENCODE_COMPANION_DATA: data },
       stdio: "ignore",
     });
-    child.on("error", reject);
-    child.on("close", resolve);
+    const guard = setTimeout(() => child.kill(), WRITER_TIMEOUT_MS);
+    child.on("error", (error) => {
+      clearTimeout(guard);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(guard);
+      resolve(code);
+    });
   });
 }
 

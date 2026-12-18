@@ -172,18 +172,31 @@ describe("serverSpend", () => {
   });
 
   it("runs at most the limit of requests at once, and starts the next as soon as one ends", async () => {
+    const pending: Array<() => void> = [];
     let inFlight = 0;
     let most = 0;
     const days = dayRanges(new Date(2026, 0, 1).getTime(), new Date(2026, 0, 31).getTime());
-    await Effect.runPromise(serverSpend(client({
-      sessionStats: async () => {
+    const run = Effect.runPromise(serverSpend(client({
+      sessionStats: () => new Promise((resolve) => {
         inFlight++;
         most = Math.max(most, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 2));
-        inFlight--;
-        return {};
-      },
+        pending.push(() => {
+          inFlight--;
+          resolve({});
+        });
+      }),
     }), { days }));
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    await flush();
+    assert.equal(pending.length, STATS_CONCURRENCY);
+    pending.shift()?.();
+    await flush();
+    assert.equal(pending.length, STATS_CONCURRENCY);
+    while (pending.length > 0) {
+      pending.shift()?.();
+      await flush();
+    }
+    await run;
     assert.equal(most, STATS_CONCURRENCY);
   });
 
@@ -193,7 +206,7 @@ describe("serverSpend", () => {
     const failure = await failureOf(serverSpend(client({
       sessionStats: async () => {
         started++;
-        await new Promise((resolve) => setTimeout(resolve, 1));
+        await new Promise((resolve) => setImmediate(resolve));
         throw new Error("down");
       },
     }), { days }));

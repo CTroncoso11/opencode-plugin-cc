@@ -153,9 +153,10 @@ describe("the cost-limits hook called directly", () => {
   it("aborts on the timeout before it reads any usage", async (t) => {
     dataDir(t);
     useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: "0" });
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
     const { ctx, aborts, logs } = await context(t, { flags: { timeout: "1ms", "max-cost": "9" }, failMessages: true });
     await hook().onBeforePrompt?.(ctx);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    t.mock.timers.tick(5);
     await hook().onProgress?.(ctx, snapshot);
     assert.deepEqual(aborts, ["timeout: the task ran longer than 1ms"]);
     assert.deepEqual(logs, []);
