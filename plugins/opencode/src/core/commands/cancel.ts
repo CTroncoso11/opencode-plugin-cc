@@ -6,7 +6,8 @@ import { isRecord } from "../../lib/json.ts";
 import { commandInput } from "../cli.ts";
 import { CancelOptions } from "../domain/flags.ts";
 import { UsageError } from "../errors.ts";
-import { cancel as cancelJob, cancelChildren, isCancelable, lastAttemptOf, layer as cancelLayer } from "../job-cancel.ts";
+import { lastAttemptOf } from "../escalation.ts";
+import { cancel as cancelJob, cancelChildren, isCancelable, layer as cancelLayer } from "../job-cancel.ts";
 import { legacy, loadPacks } from "../legacy.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 

@@ -2,17 +2,16 @@
 // worker died; the waits repeat on a Schedule, so TestClock drives them, and
 // the fanout of runJobs is bounded by its concurrency.
 
-import { Clock, Console, Effect, Exit, Fiber, Layer, Schedule } from "effect";
+import { Clock, Console, Effect, Exit, Fiber, Layer, ManagedRuntime, Schedule } from "effect";
 import { refreshInbox } from "../../scripts/lib/inbox-state.mjs";
-import { escalationPending, latestAttempt } from "../../scripts/lib/model-routing.mjs";
 import { printJobReport } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
-import { findJob, isActiveJob, type StoredJob } from "../lib/job-control.ts";
+import { isActiveJob, type StoredJob } from "../lib/job-control.ts";
 import { HEAL_INTERVAL_MS, WAIT_POLL_MS } from "../lib/job-wait.ts";
-import { isRecord, stringField } from "../lib/json.ts";
 import type { WaitWindow } from "../lib/task-launch.ts";
 import { WAITING_STATUS } from "./domain/inbox.ts";
 import { legacyErrorOf, type CompanionFailure } from "./errors.ts";
+import { isSettled, lastAttemptOf } from "./escalation.ts";
 import { legacy, legacyPromise } from "./legacy.ts";
 import { JobHealer, JobHealerLive } from "./services/JobHealer.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
@@ -25,7 +24,7 @@ export const WORKER_EXITED = "The companion worker exited before the job finishe
 
 export type JobWaitServices = JobHealer | Process | StateStore;
 export type JobPoll = (jobId: string) => Effect.Effect<StoredJob | null, CompanionFailure>;
-export type JobPollerPromise = (jobId: string) => Promise<StoredJob | null>;
+export type JobPollerPromise = (jobId: string, signal?: AbortSignal) => Promise<StoredJob | null>;
 
 export interface RunJobsOptions {
   /** Starts a pending job; may be async (a job stays pending until its worker runs). */
@@ -36,18 +35,7 @@ export interface RunJobsOptions {
   readonly shouldStop?: () => boolean;
 }
 
-const find = (workspace: string, jobId: string) => Effect.sync(() => findJob(workspace, jobId));
-
 const pollSchedule = Schedule.spaced(WAIT_POLL_MS);
-
-/** The job a failed --escalate job handed over to. */
-const escalatedTo = (job: StoredJob | null): string | undefined => {
-  const routing = job?.["routing"];
-  return isRecord(routing) ? stringField(routing["escalation"], "to") : undefined;
-};
-
-/** Whether a job is done for a waiter: not active, and not about to hand over to a retry. */
-const isSettled = (job: StoredJob | null): boolean => !isActiveJob(job) && !(job !== null && escalationPending(job));
 
 /**
  * A reader of job records that reconciles jobs whose worker died: a session
@@ -65,28 +53,47 @@ export const jobPoller = (workspace: string): Effect.Effect<JobPoll, never, JobW
     const workerGone = (job: StoredJob | null) =>
       job && isActiveJob(job) && job.pid ? Effect.map(processes.isAlive(job.pid), (alive) => !alive) : Effect.succeed(false);
 
+    const find = (jobId: string) => store.findJob(workspace, jobId);
+
     return (jobId) =>
       Effect.gen(function* () {
-        const current = yield* find(workspace, jobId);
+        const current = yield* find(jobId);
         if (!current || !(yield* workerGone(current))) return current;
         if (current.status === WAITING_STATUS) {
           yield* legacyPromise(() => refreshInbox(workspace, current));
-          return yield* find(workspace, jobId);
+          return yield* find(jobId);
         }
         if (!current.opencodeSessionId) {
           // Re-read: the worker may have finished between the two reads.
-          if (yield* workerGone(yield* find(workspace, jobId))) {
+          if (yield* workerGone(yield* find(jobId))) {
             yield* store.upsertJob(workspace, {
               id: jobId, status: "failed", phase: "failed", completedAt: yield* nowIso, errorMessage: WORKER_EXITED,
             });
           }
-          return yield* find(workspace, jobId);
+          return yield* find(jobId);
         }
         if ((yield* Clock.currentTimeMillis) < (nextHeal.get(jobId) ?? 0)) return current;
         yield* healer.heal(workspace, [jobId]);
         nextHeal.set(jobId, (yield* Clock.currentTimeMillis) + HEAL_INTERVAL_MS);
-        return yield* find(workspace, jobId);
+        return yield* find(jobId);
       });
+  });
+
+/**
+ * Poll the last attempt of the escalation chain that starts at `jobId`; a
+ * retry created while polling is followed too.
+ */
+const pollLastAttempt = (workspace: string, poll: JobPoll, jobId: string): Effect.Effect<StoredJob | null, CompanionFailure> =>
+  Effect.gen(function* () {
+    const seen = new Set<string>();
+    let job = yield* poll(jobId);
+    while (job && !seen.has(job.id)) {
+      seen.add(job.id);
+      const last = lastAttemptOf(workspace, job);
+      if (last.id === job.id) break;
+      job = yield* poll(last.id);
+    }
+    return job;
   });
 
 /** A JavaScript callback whose result (or rejection) is awaited and ignored. */
@@ -112,18 +119,14 @@ export const runJobs = (
     const background: Array<Fiber.Fiber<void>> = [];
     const inBackground = (run: () => unknown) => Effect.map(Effect.forkIn(callback(run), scope), (fiber) => void background.push(fiber));
 
-    const lastAttempt = (jobId: string) =>
-      Effect.gen(function* () {
-        const job = yield* poll(jobId);
-        const latest = job ? stringField(latestAttempt(workspace, job), "id") : undefined;
-        return latest && latest !== jobId ? yield* poll(latest) : job;
-      });
+    const store = yield* StateStore;
+    const stopped = Effect.sync(shouldStop);
 
     const settle = (jobId: string) =>
       Effect.gen(function* () {
-        if (shouldStop() || findJob(workspace, jobId)?.status !== "pending") return;
+        if ((yield* stopped) || (yield* store.findJob(workspace, jobId))?.status !== "pending") return;
         yield* inBackground(() => start(jobId));
-        const job = yield* lastAttempt(jobId).pipe(
+        const job = yield* pollLastAttempt(workspace, poll, jobId).pipe(
           Effect.repeat({ schedule: pollSchedule, until: (last) => isSettled(last) || shouldStop() }),
         );
         if (onSettled && isSettled(job)) yield* inBackground(() => onSettled(job, jobId));
@@ -131,7 +134,7 @@ export const runJobs = (
 
     yield* Effect.forEach(jobIds, settle, { concurrency: Math.max(1, concurrency), discard: true });
     yield* Fiber.joinAll(background);
-    return jobIds.map((jobId) => findJob(workspace, jobId));
+    return yield* Effect.forEach(jobIds, (jobId) => store.findJob(workspace, jobId));
   }));
 
 type WaitStep =
@@ -150,12 +153,8 @@ export const awaitJobReport = (workspace: string, jobId: string, { startedAt, de
     const poll = yield* jobPoller(workspace);
     let current = jobId;
     const step: Effect.Effect<WaitStep, CompanionFailure> = Effect.gen(function* () {
-      const job = yield* poll(current);
-      const retry = escalatedTo(job);
-      if (retry && findJob(workspace, retry)) {
-        current = retry;
-        return yield* step;
-      }
+      const job = yield* pollLastAttempt(workspace, poll, current);
+      current = job?.id ?? current;
       if (job?.status === WAITING_STATUS || isSettled(job)) return { kind: "report", jobId: current } as const;
       const now = yield* Clock.currentTimeMillis;
       return { kind: now >= deadline ? "running" : "wait", jobId: current } as const;
@@ -179,16 +178,22 @@ export const awaitJobReport = (workspace: string, jobId: string, { startedAt, de
 
 export const layer = Layer.mergeAll(JobHealerLive, ProcessLive, StateStoreWithLock);
 
+const signalOptions = (signal: AbortSignal | undefined) => (signal ? { signal } : undefined);
+
+const legacyResult = <A>(exit: Exit.Exit<A, CompanionFailure>): A => {
+  if (Exit.isSuccess(exit)) return exit.value;
+  throw legacyErrorOf(exit.cause);
+};
+
 /** Run a wait for JavaScript callers: a failure rejects with the error JavaScript expects. */
 const runWait = <A>(program: Effect.Effect<A, CompanionFailure, JobWaitServices>, signal?: AbortSignal): Promise<A> =>
-  Effect.runPromiseExit(program.pipe(Effect.provide(layer)), signal ? { signal } : undefined).then((exit) => {
-    if (Exit.isSuccess(exit)) return exit.value;
-    throw legacyErrorOf(exit.cause);
-  });
+  Effect.runPromiseExit(program.pipe(Effect.provide(layer)), signalOptions(signal)).then(legacyResult);
 
+/** jobPoller for JavaScript callers: its services live as long as the poller. */
 export function jobPollerPromise(workspace: string): JobPollerPromise {
-  const poll = Effect.runSync(jobPoller(workspace).pipe(Effect.provide(layer)));
-  return (jobId) => runWait(poll(jobId));
+  const runtime = ManagedRuntime.make(layer);
+  const poller = runtime.runPromise(jobPoller(workspace));
+  return (jobId, signal) => poller.then((poll) => runtime.runPromiseExit(poll(jobId), signalOptions(signal))).then(legacyResult);
 }
 
 export const runJobsPromise = (workspace: string, jobIds: ReadonlyArray<string>, options: RunJobsOptions, signal?: AbortSignal) =>
@@ -196,4 +201,3 @@ export const runJobsPromise = (workspace: string, jobIds: ReadonlyArray<string>,
 
 export const awaitJobReportPromise = (workspace: string, jobId: string, window: WaitWindow, signal?: AbortSignal) =>
   runWait(awaitJobReport(workspace, jobId, window), signal);
-

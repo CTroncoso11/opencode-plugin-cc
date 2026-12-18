@@ -37,7 +37,7 @@ export function jobPoller(workspace: string): JobPollerPromise {
   let poll: Promise<JobPollerPromise> | undefined;
   return async (jobId) => {
     poll ??= core().then((wait) => wait.jobPollerPromise(workspace));
-    return (await poll)(jobId);
+    return (await poll)(jobId, runSignal());
   };
 }
 

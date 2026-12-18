@@ -1,20 +1,16 @@
 import { Effect } from "effect";
-import { escalationAttempts, escalationPending } from "../../../scripts/lib/model-routing.mjs";
 import { refreshBackgroundJobs } from "../../../scripts/lib/progress.mjs";
 import { printJobReport, requireJob } from "../../lib/cli.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { findJob, isActiveJob, isFinishedJob, sortNewestFirst, workspaceJobs, type StoredJob } from "../../lib/job-control.ts";
-import { stringField } from "../../lib/json.ts";
 import { ResultOptions } from "../domain/flags.ts";
 import { WAITING_STATUS } from "../domain/inbox.ts";
 import { JobRunningError, NotFoundError, type CompanionFailure } from "../errors.ts";
+import { attemptIds, isSettled, lastAttemptOf } from "../escalation.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { JobHealer, JobHealerLive } from "../services/JobHealer.ts";
 
 const RESULT_SCHEMA = {};
-
-const attemptIds = (workspace: string, job: StoredJob): string[] =>
-  escalationAttempts(workspace, job).flatMap((attempt) => stringField(attempt, "id") ?? []);
 
 /**
  * Print the report of the last attempt of `job`: with --escalate a failed
@@ -24,9 +20,8 @@ const attemptIds = (workspace: string, job: StoredJob): string[] =>
 const printLatestAttempt = (workspace: string, job: StoredJob): Effect.Effect<ExitCode, CompanionFailure, JobHealer> =>
   Effect.gen(function* () {
     yield* (yield* JobHealer).heal(workspace, attemptIds(workspace, job));
-    const lastId = attemptIds(workspace, findJob(workspace, job.id) ?? job).at(-1) ?? job.id;
-    const last = findJob(workspace, lastId) ?? job;
-    if (last.status !== WAITING_STATUS && (isActiveJob(last) || escalationPending(last))) {
+    const last = lastAttemptOf(workspace, findJob(workspace, job.id) ?? job);
+    if (last.status !== WAITING_STATUS && !isSettled(last)) {
       const state = isActiveJob(last) ? `still ${last.status}` : "failed and is starting a retry";
       const via = last.id === job.id ? "" : ` (retry of ${job.id})`;
       return yield* new JobRunningError({ message: `Job ${last.id}${via} is ${state}. Use wait-and-result ${job.id}.` });

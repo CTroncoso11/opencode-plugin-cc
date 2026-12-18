@@ -5,7 +5,7 @@ import {
   decodeWorkspaceState, formatDuration, inferPhase, matchJobReference,
 } from "../../plugins/opencode/src/core/domain/job.ts";
 import {
-  CommandFailedError, exitCodeOf, fromLegacy, JobRunningError, JobWaitingError, LockTimeoutError, NotFoundError, OpenCodeError,
+  CommandFailedError, exitCodeOf, fromLegacy, JobRunningError, JobWaitingError, legacyErrorOf, LockTimeoutError, NotFoundError, OpenCodeError,
   outcomeOf, StateError, UsageError,
 } from "../../plugins/opencode/src/core/errors.ts";
 import { CompanionError, EXIT } from "../../plugins/opencode/src/lib/errors.ts";
@@ -28,6 +28,18 @@ test("errors thrown by JavaScript modules keep their exit code", () => {
   assert.equal(fromLegacy(new CompanionError("busy", EXIT.RUNNING))._tag, "JobRunningError");
   assert.equal(fromLegacy(new CompanionError("asks", EXIT.WAITING))._tag, "JobWaitingError");
   assert.equal(fromLegacy(new Error("plain"))._tag, "CommandFailedError");
+});
+
+test("a failed program rejects with the error JavaScript expects", () => {
+  const thrown = new Error("thrown");
+  assert.equal(legacyErrorOf(Cause.fail(new CommandFailedError({ message: "x", cause: thrown }))), thrown);
+  const usage = legacyErrorOf(Cause.fail(new UsageError({ message: "bad" })));
+  assert.ok(usage instanceof CompanionError);
+  assert.equal(usage.message, "bad");
+  assert.equal(usage.exitCode, EXIT.USAGE);
+  assert.equal(legacyErrorOf(Cause.interrupt()).message, "interrupted");
+  assert.equal(legacyErrorOf(Cause.interrupt(), "The run stopped.").message, "The run stopped.");
+  assert.equal(legacyErrorOf(Cause.die("boom")).message, "boom");
 });
 
 test("a program's exit becomes a process exit code and one stderr line", () => {

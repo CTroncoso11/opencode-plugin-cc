@@ -4,7 +4,9 @@ import { Effect, Fiber, Layer } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
 import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 import { jsonField, useDataDir } from "../support.ts";
-import { awaitJobReport, jobPoller, layer as waitLayer, runJobs, WORKER_EXITED, type JobWaitServices } from "../../plugins/opencode/src/core/job-wait.ts";
+import {
+  awaitJobReport, awaitJobReportPromise, jobPoller, jobPollerPromise, layer as waitLayer, runJobs, WORKER_EXITED, type JobWaitServices,
+} from "../../plugins/opencode/src/core/job-wait.ts";
 import { EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { findJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import { runCommand } from "../../plugins/opencode/src/lib/process.ts";
@@ -36,13 +38,15 @@ function runAtT0<A>(program: Effect.Effect<A, unknown, JobWaitServices>, drive: 
   }).pipe(Effect.provide(Layer.mergeAll(waitLayer, TestConsole.layer, TestClock.layer()))));
 }
 
-/** Silence the report printJobReport writes with console.log. */
-function quietReports(t: TestContext): void {
+/** Capture the report printJobReport writes with console.log. */
+function captureReports(t: TestContext): string[] {
+  const reports: string[] = [];
   const log = console.log;
-  console.log = () => undefined;
+  console.log = (...args: unknown[]) => void reports.push(args.map(String).join(" "));
   t.after(() => {
     console.log = log;
   });
+  return reports;
 }
 
 test("awaitJobReport stops at the deadline of the TestClock and prints the job as running", async (t) => {
@@ -59,7 +63,7 @@ test("awaitJobReport stops at the deadline of the TestClock and prints the job a
 
 test("awaitJobReport follows a failed --escalate job to its retry and reports the retry", async (t) => {
   const workspace = workspaceFor(t);
-  quietReports(t);
+  const reports = captureReports(t);
   const retry = createJobRecord(workspace, "task", { status: "running" });
   const first = createJobRecord(workspace, "task", { status: "failed", routing: { escalation: { to: retry.id } } });
   const drive = Effect.gen(function* () {
@@ -70,6 +74,9 @@ test("awaitJobReport follows a failed --escalate job to its retry and reports th
   const out = await runAtT0(awaitJobReport(workspace, first.id, { startedAt: T0, deadline: T0 + 60_000 }), drive);
   assert.equal(out.value, EXIT.OK);
   assert.deepEqual(out.stdout, []);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0] ?? "", new RegExp(retry.id));
+  assert.doesNotMatch(reports[0] ?? "", new RegExp(first.id));
 });
 
 test("the poller marks a job failed when its worker exited before it opened a session", async (t) => {
@@ -129,4 +136,43 @@ test("runJobs stops waiting when shouldStop turns true", async (t) => {
   }), drive);
   assert.deepEqual(out.value.map((record) => record?.status), ["running"]);
   assert.deepEqual(settled, []);
+});
+
+test("a JavaScript wait stopped by its run signal rejects as interrupted", async (t) => {
+  const workspace = workspaceFor(t);
+  const job = createJobRecord(workspace, "task", { status: "running" });
+  const controller = new AbortController();
+  const wait = awaitJobReportPromise(workspace, job.id, { startedAt: Date.now(), deadline: Date.now() + 60_000 }, controller.signal);
+  setTimeout(() => controller.abort(), 50);
+  await assert.rejects(wait, { message: "interrupted" });
+});
+
+test("the JavaScript poller reads job records with the services it keeps", async (t) => {
+  const workspace = workspaceFor(t);
+  const poll = jobPollerPromise(workspace);
+  const job = createJobRecord(workspace, "task", { status: "running" });
+  assert.equal((await poll(job.id))?.status, "running");
+  upsertJob(workspace, { id: job.id, status: "completed" });
+  assert.equal((await poll(job.id))?.status, "completed");
+  assert.equal(await poll("missing"), null);
+});
+
+test("runJobs settles a job when the last attempt of its escalation chain does", async (t) => {
+  const workspace = workspaceFor(t);
+  const first = createJobRecord(workspace, "task");
+  const retry = createJobRecord(workspace, "task", { status: "running" });
+  const settled: Array<string | undefined> = [];
+  const drive = Effect.gen(function* () {
+    yield* Effect.sync(() => upsertJob(workspace, { id: first.id, status: "failed", routing: { escalation: { to: retry.id } } }));
+    yield* TestClock.adjust("250 millis");
+    yield* settle;
+    assert.deepEqual(settled, []);
+    yield* Effect.sync(() => upsertJob(workspace, { id: retry.id, status: "completed" }));
+    yield* TestClock.adjust("250 millis");
+    yield* settle;
+  });
+  await runAtT0(runJobs(workspace, [first.id], {
+    start: (id) => upsertJob(workspace, { id, status: "running" }), onSettled: (last) => void settled.push(last?.id),
+  }), drive);
+  assert.deepEqual(settled, [retry.id]);
 });

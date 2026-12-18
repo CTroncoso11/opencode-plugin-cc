@@ -1,5 +1,6 @@
 import { Clock, Context, Effect, Layer } from "effect";
 import { tailLines } from "../../lib/fs.ts";
+import { findJob, type StoredJob } from "../../lib/job-control.ts";
 import { isRecord } from "../../lib/json.ts";
 import {
   jobLogPath, listWorkspaceStates, loadState, readStateForUpdate, stateFilePath, upsertJobIn, withWorkspace, workspaceStatesWith,
@@ -13,6 +14,8 @@ import { FileLock, FileLockLive } from "./FileLock.ts";
 /** The companion's per-workspace state: job records, settings and job logs. */
 export class StateStore extends Context.Service<StateStore, {
   readonly load: (workspace: string) => Effect.Effect<WorkspaceState>;
+  /** A job record of the workspace; null when there is none. */
+  readonly findJob: (workspace: string, jobId: string) => Effect.Effect<StoredJob | null>;
   /** Every workspace that has state, for job lookups across folders. */
   readonly listWorkspaces: Effect.Effect<ReadonlyArray<WorkspaceJobs>>;
   /** Every workspace that has state, `current` first even without state. */
@@ -50,6 +53,7 @@ export const StateStoreLive = Layer.effect(StateStore, Effect.gen(function* () {
 
   return {
     load: (workspace) => Effect.sync(() => decodeWorkspaceState(loadState(workspace))),
+    findJob: (workspace, jobId) => Effect.sync(() => findJob(workspace, jobId)),
     listWorkspaces: Effect.sync(() => toJobs(listWorkspaceStates())),
     workspacesWith: (current) => Effect.sync(() => toJobs(workspaceStatesWith(current))),
     setReviewGate: (workspace, enabled) =>
