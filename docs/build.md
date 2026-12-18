@@ -12,11 +12,14 @@ at runtime.
 | `plugins/opencode/src/` | TypeScript sources (strict, no `any`) and the entry points |
 | `plugins/opencode/src/lib/` | Promise-based modules (no Effect at run time) that the hooks and the subcommand start load, and the extension packs |
 | `plugins/opencode/src/core/` | The Effect core: domain types, services, and every subcommand |
+| `plugins/opencode/src/mcp/` | The MCP server: the stdio protocol (`json-rpc.ts`) and the tools (`tools.ts`) |
 | `plugins/opencode/scripts/run.sh` | The launcher |
+| `plugins/opencode/.mcp.json` | Registers the MCP server with Claude Code |
 | `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point, `chunks/` with code they share or load lazily, `api.d.ts` and `THIRD_PARTY_LICENSES.txt`. Not committed. |
 | `scripts/build.ts` | Bundles the entry points with `Bun.build` |
 | `scripts/third-party.mjs`, `scripts/licenses/` | Lists the packages in the source maps and writes their licenses; `licenses/` holds the texts of packages that publish none |
 | `scripts/bench-startup.mjs` | Cold-start benchmark, optionally against the build of another commit |
+| `scripts/mcp-client.mjs` | A small MCP stdio client for the tests and the release dry run |
 | `scripts/version.mjs`, `scripts/release-dry-run.mjs`, `scripts/publish-release.sh`, `scripts/zip.mjs` | Release tooling, see [release.md](release.md) |
 | `tests/*.test.ts` | Tests of the modules and of the CLI as a process (TypeScript, node:test and bun test); `tests/support.ts` has typed helpers, `tests/v2-fixture.d.mts` types the fake OpenCode server |
 | `tests/*.test.mjs` | Tests of the tooling: agents, CI, install and release files |
@@ -29,8 +32,8 @@ at runtime.
 
 The entry points are `opencode-companion`, `stop-review-gate-hook`,
 `session-lifecycle-hook`, `cross-review-hook`, `lib/orphan-launcher` (the
-helper that starts detached background workers), `api` (the code mode API) and
-`script-runner` (`run.sh script <file>`). `scripts/build.ts` bundles
+helper that starts detached background workers), `api` (the code mode API),
+`script-runner` (`run.sh script <file>`) and `mcp-server` (the MCP server). `scripts/build.ts` bundles
 `src/<name>.ts` into `dist/<base name>.mjs`, and writes `dist/api.d.ts` from
 `src/api.ts` with `ts.transpileDeclaration`; the build fails when that file has
 an `any` or an import (see [v3-contract.md](v3-contract.md#code-mode-api)). The build also sets
@@ -192,6 +195,42 @@ Loading unbundled `effect` costs about 400 ms per process, a tree-shaken bundle
 about 6 ms. The companion uses the promise client of `@opencode/client`, which
 does not load Effect. The cost of the Effect chunk against the JavaScript
 version is in [effect-architecture.md](effect-architecture.md#benchmark).
+
+## MCP server
+
+`dist/mcp-server.mjs` serves the code mode API as MCP tools over stdio
+([v3-contract.md](v3-contract.md#mcp-server) has the contract). It speaks
+the protocol with a small hand-written JSON-RPC loop (`src/mcp/json-rpc.ts`,
+about 150 lines) instead of the official `@modelcontextprotocol/sdk`.
+
+Measured on Windows 11 (Node 24.24.0, Bun 1.4.5), 15 cold starts each:
+spawn, `initialize` and `tools/list` until both answers are read. The two
+prototypes serve the same eight tool names with small schemas; the SDK one uses
+`McpServer` with zod schemas and `StdioServerTransport` (SDK 1.32.3, zod 4),
+bundled and minified like the plugin.
+
+| Server | Bundle | Node median | Bun median |
+| --- | ---: | ---: | ---: |
+| SDK prototype (no Effect) | 369.3 KiB | 77 ms | 71 ms |
+| Hand-written prototype | 0.8 KiB | 43 ms | 35 ms |
+| `dist/mcp-server.mjs` (Effect Schema decoding, eight real tools) | 3.3 KiB entry + 8.5 KiB tools chunk + shared Effect chunks | 62 ms | 51 ms |
+
+Why hand-written:
+
+- The server needs a small part of the protocol: `initialize`, `ping`,
+  `tools/list`, `tools/call`, cancellation and progress. The SDK adds about
+  370 KiB (zod, ajv and the transports), and 30 to 35 ms to every start.
+- The SDK would add a second schema library next to Effect Schema, which
+  already decodes the arguments and writes the JSON Schemas
+  (`Schema.toJsonSchemaDocument`), and eight more bundled packages (the SDK,
+  zod, zod-to-json-schema, ajv, ajv-formats and three ajv dependencies), each
+  with a license to ship in `THIRD_PARTY_LICENSES.txt`.
+- The protocol code is covered by `tests/mcp-json-rpc.test.ts` and by the
+  process tests that run the built server.
+
+The server is one long-lived process per Claude Code session, so its start
+does not count toward the per-call budget of the companion; the `npm run bench`
+numbers (status, setup, Stop hook) do not change.
 
 ## Code guide
 

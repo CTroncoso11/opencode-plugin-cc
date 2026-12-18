@@ -23,6 +23,7 @@ The `release` branch holds only the built tree:
 .gitattributes                       "* -text": files check out byte for byte
 CHANGELOG.md  LICENSE  NOTICE  README.md
 plugins/opencode/.claude-plugin/plugin.json
+plugins/opencode/.mcp.json           the MCP server, started through run.sh
 plugins/opencode/{agents,commands,hooks,prompts,skills}/
 plugins/opencode/scripts/run.sh      the only script; it runs dist/<entry>.mjs
 plugins/opencode/dist/*.mjs(.map)    one bundle per entry point
@@ -102,8 +103,8 @@ npm run version:sync    # writes package.json's version into every copy
    2. checks out that tag, checks that `package.json` has the released version,
       and runs `npm run check` and `npm run test:bun`;
    3. runs `scripts/release-dry-run.mjs`, which builds the tree, validates it,
-      zips it, extracts the zip, and runs the companion and both hooks from the
-      extracted copy under Node and Bun;
+      zips it, extracts the zip, and runs the companion, both hooks and the
+      MCP server from the extracted copy under Node and Bun;
    4. tests the zip with `unzip -t` and `sha256sum -c`;
    5. runs `scripts/publish-release.sh`, which commits the tree onto `release`
       and pushes it with the tag `opencode--v<version>`;
@@ -160,7 +161,11 @@ The dry run runs the same script CI runs and writes what CI would publish:
 It also checks that the version fields agree, that `plugin.json` and
 `marketplace.json` are valid and agree, that every `${CLAUDE_PLUGIN_ROOT}/...`
 path and every `run.sh <entry>` in commands, skills, agents and hooks exists in
-the tree, that hooks start through `run.sh`, that `scripts/` holds nothing
+the tree, that hooks start through `run.sh`, that each MCP server in
+`.mcp.json` (or in `mcpServers` of `plugin.json`) starts as
+`sh ${CLAUDE_PLUGIN_ROOT}/scripts/run.sh <entry>.mjs` with the entry in `dist/`
+(the smoke test then calls `initialize`, `tools/list` and the status tool),
+that `scripts/` holds nothing
 else and that `src/` is not shipped (so `run.sh` can only run `dist/`), that `dist/THIRD_PARTY_LICENSES.txt`
 covers every package in the source maps (chunks included), that the bundles
 and chunks import only Node.js built-ins and other files in `dist/`, and that no `node_modules` folder is in the tree or above it. When

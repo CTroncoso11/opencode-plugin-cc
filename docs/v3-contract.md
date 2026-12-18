@@ -675,6 +675,104 @@ file). `run.sh` adds `--experimental-strip-types` under Node for a `.ts`,
 an ES module: `.mjs` or `.mts` always do; a `.ts` file outside a
 `"type": "module"` package needs Node 22.12 or later (module detection).
 
+## MCP server
+
+`src/mcp-server.ts` (bundled to `dist/mcp-server.mjs`) serves the code mode API
+as MCP tools over stdio. `plugins/opencode/.mcp.json` registers it as the
+server `opencode`:
+
+```json
+{ "mcpServers": { "opencode": { "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run.sh", "mcp-server.mjs"] } } }
+```
+
+Claude Code starts it in the project folder with `CLAUDE_PROJECT_DIR`,
+`CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` set, names it
+`plugin:opencode:opencode` in `/mcp`, and names its tools
+`mcp__plugin_opencode_opencode__<tool>` in permission rules and hook matchers.
+`scripts/release-dry-run.mjs` fails when a server of the plugin does not start
+as `sh ${CLAUDE_PLUGIN_ROOT}/scripts/run.sh <entry>.mjs` with the entry in
+`dist/`, and starts each one from the extracted release under Node and Bun
+(initialize, tools/list, the status tool).
+
+Layout:
+
+- `src/mcp/json-rpc.ts`: the protocol. Newline-delimited JSON-RPC 2.0 with
+  `initialize` (versions `2025-11-25`, `2025-06-18`, `2025-03-26`,
+  `2024-11-05`; another requested version gets the newest), `ping`,
+  `tools/list`, `tools/call`, `notifications/cancelled` (aborts the call's
+  `signal`; no response is sent) and progress: a call with
+  `_meta.progressToken` gets `notifications/progress` every 15 s while it runs.
+  When stdin closes, every running call and the `shutdown` signal abort.
+  A bad line is `-32700`, a message that is not JSON-RPC 2.0 `-32600`, an
+  unknown method `-32601`, an unknown tool or a call without a name `-32602`.
+- `src/mcp/tools.ts`: the tools. Each one decodes its arguments with an Effect
+  Schema `Struct` (`onExcessProperty: "error"`, all errors), calls one API
+  function and shapes the result. The input schemas are
+  `Schema.toJsonSchemaDocument` of those structs without the words that only
+  restate a default (`additionalProperties: true`, the safe integer bounds of
+  `Int`). The module loads on the first `tools/list` or `tools/call`, so
+  `initialize` does not load Effect.
+- `src/mcp-server.ts`: the entry point. stdout carries protocol messages only:
+  it keeps `process.stdout.write` for them and sends every other write to
+  stderr. The server version is the version in `plugin.json`.
+
+| Tool | Annotations | API call | Arguments (all take `cwd`) |
+| --- | --- | --- | --- |
+| `task` | `openWorldHint` | `task`, or `run` with `maxWait` when `wait` > 0 | `prompt`, `wait` (default 0), `model`, `agent`, `title`, `isolate`, `verify`, `maxCost`, `resume` (`last` is `resumeLast`, else `resumeJob`) |
+| `wait` | `readOnlyHint`, `openWorldHint` | `wait` | `id`, `wait` (default: the limit) |
+| `status` | `readOnlyHint` | `status(id)`, or `list` without `id` | `id`, `all`, `limit` (default 10) |
+| `result` | `readOnlyHint` | `result` | `id`, `full` |
+| `cancel` | `destructiveHint`, `idempotentHint` | `cancel` | `id` |
+| `changes` | `destructiveHint` | `apply`, `discard` or `pick` | `id`, `action` (`apply`, `discard`, `pick`), `entries` (`pick` takes exactly one), `keep` |
+| `review` | `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint` | `review` with `onJob` | `scope`, `base`, `focus`, `adversarial`, `model`, `wait` (default: the limit) |
+| `cost` | `readOnlyHint` | `cost` | `days`, `since`, `all` |
+
+Limits: one call blocks at most `OPENCODE_MCP_MAX_WAIT` seconds (an integer
+from 1 to 3600, default 240); a larger `wait` is cut to it, and the tool
+descriptions show it. A job that still runs comes back as the API's
+still-running `JobResult` (`done: false`, `exitCode: 2`). `review` runs in the
+server process: when it outlasts its `wait`, the tool returns `wait(id,
+{ maxWait: 0 })` for the job that `onJob` named, and the review goes on until
+it ends, is cancelled (the `cancel` tool; the server's pid is never killed,
+because it does not run the companion script) or the server stops. Claude
+Code's own limits are about 28 hours per call and 30 minutes without progress
+on stdio (`MCP_TOOL_TIMEOUT`, `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`).
+
+Results: `structuredContent` is what Claude Code shows the model (it does not
+show the text when structured content is present), so it is compact: nulls,
+`undefined` and empty lists are left out at any depth. A job (`JobSummary`,
+`JobResult`) also leaves out `workspace`, `phase`, `createdAt`,
+`completedAt`, `tokens`, `logFile` and `reportFile`; `result` with `full: true`
+keeps every field and adds `report`. Apply, discard and cost results leave out
+`workspace`. A job list is `{ jobs }` without each job's `next`. `next` is
+rewritten from API syntax to tool syntax: `wait("<id>")` is `wait
+{"id":"<id>"}`, `apply`/`discard`/`pick("<id>", n)` are `changes` with
+`action` (and `entries: [n]`), `result("<id>", { full: true })` is `result`
+with `full: true`; the `run.sh answer` step stays as it is. The text content is
+one line (`<id> <status>`, with `(still running)`), plus the summary or report
+of a result.
+
+Errors: a call that fails is a tool result with `isError: true` and
+`structuredContent` `{ error: <kind>, exitCode, message, hint }`; the text is
+`<kind>: <message>` and the hint. Invalid arguments are `usage` (exit code 3).
+Other kinds and codes are the API's (`OpenCodeApiError`); anything else is
+`internal`. `HINTS` in `src/mcp/tools.ts` has a next step for every
+`ErrorKind` (`satisfies Record<ErrorKind, string>`).
+
+Size: the tool definitions and the server instructions are in the context of
+every session that loads them; `tests/mcp-server.test.ts` keeps them under
+6000 JSON characters (about 1500 tokens). Add a tool or an argument only when a
+single call needs it; code mode covers the rest (fanout, best-of, the other
+task flags).
+
+Tests: `tests/mcp-json-rpc.test.ts` (the protocol on in-memory streams),
+`tests/mcp-server.test.ts` (the built server over stdio against the fake
+OpenCode server: the tool list and annotations, the budget, the `.mcp.json`
+launch, every tool, argument errors, a still-running job and review, a server
+that is not running) and `tests/core/live-mcp.test.ts` (live, with
+`OPENCODE_LIVE_SMOKE_DIR`). `scripts/mcp-client.mjs` is the stdio client the
+tests and the release dry run share.
+
 ## Testing notes
 
 - `src/lib/opencode-server.ts` reads `OPENCODE_COMPLETION_POLL_MS` and

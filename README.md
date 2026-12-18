@@ -787,6 +787,59 @@ exits with that code. The types are in `dist/api.d.ts`, without Effect types;
 [docs/v3-contract.md](docs/v3-contract.md#code-mode-api) lists every option and
 field.
 
+## MCP server
+
+The plugin also ships an MCP server: the code mode API as eight typed tools,
+for single calls without a shell command. Claude Code starts it with the plugin
+(`.mcp.json` runs `sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" mcp-server.mjs`,
+so it uses the launcher's runtime choice on Windows with Git Bash, Linux and
+macOS). `/mcp` lists it as `plugin:opencode:opencode`. The slash commands, the
+hooks, the CLI and code mode stay as they are; the skills tell Claude to use the
+tools for one call when they are available, and the CLI otherwise.
+
+| Tool | What it does |
+| --- | --- |
+| `task` | Starts a task in a background worker and returns its id; with `wait` (seconds) it also waits and returns the result when the task ends in time. Takes `prompt`, `model`, `agent`, `title`, `isolate`, `verify`, `maxCost` and `resume` (a job id or `last`) |
+| `wait` | Waits for a job; one that still runs comes back with `done: false` |
+| `status` | A job's state, or without `id` the newest jobs (`all`, `limit`) |
+| `result` | A finished job's result: the summary, or the full report with `full` |
+| `cancel` | Cancels a job and the jobs it started |
+| `changes` | `action: "apply"`, `"discard"` or `"pick"` for an isolated job, a fanout or a best-of (`entries`, `keep`) |
+| `review` | Runs a read-only review (`scope`, `base`, `focus`, `adversarial`, `model`) and returns it |
+| `cost` | The spend report and the budget (`days`, `since`, `all`) |
+
+Every tool takes `cwd` (default: the project folder Claude Code starts the
+server in). Results are compact JSON: the job's id, status, `done`, summary,
+files, cost, worktree and `next`, the calls that fit the job's state (such as
+`changes {"id":"task-1","action":"apply"}`). A call never blocks longer than
+`OPENCODE_MCP_MAX_WAIT` seconds (default 240): a job that runs longer comes
+back with `done: false`, and Claude calls `wait` again. A review that runs
+longer goes on inside the server. A failure is a tool error with its `kind`
+(`usage`, `not_found`, `running`, ...), the CLI exit code and a next step.
+
+Claude Code names a plugin's tools `mcp__plugin_<plugin>_<server>__<tool>`, so
+these are `mcp__plugin_opencode_opencode__task`, `..._wait`, `..._status`,
+`..._result`, `..._cancel`, `..._changes`, `..._review` and `..._cost`. To let
+Claude use them without a prompt, allow them in `.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_opencode_opencode__status",
+      "mcp__plugin_opencode_opencode__result",
+      "mcp__plugin_opencode_opencode__wait",
+      "mcp__plugin_opencode_opencode__cost"
+    ]
+  }
+}
+```
+
+`mcp__plugin_opencode_opencode__*` allows every tool, including `task`,
+`changes` and `cancel`, which change the workspace or spend money. The tool
+definitions take about 5000 characters (a test keeps them under 6000).
+[docs/v3-contract.md](docs/v3-contract.md#mcp-server) has the contract.
+
 ## Companion CLI
 
 Claude Code calls the companion through one launcher, `scripts/run.sh`. It runs
@@ -1159,6 +1212,7 @@ MSYS_NO_PATHCONV=1 opencode api get /api/session/<session-id>/message
 | `OPENCODE_SETTLE_TIMEOUT_MS` | `5000` | How long a failed or cancelled job waits for its interrupted session to go idle before its usage is read |
 | `OPENCODE_VERIFY_TIMEOUT_MS` | `900000` | Longest run of one `--verify` command |
 | `OPENCODE_COMPANION_DATA` | Self-derived | Override plugin data directory |
+| `OPENCODE_MCP_MAX_WAIT` | `240` | Longest time in seconds that one MCP tool call blocks (1 to 3600) |
 
 `companion config --json` prints resolved settings, including the default model
 and where it comes from (passwords are redacted).
