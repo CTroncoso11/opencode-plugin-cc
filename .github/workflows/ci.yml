@@ -2,8 +2,10 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore: &no-tests-read [CHANGELOG.md, LICENSE, NOTICE]
   push:
     branches: [main]
+    paths-ignore: *no-tests-read
   schedule:
     - cron: "23 6 * * 1"
   workflow_dispatch:
