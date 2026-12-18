@@ -340,7 +340,7 @@ test("--isolate needs a git repository", async (t) => {
   t.after(() => cleanupTmpDir(outside));
   const result = await run.exec({ cwd: outside }, "task", "--isolate", "--cwd", outside, "Do it");
   assert.equal(result.exitCode, 3);
-  assert.match(result.stderr, /--isolate needs a git repository/);
+  assert.match(result.stderr, /Worktree isolation .* needs a git repository/);
   assert.equal(sessionCalls(calls, "/prompt").length, 0);
 });
 

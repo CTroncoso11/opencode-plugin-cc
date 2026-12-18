@@ -73,7 +73,6 @@ export function isolationMode(flags: { readonly isolate?: unknown; readonly isol
 }
 
 export interface TaskIsolationRequest {
-  readonly isolate?: boolean;
   readonly mode?: IsolationMode;
   /** Whether the task may edit files; a read-only task never needs a worktree of its own. */
   readonly isWrite?: boolean;
@@ -102,9 +101,9 @@ export interface TaskIsolation {
  */
 export async function taskIsolation(
   workspace: string,
-  { isolate = false, mode = isolate ? "worktree" : "none", isWrite = true, resumeSessionId = null }: TaskIsolationRequest,
+  { mode = "none", isWrite = true, resumeSessionId = null }: TaskIsolationRequest,
 ): Promise<TaskIsolation> {
-  const forced = isolate || mode === "worktree";
+  const forced = mode === "worktree";
   if (resumeSessionId) {
     const owner = workspaceJobs(workspace).findLast((j) => j.opencodeSessionId === resumeSessionId && j.worktree);
     if (owner?.worktree) {
@@ -114,14 +113,14 @@ export async function taskIsolation(
       }
       return { worktree: owner.worktree };
     }
-    if (forced) throw usageError("--isolate cannot resume a session that did not run isolated; start a fresh task.");
+    if (forced) throw usageError("Worktree isolation (--isolate, --isolation worktree) cannot resume a session that did not run isolated; start a fresh task.");
     return {};
   }
   const auto = !forced && mode === "auto" && isWrite && await writerActiveInPlace(workspace);
   if (!forced && !auto) return {};
   if ((await getGitRoot(workspace)) === null) {
     if (auto) return {};
-    throw usageError(`--isolate needs a git repository; ${workspace} is not one.`);
+    throw usageError(`Worktree isolation (--isolate, --isolation worktree) needs a git repository; ${workspace} is not one.`);
   }
   const id = generateJobId("task");
   try {
@@ -131,7 +130,7 @@ export async function taskIsolation(
       console.error(`--isolation auto: could not create a worktree (${messageOf(error)}); the job runs in ${workspace}.`);
       return {};
     }
-    throw new CompanionError(`--isolate could not create a worktree: ${messageOf(error)}`);
+    throw new CompanionError(`Worktree isolation could not create a worktree: ${messageOf(error)}`);
   }
 }
 

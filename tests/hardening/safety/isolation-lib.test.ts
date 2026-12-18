@@ -47,13 +47,13 @@ describe("taskIsolation", () => {
   it("does nothing without --isolate and without a resumed isolated session", async (t) => {
     const { repo } = await makeRepo(t);
     assert.deepEqual(await taskIsolation(repo, {}), {});
-    assert.deepEqual(await taskIsolation(repo, { isolate: false, resumeSessionId: null }), {});
+    assert.deepEqual(await taskIsolation(repo, { mode: "none", resumeSessionId: null }), {});
     assert.deepEqual(await taskIsolation(repo, { resumeSessionId: "ses_unknown" }), {});
   });
 
   it("creates a worktree for --isolate", async (t) => {
     const { repo } = await makeRepo(t);
-    const result = await taskIsolation(repo, { isolate: true });
+    const result = await taskIsolation(repo, { mode: "worktree" });
     assert.match(result.id ?? "", /^task-/);
     assert.equal(result.worktree?.branch, `opencode/${result.id}`);
     assert.ok(result.worktree && fs.existsSync(result.worktree.path));
@@ -64,7 +64,7 @@ describe("taskIsolation", () => {
     const outside = path.join(path.parse(repo).root, "hard-safety-not-a-repo");
     fs.mkdirSync(outside, { recursive: true });
     t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
-    await assert.rejects(taskIsolation(outside, { isolate: true }), (error: unknown) =>
+    await assert.rejects(taskIsolation(outside, { mode: "worktree" }), (error: unknown) =>
       error instanceof CompanionError && error.exitCode === EXIT.USAGE && /needs a git repository/.test(error.message));
   });
 
@@ -73,8 +73,8 @@ describe("taskIsolation", () => {
     const bare = fs.mkdtempSync(path.join(path.dirname(repo), "hard-safety-empty-"));
     t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
     await import("../../../plugins/opencode/src/lib/process.ts").then(({ runCommand }) => runCommand("git", ["init", "-q"], { cwd: bare }));
-    await assert.rejects(taskIsolation(bare, { isolate: true }), (error: unknown) =>
-      error instanceof CompanionError && error.exitCode !== EXIT.USAGE && /--isolate could not create a worktree/.test(error.message));
+    await assert.rejects(taskIsolation(bare, { mode: "worktree" }), (error: unknown) =>
+      error instanceof CompanionError && error.exitCode !== EXIT.USAGE && /Worktree isolation could not create a worktree/.test(error.message));
   });
 
   it("reuses the worktree of an isolated job when resuming its session", async (t) => {
@@ -82,7 +82,7 @@ describe("taskIsolation", () => {
     const wt = await createJobWorktree(repo, "task-owner");
     upsertJob(repo, { id: "task-owner", status: "completed", opencodeSessionId: "ses_1", worktree: wt });
     assert.deepEqual(await taskIsolation(repo, { resumeSessionId: "ses_1" }), { worktree: wt });
-    assert.deepEqual(await taskIsolation(repo, { isolate: true, resumeSessionId: "ses_1" }), { worktree: wt });
+    assert.deepEqual(await taskIsolation(repo, { mode: "worktree", resumeSessionId: "ses_1" }), { worktree: wt });
   });
 
   it("refuses to resume when the worktree is gone or already handled", async (t) => {
@@ -97,7 +97,7 @@ describe("taskIsolation", () => {
   it("refuses --isolate on a session that did not run isolated, but allows plain resume", async (t) => {
     const { repo } = await makeRepo(t);
     upsertJob(repo, { id: "plain", status: "completed", opencodeSessionId: "ses_p" });
-    await assert.rejects(taskIsolation(repo, { isolate: true, resumeSessionId: "ses_p" }), /did not run isolated/);
+    await assert.rejects(taskIsolation(repo, { mode: "worktree", resumeSessionId: "ses_p" }), /did not run isolated/);
     assert.deepEqual(await taskIsolation(repo, { resumeSessionId: "ses_p" }), {});
   });
 

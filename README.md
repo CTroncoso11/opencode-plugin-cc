@@ -368,8 +368,8 @@ its restrictions; use `--fresh` when switching to writable work.
 
 ### Safety: isolation, undo, edit rules and secrets
 
-- `--isolation auto` (the default) does this by itself when another job is already
-  active in the same repository; `--isolation none` never does (see "Folder and worktree defaults").
+- `--isolation auto` (the default) does this by itself when a write `task` job (not a plan agent, not already in a
+  worktree) is already running in place in the same repository; review and other job types do not count; `--isolation none` never does (see "Folder and worktree defaults").
 - `--isolate` runs a task in its own git worktree on the branch
   `opencode/<task-id>`, in the plugin data directory, never in the repository.
   The repository is not touched. Uncommitted changes in the repository are not
@@ -585,7 +585,7 @@ Known limit: Claude Code shows the lines only in the subagent's transcript and i
 #### Folder and worktree defaults
 
 - Without `--cwd` the job runs in the git root of the current directory. Outside a
-  git repository it fails with exit 3 and does not start. With `--cwd` a folder outside git still works.
+  git repository `task` and `run` fail with exit 3 and do not start (`task --approve` finds its job by ID, so it needs no repository; other job commands such as `review` fall back to the current folder). With `--cwd` a folder outside git still works.
 - `--isolation auto` is the default for `task` and `run`. A job that can edit files runs in
   its own git worktree (branch `opencode/<task-id>`, see "Safety") when another write job is
   already active in the same repository and runs in the folder itself. Otherwise it runs in place.
@@ -614,7 +614,7 @@ Parallel writers must not share a folder: give each worker its own git worktree
 (`git worktree add ../repo-a -b task-a`). Create the worktrees before the
 workflow and pass their paths in `args`. The agents need an explicit `--cwd`, so
 do not use `isolation: 'worktree'` with them. Investigators can share a folder.
-Or put `--isolate` in each worker's prompt (with the default `--isolation auto`, workers that start while another one is active get a worktree by themselves): every task then gets its own
+Or put `--isolate` in each worker's prompt (workers that start at the same moment can all run in place under `--isolation auto`, so pass `--isolate` to every worker for parallel runs): every task then gets its own
 worktree from the companion, and you `apply` the reports you keep, one by one.
 
 ```js

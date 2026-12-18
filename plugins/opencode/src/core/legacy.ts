@@ -2,7 +2,7 @@
 
 import { Effect, Schema } from "effect";
 import type { OptionSchema } from "../lib/args.ts";
-import { commandContext, type CommandContext } from "../lib/cli.ts";
+import { commandContext, type CommandContext, type StartsJob } from "../lib/cli.ts";
 import { loadExtensions } from "../lib/extensions.ts";
 import { withRunSignal } from "../lib/run-signal.ts";
 import type { OptionSpec } from "./domain/options.ts";
@@ -40,7 +40,7 @@ export const extendedCommandInput = <Options>(
   spec: OptionSpec<Options>,
   schema: OptionSchema,
   command: string,
-  { startsJob = false }: { readonly startsJob?: boolean } = {},
+  { startsJob = false }: { readonly startsJob?: StartsJob } = {},
 ): Effect.Effect<ExtendedInput<Options>, CompanionFailure> =>
   Effect.gen(function* () {
     const context = yield* legacyPromise(() => commandContext(argv, schema, command, { startsJob }));

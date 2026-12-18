@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "node:test";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
+import { createGitRepo } from "./helpers.mjs";
 import { makeRepo } from "./hardening/safety/repo-fixture.ts";
-import { usageError } from "./support.ts";
+import { jsonField, usageError } from "./support.ts";
+import { cli, serveV2 } from "./v2-fixture.mjs";
 import { awaitJobReport, layer as waitLayer, progressLine, type JobWaitServices } from "../plugins/opencode/src/core/job-wait.ts";
 import { EXIT } from "../plugins/opencode/src/lib/errors.ts";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import { isolationMode, taskIsolation } from "../plugins/opencode/src/lib/isolation.ts";
 import { formatProgressLine, progressDue, progressEnabled, PROGRESS_INTERVAL_MS } from "../plugins/opencode/src/lib/progress-text.ts";
 import { upsertJob } from "../plugins/opencode/src/lib/state.ts";
@@ -173,5 +178,72 @@ describe("--isolation", () => {
     const { repo } = await makeRepo(t);
     const result = await taskIsolation(repo, { mode: "worktree" });
     assert.ok(result.worktree && fs.existsSync(result.worktree.path));
+  });
+});
+
+describe("wrapper flags through the CLI", () => {
+  const PROGRESS_LINE = /^opencode: \d+s · /m;
+
+  it("run --progress prints a progress line while it blocks, and --quiet turns it off", async (t) => {
+    const slow = { onPrompt: () => delay(11_000) };
+    const [loud, quiet] = await Promise.all([serveV2(t, slow), serveV2(t, slow)]);
+    const [shown, hidden] = await Promise.all([
+      cli(t, loud.baseUrl)("run", "--progress", "Slow task"),
+      cli(t, quiet.baseUrl)("run", "--progress", "--quiet", "Slow task"),
+    ]);
+    assert.equal(shown.exitCode, 0, shown.stderr);
+    assert.match(shown.stderr, PROGRESS_LINE);
+    assert.equal(hidden.exitCode, 0, hidden.stderr);
+    assert.doesNotMatch(hidden.stderr, PROGRESS_LINE);
+  });
+
+  it("wait-and-result accepts --progress and --quiet", async (t) => {
+    const { baseUrl } = await serveV2(t, { onPrompt: () => delay(2500) });
+    const run = cli(t, baseUrl);
+    const started = await run("run", "--max-wait", "1", "Slow task");
+    assert.equal(started.exitCode, 2, started.stderr);
+    const taskId = jsonField(started.stdout.trim().split("\n").pop() ?? "", "task_id");
+    assert.ok(typeof taskId === "string");
+    const waited = await run("wait-and-result", taskId, "--max-wait", "30", "--progress", "--quiet");
+    assert.equal(waited.exitCode, 0, waited.stderr);
+    assert.match(waited.stdout, /- \*\*Status\*\*: completed/);
+  });
+
+  it("fanout and queue reject --isolation", async (t) => {
+    const { baseUrl } = await serveV2(t);
+    const run = cli(t, baseUrl);
+    const repo = await createGitRepo(t);
+    const fanout = await run.exec({ cwd: repo }, "fanout", "--isolation", "none", "--task", "a");
+    assert.equal(fanout.exitCode, EXIT.USAGE);
+    assert.match(fanout.stderr, /already runs each task in its own git worktree/);
+    const queued = await run.exec({ cwd: repo }, "queue", "add", "--isolation", "auto", "hello");
+    assert.equal(queued.exitCode, EXIT.USAGE);
+    assert.match(queued.stderr, /--isolate is not supported/);
+  });
+
+  it("task --approve does not need a git repository or --cwd", async (t) => {
+    const { baseUrl } = await serveV2(t);
+    const run = cli(t, baseUrl);
+    const outside = fs.mkdtempSync(path.join(path.parse(await createGitRepo(t)).root, "wrappers-approve-"));
+    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const result = await run.exec({ cwd: outside }, "task", "--approve", "--resume-job", "task-missing");
+    assert.doesNotMatch(result.stderr, /No --cwd was given/);
+    assert.match(result.stderr, /task-missing/);
+  });
+
+  it("auto runs in place and says so when the worktree cannot be created", async (t) => {
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "wrappers-empty-repo-")));
+    t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+    await runCommand("git", ["init", "-q"], { cwd: repo });
+    upsertJob(repo, { id: "task-first", type: "task", status: "running", agent: "build" });
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void lines.push(args.map(String).join(" "));
+    try {
+      assert.deepEqual(await taskIsolation(repo, { mode: "auto", isWrite: true }), {});
+    } finally {
+      console.error = original;
+    }
+    assert.match(lines.join("\n"), /--isolation auto: could not create a worktree/);
   });
 });

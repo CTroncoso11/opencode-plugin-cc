@@ -31,7 +31,7 @@ The prompt you receive has routing controls and task text.
 | `--summary` | Short report; the full report goes to a file | `--summary` |
 | `--full` | Full report, even when the `reportMode` setting is `summary` | `--full` |
 | `--isolate` | Always run in a new git worktree; the folder stays untouched | `--isolate` |
-| `--isolation auto\|worktree\|none` | `auto` (the default): a new worktree only when another job is active in the same repository; `worktree` always; `none` never | `--isolation <mode>` |
+| `--isolation auto\|worktree\|none` | `auto` (the default): a new worktree only when another write task already runs in place in the same repository (workers started at the same moment can all run in place: pass `--isolate` for parallel runs); `worktree` always; `none` never | `--isolation <mode>` |
 | `--allow-path <glob>` (may repeat) | OpenCode may edit only matching paths | `--allow-path '<glob>'` for each, in single quotes |
 | `--allow-protected` | Permit edits to protected files (`.env*`, lockfiles, migrations) | `--allow-protected` |
 | `--allow-secrets` | Send a prompt that looks like it has secrets | `--allow-secrets` |
@@ -71,7 +71,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" run --unattended --progress --cwd "<ta
 ```
 
 - With `--interactive` in the prompt, remove `--unattended` from the command; otherwise keep it.
-- Always keep `--progress`. While the job runs, the companion prints one line on stderr every 10 seconds: `opencode: 1m 10s · step 3 · edit · 2 file(s) touched · $0.0123` (elapsed time, step or tool, files touched, cost so far). The lines show in your transcript and in /workflows. Ignore them: they are not part of the report. The main chat shows only your final message. A `--quiet` in the prompt is passed unchanged and turns the lines off.
+- Always keep `--progress`. While the job runs, the companion prints one line on stderr every 10 seconds: `opencode: 1m 10s · step 3 · edit · 2 file(s) touched · $0.0123` (elapsed time, step or tool, files touched, cost so far). The lines show in your transcript and in /workflows. Ignore them: they are not part of the report. The main chat shows only your final message. A `--quiet` in the prompt is passed unchanged to `run` and to every `wait-and-result` call, and turns the lines off.
 
 The first stderr line is `OpenCode task started: <task-id>`.
 
@@ -89,6 +89,8 @@ Only when step 1 did not end the job. Run this Bash call with a timeout of 60000
 ```bash
 sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-id> --max-wait 570 --progress
 ```
+
+If the prompt has `--quiet`, add `--quiet` to this call too (`--quiet` wins over `--progress`). Add it to the "Continue with" line as well.
 
 - Exit 0: the job completed. Go to "Return".
 - Exit 1 and stdout starts with `## Job:`: the job failed or was cancelled. Go to "Return".

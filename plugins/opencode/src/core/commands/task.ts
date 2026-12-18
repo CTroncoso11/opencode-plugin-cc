@@ -50,7 +50,7 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
   Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
     yield* loadPacks;
-    const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, TaskOptions, TASK_SCHEMA, "task", { startsJob: true });
+    const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, TaskOptions, TASK_SCHEMA, "task", { startsJob: (parsed) => !parsed["approve"] });
     const wait = yield* legacy(() => blockingWait(raw, startedAt));
     if (options.approve) {
       return yield* startApproval({ workspace, ref: String(raw["resume-job"]), options: raw, noteWords: positional, wait });

@@ -23,6 +23,9 @@ export interface CommandContext {
   readonly workspace: string;
 }
 
+/** Whether a command starts a job: always, or decided by its parsed options. */
+export type StartsJob = boolean | ((options: CommandContext["options"]) => boolean);
+
 /**
  * Parse a subcommand's arguments, including options added with
  * extendOptions, and resolve its workspace. Validators run after the
@@ -34,12 +37,13 @@ export async function commandContext(
   argv: ReadonlyArray<string>,
   schema: OptionSchema,
   command: string = commandName(),
-  { startsJob = false }: { readonly startsJob?: boolean } = {},
+  { startsJob = false }: { readonly startsJob?: StartsJob } = {},
 ): Promise<CommandContext> {
   const full = commandSchema(command, schema);
   const { options, positional } = parseArgs(argv, full);
   currentOptions = options;
-  const workspace = await (startsJob ? resolveJobWorkspace : resolveWorkspace)(workspaceOption(options));
+  const resolve = (typeof startsJob === "function" ? startsJob(options) : startsJob) ? resolveJobWorkspace : resolveWorkspace;
+  const workspace = await resolve(workspaceOption(options));
   for (const validate of full.validators) validate(options, positional, workspace);
   return { options, positional, workspace };
 }
