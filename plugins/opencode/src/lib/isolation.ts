@@ -52,9 +52,41 @@ export function isolationPatchPath(workspace: string, jobId: string): string {
   return path.join(stateRoot(workspace), "jobs", `${jobId}.patch`);
 }
 
+/** Where a task runs: its own worktree, the workspace, or a worktree only when another job is active there. */
+export type IsolationMode = "auto" | "worktree" | "none";
+
+const ISOLATION_MODES: ReadonlyArray<string> = ["auto", "worktree", "none"];
+
+const isIsolationMode = (value: string): value is IsolationMode => ISOLATION_MODES.includes(value);
+
+/** The mode --isolate and --isolation ask for; auto without either. */
+export function isolationMode(flags: { readonly isolate?: unknown; readonly isolation?: unknown }): IsolationMode {
+  const named = flags.isolation;
+  if (named !== undefined && (typeof named !== "string" || !isIsolationMode(named))) {
+    throw usageError("--isolation must be auto, worktree or none.");
+  }
+  if (flags.isolate) {
+    if (named === "none") throw usageError("--isolate and --isolation none contradict each other.");
+    return "worktree";
+  }
+  return named ?? "auto";
+}
+
 export interface TaskIsolationRequest {
   readonly isolate?: boolean;
+  readonly mode?: IsolationMode;
+  /** Whether the task may edit files; a read-only task never needs a worktree of its own. */
+  readonly isWrite?: boolean;
   readonly resumeSessionId?: string | null | undefined;
+}
+
+/** Whether a task job that writes in the workspace itself is active; a job whose worker died is healed first. */
+async function writerActiveInPlace(workspace: string): Promise<boolean> {
+  const writers = () => workspaceJobs(workspace).filter((job) => job.type === "task" && !job.worktree && job.agent !== "plan" && isActiveJob(job));
+  const active = writers();
+  if (active.length === 0) return false;
+  await healJobs(workspace, active);
+  return writers().length > 0;
 }
 
 /** The job record fields that make a new task isolated. */
@@ -68,7 +100,11 @@ export interface TaskIsolation {
  * worktree. A task that resumes an isolated job's session reuses that
  * worktree, because the session works there.
  */
-export async function taskIsolation(workspace: string, { isolate = false, resumeSessionId = null }: TaskIsolationRequest): Promise<TaskIsolation> {
+export async function taskIsolation(
+  workspace: string,
+  { isolate = false, mode = isolate ? "worktree" : "none", isWrite = true, resumeSessionId = null }: TaskIsolationRequest,
+): Promise<TaskIsolation> {
+  const forced = isolate || mode === "worktree";
   if (resumeSessionId) {
     const owner = workspaceJobs(workspace).findLast((j) => j.opencodeSessionId === resumeSessionId && j.worktree);
     if (owner?.worktree) {
@@ -78,15 +114,23 @@ export async function taskIsolation(workspace: string, { isolate = false, resume
       }
       return { worktree: owner.worktree };
     }
-    if (isolate) throw usageError("--isolate cannot resume a session that did not run isolated; start a fresh task.");
+    if (forced) throw usageError("--isolate cannot resume a session that did not run isolated; start a fresh task.");
     return {};
   }
-  if (!isolate) return {};
-  if ((await getGitRoot(workspace)) === null) throw usageError(`--isolate needs a git repository; ${workspace} is not one.`);
+  const auto = !forced && mode === "auto" && isWrite && await writerActiveInPlace(workspace);
+  if (!forced && !auto) return {};
+  if ((await getGitRoot(workspace)) === null) {
+    if (auto) return {};
+    throw usageError(`--isolate needs a git repository; ${workspace} is not one.`);
+  }
   const id = generateJobId("task");
   try {
     return { id, worktree: await createJobWorktree(workspace, id) };
   } catch (error) {
+    if (auto) {
+      console.error(`--isolation auto: could not create a worktree (${messageOf(error)}); the job runs in ${workspace}.`);
+      return {};
+    }
     throw new CompanionError(`--isolate could not create a worktree: ${messageOf(error)}`);
   }
 }

@@ -40,9 +40,10 @@ export const extendedCommandInput = <Options>(
   spec: OptionSpec<Options>,
   schema: OptionSchema,
   command: string,
+  { startsJob = false }: { readonly startsJob?: boolean } = {},
 ): Effect.Effect<ExtendedInput<Options>, CompanionFailure> =>
   Effect.gen(function* () {
-    const context = yield* legacyPromise(() => commandContext(argv, schema, command));
+    const context = yield* legacyPromise(() => commandContext(argv, schema, command, { startsJob }));
     const options = yield* Schema.decodeUnknownEffect(spec.schema)(context.options).pipe(
       Effect.mapError((error) => new UsageError({ message: error.message })),
     );

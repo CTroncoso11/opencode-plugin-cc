@@ -1,6 +1,7 @@
 // Text for the live progress of a running task and its background jobs.
 
 import type { BackgroundJob, JobProgress } from "../core/domain/progress.ts";
+import { formatDuration } from "./jobs.ts";
 
 const MAX_LISTED_FILES = 5;
 export const MAX_BACKGROUND_JOBS = 20;
@@ -52,4 +53,37 @@ export function mergeBackgroundJobs(previous: ReadonlyArray<BackgroundJob> | nul
     .filter((job) => !fresh.has(job.id))
     .map((job) => (job.status === "running" ? { ...job, status: "ended" } : job));
   return [...current, ...gone].slice(0, MAX_BACKGROUND_JOBS);
+}
+
+export const PROGRESS_INTERVAL_MS = 10_000;
+
+export interface ProgressFlags {
+  readonly quiet?: unknown;
+  readonly progress?: unknown;
+}
+
+/** Whether a blocking wait prints progress lines: --quiet wins, --progress forces them, else only on a terminal. */
+export function progressEnabled(flags: ProgressFlags, isTty: boolean): boolean {
+  if (flags.quiet) return false;
+  return Boolean(flags.progress) || isTty;
+}
+
+/** Whether the next progress line is due; the first one comes one interval after the wait starts. */
+export const progressDue = (now: number, dueAt: number): boolean => now >= dueAt;
+
+export interface ProgressLineInput {
+  readonly elapsedMs: number;
+  readonly phase?: string | null | undefined;
+  readonly progress?: JobProgress | null | undefined;
+}
+
+/** One stderr line for a running job: elapsed time, step or tool, files touched and cost so far. */
+export function formatProgressLine({ elapsedMs, phase, progress }: ProgressLineInput): string {
+  const parts: string[] = [formatDuration(Math.floor(elapsedMs / 1000) * 1000)];
+  if (progress?.steps != null) parts.push(`step ${progress.steps}`);
+  if (progress?.tool) parts.push(progress.tool);
+  if (!progress?.steps && !progress?.tool) parts.push(phase ?? "running");
+  if (progress?.files) parts.push(`${progress.files.length} file(s) touched`);
+  if (progress?.costUSD != null) parts.push(`$${progress.costUSD.toFixed(4)}`);
+  return `opencode: ${parts.join(" · ")}`;
 }

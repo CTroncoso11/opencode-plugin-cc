@@ -9,6 +9,7 @@ import { runRoutedTask } from "./model-routing.ts";
 import { commandName, printJobReport } from "./cli.ts";
 import { asExitCode, CompanionError, EXIT, messageOf, usageError, type ExitCode } from "./errors.ts";
 import { isRecord, stringField, type JsonRecord } from "./json.ts";
+import { progressEnabled } from "./progress-text.ts";
 import { entryArgs } from "./plugin-paths.ts";
 import { spawnOrphan } from "./process.ts";
 import { jobLogPath, upsertJob } from "./state.ts";
@@ -48,6 +49,8 @@ export function startTaskWorker(workspace: string, jobId: string): Promise<numbe
 export interface WaitWindow {
   readonly startedAt: number;
   readonly deadline: number;
+  /** Print a progress line on stderr every few seconds while waiting. */
+  readonly progress?: boolean;
 }
 
 /**
@@ -64,7 +67,8 @@ export function blockingWait(options: Readonly<Record<string, unknown>>, started
   if (!options["wait"]) return null;
   const maxWait = options["max-wait"];
   const seconds = parseMaxWait(typeof maxWait === "string" || typeof maxWait === "boolean" ? maxWait : undefined, BLOCKING_WAIT_SECONDS, RUN_MAX_WAIT_LIMIT);
-  return { startedAt, deadline: startedAt + seconds * 1000 };
+  const window = { startedAt, deadline: startedAt + seconds * 1000 };
+  return progressEnabled(options, process.stderr.isTTY === true) ? { ...window, progress: true } : window;
 }
 
 export interface LaunchOptions {

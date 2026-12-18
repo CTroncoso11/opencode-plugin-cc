@@ -6,8 +6,9 @@
 import { defineOptions, Flag, FlagOrValue, List, Value, type OptionsOf } from "./options.ts";
 
 const REPORT = { summary: Flag, full: Flag } as const;
+const PROGRESS = { progress: Flag, quiet: Flag } as const;
 const LIMITS = { "max-cost": Value, "max-steps": Value, "max-files": Value, "max-lines": Value, timeout: Value } as const;
-const SAFETY = { isolate: Flag, "allow-protected": Flag, "allow-secrets": Flag, "allow-path": List } as const;
+const SAFETY = { isolate: Flag, isolation: Value, "allow-protected": Flag, "allow-secrets": Flag, "allow-path": List } as const;
 const SESSION = {
   write: Flag, background: Flag, wait: Flag, "resume-last": Flag, fresh: Flag,
   model: Value, agent: Value, "prompt-file": Value, "resume-job": Value, "max-wait": Value,
@@ -18,7 +19,7 @@ const PARENT = { base: Value, title: Value, verify: Value, setup: Value, "max-wa
 export const SetupOptions = defineOptions({ json: Flag, "enable-review-gate": Flag, "disable-review-gate": Flag });
 export const StatusOptions = defineOptions({ json: Flag, all: Flag, status: Value, title: Value, limit: Value });
 export const ResultOptions = defineOptions({ ...REPORT });
-export const WaitAndResultOptions = defineOptions({ json: Flag, ...REPORT, "max-wait": Value });
+export const WaitAndResultOptions = defineOptions({ json: Flag, ...REPORT, ...PROGRESS, "max-wait": Value });
 export const CancelOptions = defineOptions({});
 export const HealOptions = defineOptions({ json: Flag, "dry-run": Flag, all: Flag });
 export const DoctorOptions = defineOptions({ json: Flag, fix: Flag, verbose: Flag });
@@ -27,7 +28,7 @@ export const ConfigOptions = defineOptions({
 });
 export const TaskOptions = defineOptions({
   ...SESSION, ...REPORT, ...LIMITS, ...SAFETY, ...VERIFY,
-  "plan-first": Flag, approve: Flag, "no-questions": Flag, unattended: Flag, notify: Flag,
+  ...PROGRESS, "plan-first": Flag, approve: Flag, "no-questions": Flag, unattended: Flag, notify: Flag,
   title: Value, recipe: Value, file: List, escalate: FlagOrValue,
 });
 export const RunOptions = TaskOptions;

@@ -368,6 +368,8 @@ its restrictions; use `--fresh` when switching to writable work.
 
 ### Safety: isolation, undo, edit rules and secrets
 
+- `--isolation auto` (the default) does this by itself when another job is already
+  active in the same repository; `--isolation none` never does (see "Folder and worktree defaults").
 - `--isolate` runs a task in its own git worktree on the branch
   `opencode/<task-id>`, in the plugin data directory, never in the repository.
   The repository is not touched. Uncommitted changes in the repository are not
@@ -543,14 +545,15 @@ Fix the failing test in tests/calc.test.mjs. Run the test suite before you finis
 
 | Control | Meaning |
 | --- | --- |
-| `--cwd <absolute folder>` (or a line `cwd: <folder>`) | Required. The agent fails at once without it; it never guesses |
+| `--cwd <absolute folder>` (or a line `cwd: <folder>`) | Optional. Without it the job runs in the git root of the current directory; outside git the job does not start (exit 3) |
 | `--model <provider/model>` | Optional, also a profile name. Without it the companion default applies (see below) |
 | `--escalate` or `--escalate=<profiles>` | Optional. Retry a failed run with the next profile |
 | `--agent build` or `--agent plan` | Worker only; the investigator is always `plan` |
 | `--resume` | Continue the latest OpenCode task session in that folder |
 | `--resume-job <task-id>` | Continue the session of one named task (safe with parallel workers) |
 | `--fresh` | Start a new session (the default) |
-| `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets` | Worker only; see "Safety" above |
+| `--isolate`, `--isolation auto\|worktree\|none`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets` | Worker only; see "Safety" above |
+| `--quiet` | No progress lines on stderr |
 | `--interactive` | Relay OpenCode's questions and permission requests to the caller instead of running unattended |
 | `--summary` or `--full` | Short report with the full one in a file, or the full report even with `reportMode: "summary"` |
 | `--title <text>`, `--recipe <name>`, `--file <path>` (repeatable), `--notify` | Job title, a saved recipe, attachments from the target folder, a desktop notification at the end |
@@ -560,6 +563,37 @@ Fix the failing test in tests/calc.test.mjs. Run the test suite before you finis
 
 OpenCode does not see the Claude conversation, so put all needed context in the
 task text.
+
+#### Progress and the main chat
+
+The wrappers start the job with `run --progress` and wait with
+`wait-and-result --progress`. While the job runs, the companion prints one line on stderr every 10 seconds:
+
+```text
+opencode: 1m 10s · step 3 · edit · 2 file(s) touched · $0.0123
+```
+
+It shows the time since this wait started, the step number and current tool
+(or the job phase before the first step), the number of files touched and the cost so far.
+The first line comes after 10 seconds, so a job that ends sooner prints none.
+`--quiet` turns the lines off. Without `--progress` they are printed only when stderr is a terminal.
+`fanout`, `best-of` and `queue` do not print them.
+
+Known limit: Claude Code shows the lines only in the subagent's transcript and in
+`/workflows`. The main chat shows the subagent's final message, which is the job report.
+
+#### Folder and worktree defaults
+
+- Without `--cwd` the job runs in the git root of the current directory. Outside a
+  git repository it fails with exit 3 and does not start. With `--cwd` a folder outside git still works.
+- `--isolation auto` is the default for `task` and `run`. A job that can edit files runs in
+  its own git worktree (branch `opencode/<task-id>`, see "Safety") when another write job is
+  already active in the same repository and runs in the folder itself. Otherwise it runs in place.
+  A read-only job (`--agent plan`), a job that resumes a session and a repository without git
+  always run where they are. The check is made when the job starts, so two jobs started at the
+  same moment can both run in place.
+- `--isolation worktree` (the same as `--isolate`) always uses a worktree; `--isolation none`
+  never does. `--isolate` with `--isolation none` is an error.
 
 ### Agent tool
 
@@ -580,7 +614,7 @@ Parallel writers must not share a folder: give each worker its own git worktree
 (`git worktree add ../repo-a -b task-a`). Create the worktrees before the
 workflow and pass their paths in `args`. The agents need an explicit `--cwd`, so
 do not use `isolation: 'worktree'` with them. Investigators can share a folder.
-Or put `--isolate` in each worker's prompt: every task then gets its own
+Or put `--isolate` in each worker's prompt (with the default `--isolation auto`, workers that start while another one is active get a worktree by themselves): every task then gets its own
 worktree from the companion, and you `apply` the reports you keep, one by one.
 
 ```js
@@ -705,7 +739,10 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 ```
 
 - `--cwd <dir>` (alias `--workspace <dir>`) works on every subcommand and
-  selects the workspace (its git root). Without it the current directory is used.
+  selects the workspace (its git root). Without it the current directory is used;
+  `task` and `run` need it to be inside a git repository.
+- `run`, `task --wait` and `wait-and-result` print a progress line on stderr every
+  10 seconds with `--progress` (or on a terminal); `--quiet` turns it off.
 - `status`, `result`, `wait-and-result` and `cancel` find a job by ID (or a
   unique ID prefix) in any workspace, so they work from any folder.
 - `task` takes the prompt from `--prompt-file <path>`, from stdin with
