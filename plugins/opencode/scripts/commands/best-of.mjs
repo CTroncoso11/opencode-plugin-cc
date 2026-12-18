@@ -13,7 +13,7 @@ const ACTIONS = new Set(["pick", "discard", "diff"]);
 
 export const schema = {
   valueOptions: ["base", "title", "verify", "setup", "max-wait", "job-id"],
-  booleanOptions: ["background", "isolate"],
+  booleanOptions: ["background"],
   listOptions: ["models"],
 };
 

@@ -81,6 +81,29 @@ function toEpochMs(v) {
   return Number.isFinite(t) ? t : 0;
 }
 
+const UNVERIFIED_MESSAGE = "The companion worker stopped before the --verify command passed; the OpenCode session ended, but its changes were not verified.";
+
+/**
+ * Whether a --verify task's check had not passed when its worker died: the
+ * session may be idle while the worker still ran the command or a retry.
+ * @param {object} job
+ * @returns {boolean}
+ */
+function verifyUnfinished(job) {
+  const flags = job.request?.flags ?? {};
+  return typeof flags.verify === "string" && !flags["plan-first"] && job.verify?.passed !== true;
+}
+
+/**
+ * Save the end snapshot the dead worker did not save, so undo and apply work.
+ * @param {string} workspace
+ * @param {string} jobId
+ */
+async function recordHealedEnd(workspace, jobId) {
+  const { recordStoppedJob } = await import("./isolation.mjs");
+  await recordStoppedJob(workspace, jobId);
+}
+
 /**
  * Attempt to auto-heal a single job. Mutates persistent state via upsertJob
  * on transitions. Returns the up-to-date job record (healed or not).
@@ -109,11 +132,15 @@ export async function autoHealJob(workspace, job, opts = {}) {
 
   const probe = await probeSessionTerminal(job.opencodeSessionId, startedAtMs, { ...opts, cwd: workspace });
 
-  if (probe.terminal && probe.outcome !== "succeeded") {
-    const errorMessage = probe.error || `OpenCode session ${probe.outcome || "failed"}`;
+  const failure = !probe.terminal ? null
+    : probe.outcome !== "succeeded" ? probe.error || `OpenCode session ${probe.outcome || "failed"}`
+      : verifyUnfinished(job) ? UNVERIFIED_MESSAGE : null;
+  if (failure) {
+    const errorMessage = failure;
     if (dryRun) return { job, action: "would-fail", details: { errorMessage } };
     await recordJobOutcome(workspace, job, probe.client);
     upsertJob(workspace, { id: job.id, status: "failed", errorMessage, completedAt: new Date(probe.completed).toISOString(), healed: true });
+    await recordHealedEnd(workspace, job.id);
     recordAudit(workspace, job.id);
     return { job: { ...job, status: "failed", errorMessage, healed: true }, action: "healed-failed", details: { errorMessage } };
   }
@@ -157,6 +184,7 @@ export async function autoHealJob(workspace, job, opts = {}) {
       healed: true,
       finish: probe.finish,
     });
+    await recordHealedEnd(workspace, job.id);
     recordAudit(workspace, job.id);
     return {
       job: { ...job, status: "completed", completedAt: completedIso, result: summary, healed: true, finish: probe.finish },

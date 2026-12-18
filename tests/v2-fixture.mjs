@@ -196,9 +196,9 @@ export function cli(t, baseUrl, overrides = {}) {
 /**
  * Run the Stop review gate hook against a fixture server with `input` on stdin.
  * @param {string} baseUrl
- * @param {{ dataDir: string, workspace: string, input?: object }} options
+ * @param {{ dataDir: string, workspace: string, input?: object, env?: Record<string, string> }} options
  */
-export function runStopHook(baseUrl, { dataDir, workspace, input = {} }) {
+export function runStopHook(baseUrl, { dataDir, workspace, input = {}, env = {} }) {
   const script = path.resolve("plugins/opencode/scripts/stop-review-gate-hook.mjs");
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [script], {
@@ -211,6 +211,7 @@ export function runStopHook(baseUrl, { dataDir, workspace, input = {} }) {
         OPENCODE_COMPANION_DATA: dataDir,
         OPENCODE_COMPLETION_POLL_MS: "10",
         OPENCODE_PROMPT_TIMEOUT_MS: "5000",
+        ...env,
       },
     });
     let stdout = "";

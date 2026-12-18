@@ -1,6 +1,7 @@
 import { usageError } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
 import { pruneAllWorkspaces, pruneWorkspace, retentionFor } from "../lib/prune.mjs";
+import { sweepSnapshots } from "../lib/isolation.mjs";
 
 const wholeNumber = (flag) => (options) => {
   const value = options[flag];
@@ -40,6 +41,9 @@ export async function run(argv) {
   const reports = options.all
     ? pruneAllWorkspaces({ ...overrides, dryRun })
     : [pruneWorkspace(workspace, { ...retentionFor(workspace, overrides), dryRun })];
+  if (!dryRun) {
+    for (const report of reports) await sweepSnapshots(report.workspace).catch(() => {});
+  }
 
   if (options.json) {
     console.log(JSON.stringify({ dryRun, workspaces: reports }, null, 2));

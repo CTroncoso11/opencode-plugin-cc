@@ -10,4 +10,8 @@ registerReportSection({
     const lines = describeBackgroundJobs(job.backgroundJobs);
     return lines.length ? ["### OpenCode Background Jobs", "", ...lines.map((line) => `- ${line}`)].join("\n") : null;
   },
+  summary: (job) => {
+    const lines = describeBackgroundJobs(job.backgroundJobs);
+    return lines.length ? `- **OpenCode Background Jobs**: ${lines.join("; ")}` : null;
+  },
 });

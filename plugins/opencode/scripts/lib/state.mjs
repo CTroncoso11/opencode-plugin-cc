@@ -299,8 +299,25 @@ export function isPinnedJob(job) {
 }
 
 /**
+ * The ids of the pinned jobs and of every job they descend from: a fanout or
+ * best-of parent stays while a child's worktree waits, so `fanout apply` and
+ * `discard` still find it.
+ * @param {object[]} jobs
+ * @param {(job: object) => boolean} [pinned]
+ * @returns {Set<string>}
+ */
+export function pinnedJobIds(jobs, pinned = isPinnedJob) {
+  const byId = new Map(jobs.map((job) => [job.id, job]));
+  const ids = new Set();
+  for (const job of jobs.filter(pinned)) {
+    for (let current = job; current && !ids.has(current.id); current = byId.get(current.parentJobId)) ids.add(current.id);
+  }
+  return ids;
+}
+
+/**
  * Keep at most `limit` jobs, dropping the oldest unpinned ones first. Pinned
- * jobs are always kept, however many there are.
+ * jobs and the jobs they descend from are always kept, however many there are.
  * @param {object[]} jobs
  * @param {number} [limit]
  * @param {(job: object) => boolean} [pinned]
@@ -308,10 +325,11 @@ export function isPinnedJob(job) {
  */
 export function pruneJobs(jobs, limit = MAX_JOBS, pinned = isPinnedJob) {
   if (jobs.length <= limit) return jobs;
+  const ids = pinnedJobIds(jobs, pinned);
   const time = (job) => new Date(job.updatedAt).getTime() || 0;
-  const removable = jobs.filter((job) => !pinned(job)).sort((a, b) => time(b) - time(a));
+  const removable = jobs.filter((job) => !ids.has(job.id)).sort((a, b) => time(b) - time(a));
   const keep = new Set(removable.slice(0, Math.max(0, limit - (jobs.length - removable.length))));
-  return jobs.filter((job) => pinned(job) || keep.has(job));
+  return jobs.filter((job) => ids.has(job.id) || keep.has(job));
 }
 
 /**

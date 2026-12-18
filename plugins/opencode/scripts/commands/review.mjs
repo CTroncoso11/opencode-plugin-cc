@@ -11,7 +11,7 @@ import { createJobRecord, runTrackedJob, recordOutcome } from "../lib/tracked-jo
 import { emptyUsage, usageForSession } from "../lib/usage.mjs";
 import {
   REVIEW_SCOPES, addUsage, adversarialModel, buildAdversarialPrompt, buildReviewPrompt, nothingToReview, readReviewCache,
-  renderReview, resolveReviewTarget, reviewCacheKey, targetHasChanges, usesNativeReview, writeReviewCache,
+  assertReviewBase, renderReview, resolveReviewTarget, reviewCacheKey, targetHasChanges, usesNativeReview, writeReviewCache,
 } from "../lib/review.mjs";
 
 // Permissions for a review session. Plan denies edits. Shell and subagents
@@ -72,6 +72,7 @@ async function runAdversarialReview({ client, workspace, job, adversary, target,
 export async function run(argv) {
   const { options, positional, workspace } = await commandContext(argv, schema);
   const { scope, focus, adversarial, useCache } = reviewOptions(options, positional);
+  await assertReviewBase(workspace, options.base);
   const { model, routing } = routeModel(options.model, workspace, "review");
   const adversary = adversarial ? adversarialModel(workspace, model) : null;
   if (adversary?.model) parseModel(adversary.model);

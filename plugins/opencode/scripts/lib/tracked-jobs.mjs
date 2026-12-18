@@ -3,7 +3,7 @@
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ensureDir, appendLine, writeJson } from "./fs.mjs";
-import { generateJobId, upsertJob, loadState, jobLogPath, jobDataPath, JOB_FIELD_DEFAULTS } from "./state.mjs";
+import { generateJobId, upsertJob, loadState, updateState, jobLogPath, jobDataPath, JOB_FIELD_DEFAULTS } from "./state.mjs";
 import { jobChanges } from "./session-diff.mjs";
 import { sessionMessages } from "./usage.mjs";
 import { formatModel } from "./opencode-server.mjs";
@@ -77,6 +77,27 @@ export function createJobRecord(workspacePath, type, meta = {}) {
 }
 
 /**
+ * Mark a job completed under the state lock, unless it was cancelled
+ * meanwhile: a cancel wins over a run that ends while it stops the worker.
+ * @param {string} workspacePath
+ * @param {string} jobId
+ * @param {string|null} summary
+ * @returns {boolean} whether the job was marked completed
+ */
+function markCompleted(workspacePath, jobId, summary) {
+  let completed = false;
+  updateState(workspacePath, (state) => {
+    const record = state.jobs?.find((j) => j.id === jobId);
+    if (record?.status === "cancelled") return;
+    completed = true;
+    if (!record) return;
+    const now = new Date().toISOString();
+    Object.assign(record, { status: "completed", phase: "completed", completedAt: now, result: summary, updatedAt: now });
+  });
+  return completed;
+}
+
+/**
  * Run a tracked job with full lifecycle management. Progress goes to the
  * job log only; stdout and stderr stay free for the caller.
  * @param {string} workspacePath
@@ -107,13 +128,9 @@ export async function runTrackedJob(workspacePath, job, runner) {
 
     writeJson(jobDataPath(workspacePath, job.id), result);
 
-    upsertJob(workspacePath, {
-      id: job.id,
-      status: "completed",
-      phase: "completed",
-      completedAt: new Date().toISOString(),
-      result: result?.summary ?? null,
-    });
+    if (!markCompleted(workspacePath, job.id, result?.summary ?? null)) {
+      throw new Error(`Job ${job.id} was cancelled before it finished.`);
+    }
     log(`[completed] Job ${job.id} completed`);
     await announceFinished(workspacePath, job.id);
     return result;

@@ -7,18 +7,19 @@ import fs from "node:fs";
 import { commandSchema } from "./args.mjs";
 import { EXIT, CompanionError, usageError } from "./errors.mjs";
 import { configuredModel } from "./config.mjs";
-import { connectChecked, requireJob } from "./cli.mjs";
+import { commandName, connectChecked, requireJob } from "./cli.mjs";
 import { parseModel, validateModel } from "./opencode-server.mjs";
 import { runCommand } from "./process.mjs";
 import { runVerifyCommand } from "./verify.mjs";
-import { loadState, upsertJob } from "./state.mjs";
+import { updateState, upsertJob } from "./state.mjs";
 import { activeChildJobs, findJob, isActiveJob } from "./job-control.mjs";
+import { latestAttempt } from "./model-routing.mjs";
 import { createJobRecord, runTrackedJob } from "./tracked-jobs.mjs";
 import { createJobWorktree, diffJobWorktree, applyJobWorktree, discardJobWorktree } from "./worktree.mjs";
 import { spawnJobProcess, startTaskWorker } from "./task-launch.mjs";
 import { awaitJobReport, parseMaxWait, runJobs } from "./job-wait.mjs";
 
-const TASK_OPTIONS_NOT_ACCEPTED = new Set(["resume-last", "resume-job", "fresh", "wait"]);
+const TASK_OPTIONS_NOT_ACCEPTED = new Set(["resume-last", "resume-job", "fresh", "wait", "approve"]);
 const NOT_FORWARDED = new Set([
   "cwd", "workspace", "background", "wait", "resume-last", "resume-job", "fresh", "prompt-file", "isolate",
   "job-id", "title", "task", "tasks-file", "models", "concurrency", "apply", "base", "json", "stop-on-failure", "all",
@@ -36,13 +37,27 @@ const FOREGROUND_WAIT_SECONDS = 570;
  */
 export function withTaskOptions(taskSchema, own) {
   const task = commandSchema("task", taskSchema);
-  const keep = (list) => list.filter((name) => !TASK_OPTIONS_NOT_ACCEPTED.has(name));
+  const merge = (key) => [...new Set([...task[key].filter((name) => !TASK_OPTIONS_NOT_ACCEPTED.has(name)), ...(own[key] ?? [])])];
   return {
-    valueOptions: [...new Set([...keep(task.valueOptions), ...(own.valueOptions ?? [])])],
-    booleanOptions: [...new Set([...keep(task.booleanOptions), ...(own.booleanOptions ?? [])])],
-    listOptions: [...new Set([...keep(task.listOptions), ...(own.listOptions ?? [])])],
-    validators: [...task.validators, ...(own.validators ?? [])],
+    valueOptions: merge("valueOptions"),
+    booleanOptions: merge("booleanOptions"),
+    listOptions: merge("listOptions"),
+    optionalValueOptions: merge("optionalValueOptions"),
+    validators: [...task.validators, rejectIsolate, ...(own.validators ?? [])],
   };
+}
+
+/**
+ * --isolate has no effect on a parent command: fanout and best-of always run
+ * each child in its own worktree, queued tasks always run in the workspace.
+ * @param {Record<string, unknown>} options
+ */
+function rejectIsolate(options) {
+  if (!options.isolate) return;
+  const command = commandName();
+  throw usageError(command === "queue"
+    ? "Queued tasks run in the workspace one after another; --isolate is not supported. Use fanout to run tasks in worktrees."
+    : `${command} already runs each task in its own git worktree; leave out --isolate.`);
 }
 
 /**
@@ -223,6 +238,17 @@ export function statTotals(stat) {
 }
 
 /**
+ * A child job, or the last attempt of its --escalate chain.
+ * @param {string} workspace
+ * @param {string} jobId
+ * @returns {object|null}
+ */
+function childAttempt(workspace, jobId) {
+  const job = findJob(workspace, jobId);
+  return job ? latestAttempt(workspace, job) : null;
+}
+
+/**
  * An entry updated from its child job's record, without reading git.
  * @param {object} entry
  * @param {object|null} job
@@ -234,9 +260,10 @@ export function entryFromJob(entry, job) {
   const ended = job.completedAt ? new Date(job.completedAt).getTime() : NaN;
   return {
     ...entry,
+    jobId: job.id,
     status: job.status,
     model: job.model ?? entry.model,
-    costUSD: job.usage?.costUSD ?? null,
+    costUSD: (job.routing?.chain?.usage ?? job.usage)?.costUSD ?? null,
     tokens: job.usage ? job.usage.tokens.input + job.usage.tokens.output + job.usage.tokens.reasoning : null,
     durationMs: Number.isFinite(ended - started) ? ended - started : null,
     verify: job.verify ? { passed: job.verify.passed } : null,
@@ -255,8 +282,7 @@ export function entryFromJob(entry, job) {
 export function liveEntries(parent) {
   const entries = parentEntries(parent);
   if (entries.length === 0 || !parent.workspace) return entries;
-  const jobs = new Map((loadState(parent.workspace).jobs ?? []).map((j) => [j.id, j]));
-  return entries.map((entry) => (entry.applied || entry.discarded ? entry : entryFromJob(entry, jobs.get(entry.jobId) ?? null)));
+  return entries.map((entry) => (entry.applied || entry.discarded ? entry : entryFromJob(entry, childAttempt(parent.workspace, entry.jobId))));
 }
 
 /**
@@ -266,7 +292,7 @@ export function liveEntries(parent) {
  * @returns {Promise<object>}
  */
 export async function inspectEntry(workspace, entry) {
-  const job = findJob(workspace, entry.jobId);
+  const job = childAttempt(workspace, entry.jobId);
   const next = entryFromJob(entry, job);
   if (!job) return next;
   if (next.worktree) {
@@ -296,18 +322,18 @@ export async function refreshEntries(workspace, parent) {
 
 /**
  * Refresh a settled child's entry and save the parent. The child's own
- * --verify hook has already checked it.
+ * --verify hook has already checked it. An escalated child's entry follows
+ * its last attempt.
  * @param {string} workspace
  * @param {string} parentId
  * @param {object[]} entries - changed in place
  * @param {number} index
- * @returns {Promise<object>} the child job
+ * @returns {Promise<object>} the child job (its last attempt)
  */
 export async function settleChild(workspace, parentId, entries, index) {
-  const job = findJob(workspace, entries[index].jobId);
   entries[index] = await inspectEntry(workspace, entries[index]);
   saveEntries(workspace, parentId, entries);
-  return job;
+  return findJob(workspace, entries[index].jobId);
 }
 
 /**
@@ -348,15 +374,28 @@ export function isApplicable(entry) {
 }
 
 /**
- * Remove a child's worktree and branch, and forget it on the child job.
+ * Remove a child's worktree and branch, and forget it on every job that
+ * used it (the child and its escalation retries). A folder another process
+ * still holds (Windows) stays on those jobs, marked `state`, so
+ * `discard <child>` can remove it and its branch later.
  * @param {string} workspace
  * @param {object} entry - changed in place
+ * @param {"applied"|"discarded"} state
  */
-async function removeWorktree(workspace, entry) {
+async function removeWorktree(workspace, entry, state) {
   const job = findJob(workspace, entry.jobId);
   if (job?.worktree) {
-    await discardJobWorktree(workspace, job.worktree);
-    upsertJob(workspace, { id: job.id, worktree: null });
+    const { leftover } = await discardJobWorktree(workspace, job.worktree);
+    const at = new Date().toISOString();
+    updateState(workspace, (current) => {
+      for (const record of current.jobs ?? []) {
+        if (record.worktree?.path !== job.worktree.path) continue;
+        record.isolation = { ...record.isolation, state, at };
+        if (!leftover) record.worktree = null;
+        record.updatedAt = at;
+      }
+    });
+    if (leftover) entry.error = `Its worktree folder is still in use and was kept: ${leftover}. Remove it later with: discard ${job.id}`;
   }
   entry.worktree = null;
 }
@@ -367,8 +406,25 @@ async function removeWorktree(workspace, entry) {
  * @param {object} entry - changed in place
  */
 export async function discardEntry(workspace, entry) {
-  await removeWorktree(workspace, entry);
+  await removeWorktree(workspace, entry, "discarded");
   entry.discarded = true;
+}
+
+/**
+ * Remove the worktrees of finished children that changed nothing: nothing
+ * is left to apply, and a pending worktree would keep the job forever.
+ * @param {string} workspace
+ * @param {object[]} entries - changed in place
+ */
+async function removeEmptyWorktrees(workspace, entries) {
+  for (const entry of entries) {
+    if (!entry.worktree || entry.files.length > 0 || entry.applied || entry.discarded) continue;
+    if (isActiveJob(findJob(workspace, entry.jobId))) continue;
+    await removeWorktree(workspace, entry, "discarded").catch((err) => {
+      entry.error = entry.error ?? `Its empty worktree was not removed: ${err.message}`;
+    });
+    entry.emptyRemoved = true;
+  }
 }
 
 /**
@@ -395,7 +451,7 @@ export async function applyEntries(workspace, entries, only) {
     if (result.applied) {
       entry.applied = true;
       entry.conflicts = [];
-      await removeWorktree(workspace, entry).catch((err) => {
+      await removeWorktree(workspace, entry, "applied").catch((err) => {
         entry.error = `Applied, but its worktree was not removed: ${err.message}`;
       });
       outcome.applied.push(entry);
@@ -449,14 +505,15 @@ export async function runChildren(workspace, parentId, { concurrency, setup, rep
     },
     concurrency,
     shouldStop: () => findJob(workspace, parentId)?.status === "cancelled",
-    onSettled: async (job) => {
-      const current = await settleChild(workspace, parentId, entries, entries.findIndex((e) => e.jobId === job.id));
+    onSettled: async (job, id) => {
+      const current = await settleChild(workspace, parentId, entries, entries.findIndex((e) => e.jobId === id || e.jobId === job.id));
       done += 1;
       log(`${current.id} ${current.status}${current.verify ? `, verify ${current.verify.passed ? "passed" : "failed"}` : ""} (${done}/${total})`);
       report("running", `${done}/${total} task(s) finished`);
     },
   });
   const refreshed = await refreshEntries(workspace, findJob(workspace, parentId));
+  await removeEmptyWorktrees(workspace, refreshed);
   saveEntries(workspace, parentId, refreshed);
   return refreshed;
 }

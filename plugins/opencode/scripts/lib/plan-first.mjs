@@ -20,7 +20,7 @@ export const DEFAULT_APPROVAL_NOTE = "Go ahead.";
  * plan phase itself.
  */
 const NOT_INHERITED = new Set([
-  "plan-first", "approve", "agent", "write", "background", "wait", "prompt-file", "resume-last", "resume-job", "fresh", "cwd", "workspace",
+  "plan-first", "approve", "agent", "write", "background", "wait", "max-wait", "prompt-file", "resume-last", "resume-job", "fresh", "cwd", "workspace",
 ]);
 
 const PLAN_ONLY = "Plan first. Do not edit files and do not run commands that change anything.";
@@ -223,9 +223,10 @@ export async function liftPlanRestrictions(client, sessionId) {
  * @param {string} ref - the plan job's ID or prefix
  * @param {Record<string, unknown>} options - the approval's parsed options
  * @param {string[]} noteWords - the reviewer's notes
+ * @param {{ wait?: { startedAt: number, deadline: number }|null }} [opts] - wait for the build like `run` (--wait)
  * @returns {Promise<number>} the exit code
  */
-export async function startApproval(cwdWorkspace, ref, options, noteWords) {
+export async function startApproval(cwdWorkspace, ref, options, noteWords, { wait = null } = {}) {
   const { job: plan, workspace } = requireJob(ref, cwdWorkspace);
   assertApprovablePlan(plan, workspace);
   const flags = approvalFlags(plan, options);
@@ -244,5 +245,5 @@ export async function startApproval(cwdWorkspace, ref, options, noteWords) {
     id, agent: "build", model, resumeSessionId: plan.opencodeSessionId, request,
     parentJobId: plan.id, title: plan.title ?? null, recipe: plan.recipe ?? null, files: plan.files ?? [], worktree: plan.worktree ?? null,
   });
-  return launchTask(workspace, job, { background: !!options.background });
+  return launchTask(workspace, job, { background: !!options.background, wait });
 }

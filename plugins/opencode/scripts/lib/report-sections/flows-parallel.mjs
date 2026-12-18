@@ -20,6 +20,7 @@ function outcome(e) {
   if (e.applied) return "applied";
   if (e.conflicts?.length > 0) return `conflict: ${e.conflicts.join(", ")}`;
   if (e.discarded) return "discarded";
+  if (e.emptyRemoved) return "no changes";
   if (e.worktree) return e.files.length > 0 || e.status !== "completed" ? "in worktree" : "no changes";
   return "-";
 }
@@ -63,26 +64,24 @@ function nextSteps(job, entries) {
   ];
 }
 
-registerReportSection({
-  id: "flows-parallel",
-  order: 260,
-  render: (job) => {
-    const table = TABLES[job.parallel?.kind];
-    const entries = table ? liveEntries(job) : [];
-    if (!table || entries.length === 0) return null;
-    const overlaps = job.parallel.kind === "fanout" ? [...new Set(entries.flatMap((e) => e.overlaps ?? []))] : [];
-    const total = entries.reduce((sum, e) => sum + (typeof e.costUSD === "number" ? e.costUSD : 0), 0);
-    return [
-      `### ${table.heading} (${entries.length})`,
-      "",
-      `| ${table.columns.join(" | ")} |`,
-      `| ${table.columns.map(() => "---").join(" | ")} |`,
-      ...entries.map((e) => `| ${table.row(e).map(cell).join(" | ")} |`),
-      "",
-      `Total cost: ${money(total)}${job.parallel.base ? ` | Base: ${job.parallel.base.slice(0, 12)}` : ""}`,
-      ...(overlaps.length > 0 ? [`Files changed by more than one task: ${overlaps.join(", ")}`] : []),
-      ...entries.filter((e) => e.error && e.status !== "completed").map((e) => `- ${e.n}. ${e.jobId}: ${e.error}`),
-      ...nextSteps(job, entries),
-    ].join("\n");
-  },
-});
+function renderParallel(job) {
+  const table = TABLES[job.parallel?.kind];
+  const entries = table ? liveEntries(job) : [];
+  if (!table || entries.length === 0) return null;
+  const overlaps = job.parallel.kind === "fanout" ? [...new Set(entries.flatMap((e) => e.overlaps ?? []))] : [];
+  const total = entries.reduce((sum, e) => sum + (typeof e.costUSD === "number" ? e.costUSD : 0), 0);
+  return [
+    `### ${table.heading} (${entries.length})`,
+    "",
+    `| ${table.columns.join(" | ")} |`,
+    `| ${table.columns.map(() => "---").join(" | ")} |`,
+    ...entries.map((e) => `| ${table.row(e).map(cell).join(" | ")} |`),
+    "",
+    `Total cost: ${money(total)}${job.parallel.base ? ` | Base: ${job.parallel.base.slice(0, 12)}` : ""}`,
+    ...(overlaps.length > 0 ? [`Files changed by more than one task: ${overlaps.join(", ")}`] : []),
+    ...entries.filter((e) => e.error && (e.status !== "completed" || e.applied || e.discarded || e.emptyRemoved)).map((e) => `- ${e.n}. ${e.jobId}: ${e.error}`),
+    ...nextSteps(job, entries),
+  ].join("\n");
+}
+
+registerReportSection({ id: "flows-parallel", order: 260, render: renderParallel, summary: renderParallel });

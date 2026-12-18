@@ -105,3 +105,22 @@ export async function runJobHooks(event, ctx, ...args) {
   for (const hook of listJobHooks(event)) await hook[event](ctx, ...args);
   ctx.signal.throwIfAborted();
 }
+
+/**
+ * Run every onAfterRun hook, also after one of them throws: a thrown error
+ * fails the run like `result.ok = false`, and the later hooks see it. The
+ * first error is kept in `result.error`.
+ * @param {JobContext} ctx
+ * @param {{ ok: boolean, text?: string, response?: object, error?: Error }} result
+ */
+export async function runAfterRunHooks(ctx, result) {
+  for (const hook of listJobHooks("onAfterRun")) {
+    try {
+      await hook.onAfterRun(ctx, result);
+    } catch (error) {
+      result.error ??= error;
+      result.ok = false;
+    }
+  }
+  ctx.signal.throwIfAborted();
+}

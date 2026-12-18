@@ -1,11 +1,13 @@
 // One line for a status bar: active OpenCode jobs and today's spend. Reads
-// only local job state, never the OpenCode server, so it stays fast.
+// only local job state and the audit log, never the OpenCode server, so it
+// stays fast.
 
 import process from "node:process";
 
 import { commandContext } from "../lib/cli.mjs";
 import { getConfig, getScopeConfig } from "../lib/config.mjs";
 import { workspaceStatesWith } from "../lib/state.mjs";
+import { readAudit, startOfDay } from "../lib/audit.mjs";
 import { isActiveJob } from "../lib/job-control.mjs";
 import { isProcessAlive } from "../lib/process.mjs";
 import { resolveWorkspace } from "../lib/workspace.mjs";
@@ -32,31 +34,30 @@ export async function run(argv) {
 
 /**
  * Active jobs count as running while their companion process lives; the
- * others are stale until `status` or `heal` settles them. Today's spend is
- * that of every workspace against the global `budgets.dailyUSD`, or, when the
- * workspace sets its own daily budget, that of the workspace alone.
+ * others are stale until `status` or `heal` settles them. Today's jobs and
+ * spend come from the audit log, like the daily budget check, so pruned jobs
+ * still count: every workspace's against the global `budgets.dailyUSD`, or,
+ * when the workspace sets its own daily budget, the workspace's alone. The
+ * stop review gate adds spend but no job.
  * @param {string} workspace
  * @param {{ all: boolean, now: Date }} opts
  */
 export function summarize(workspace, { all, now }) {
   const states = workspaceStatesWith(workspace);
-  const everyJob = states.flatMap((entry) => entry.jobs);
-  const ownJobs = states[0].jobs;
   const ownBudget = all ? undefined : getScopeConfig(workspace).budgets?.dailyUSD;
   const budget = typeof ownBudget === "number" ? ownBudget : getConfig().budgets?.dailyUSD;
-  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const today = (typeof ownBudget === "number" ? ownJobs : everyJob)
-    .filter((job) => Date.parse(job.completedAt ?? job.createdAt ?? "") >= midnight);
-  const active = (all ? everyJob : ownJobs).filter(isActiveJob);
+  const entries = readAudit({ workspace: typeof ownBudget === "number" ? workspace : undefined, sinceMs: startOfDay(now.getTime()) });
+  const jobs = entries.filter((entry) => entry.jobId);
+  const active = (all ? states.flatMap((entry) => entry.jobs) : states[0].jobs).filter(isActiveJob);
   const stale = active.filter((job) => job.pid && !isProcessAlive(job.pid)).length;
   return {
     workspace: all ? null : workspace,
     running: active.length - stale,
     stale,
     today: {
-      jobs: today.length,
-      failed: today.filter((job) => job.status === "failed").length,
-      costUSD: today.reduce((sum, job) => sum + (Number(job.usage?.costUSD) || 0), 0),
+      jobs: jobs.length,
+      failed: jobs.filter((entry) => entry.outcome === "failed").length,
+      costUSD: entries.reduce((sum, entry) => sum + (Number(entry.costUSD) || 0), 0),
     },
     dailyBudgetUSD: typeof budget === "number" ? budget : null,
   };

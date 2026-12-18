@@ -110,21 +110,76 @@ export function parseApplyConflicts(stderr) {
  */
 export async function applyJobWorktree(repo, worktree) {
   const { files, patch } = await diffJobWorktree(repo, worktree);
-  return applyPatch(repo, { files, patch });
+  return applyPatch(repo, { files, patch }, { eolSource: worktree.path });
+}
+
+/**
+ * A file's bytes as a latin1 string (byte-safe), or null when it is missing.
+ * @param {string} file
+ * @returns {string|null}
+ */
+function readBytes(file) {
+  try {
+    return fs.readFileSync(file).toString("latin1");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The line end each line of a text uses; the first one wins for a repeated line.
+ * @param {string[]} texts
+ * @returns {Map<string, string>} line text -> "\n" or "\r\n"
+ */
+function lineEnds(texts) {
+  const ends = new Map();
+  for (const text of texts) {
+    for (const [, line, end] of text.matchAll(/([^\n]*?)(\r?\n)/g)) if (!ends.has(line)) ends.set(line, end);
+  }
+  return ends;
+}
+
+/**
+ * Undo git's CRLF conversion where a file used LF: the patch comes from
+ * snapshot trees, so with core.autocrlf=true git apply writes every line with
+ * CRLF, also lines that had LF. A line keeps the line end it had in the file
+ * before the apply, or else in the same file under `eolSource`; other lines
+ * keep what git wrote.
+ * @param {string} repo
+ * @param {string[]} files
+ * @param {Map<string, string|null>} before - the files' bytes before the apply
+ * @param {string|undefined} eolSource
+ */
+function keepLineEnds(repo, files, before, eolSource) {
+  for (const file of files) {
+    const references = [before.get(file), eolSource ? readBytes(path.join(eolSource, file)) : null]
+      .filter((text) => text !== null && text !== undefined && !text.includes("\0"));
+    if (references.length === 0) continue;
+    const target = path.join(repo, file);
+    const after = readBytes(target);
+    if (!after?.includes("\r\n") || after.includes("\0")) continue;
+    const ends = lineEnds(references);
+    const fixed = after.replace(/([^\n]*?)\r\n/g, (whole, line) => (ends.get(line) === "\n" ? `${line}\n` : whole));
+    if (fixed !== after) fs.writeFileSync(target, Buffer.from(fixed, "latin1"));
+  }
 }
 
 /**
  * Apply a patch to the repository's working tree, or reverse it. Nothing is
  * written unless every file applies cleanly; the index is never touched.
+ * Lines keep their LF line ends when git would convert them to CRLF.
  * @param {string} repo
  * @param {{ files: string[], patch: string }} change
- * @param {{ reverse?: boolean, checkOnly?: boolean }} [opts] - checkOnly reports conflicts without writing
+ * @param {{ reverse?: boolean, checkOnly?: boolean, eolSource?: string }} [opts] - checkOnly reports conflicts without writing;
+ *   eolSource is a folder whose files give the line ends of files new to the repository
  * @returns {Promise<{ applied: boolean, files: string[], conflicts: string[] }>}
  */
-export async function applyPatch(repo, { files, patch }, { reverse = false, checkOnly = false } = {}) {
+export async function applyPatch(repo, { files, patch }, { reverse = false, checkOnly = false, eolSource } = {}) {
   if (files.length === 0) return { applied: !checkOnly, files, conflicts: [] };
   const mode = reverse ? ["--reverse"] : [];
   const steps = [["apply", "--check", "--binary", ...mode, "-"], ...(checkOnly ? [] : [["apply", "--binary", ...mode, "-"]])];
+  const keepEol = !checkOnly && !patch.includes("\r\n");
+  const before = new Map(keepEol ? files.map((file) => [file, readBytes(path.join(repo, file))]) : []);
   for (const args of steps) {
     const result = await runCommand("git", args, { cwd: repo, input: patch });
     if (result.exitCode !== 0) {
@@ -132,6 +187,7 @@ export async function applyPatch(repo, { files, patch }, { reverse = false, chec
       return { applied: false, files, conflicts: conflicts.length > 0 ? conflicts : files };
     }
   }
+  if (keepEol) keepLineEnds(repo, files, before, eolSource);
   return { applied: !checkOnly, files, conflicts: [] };
 }
 

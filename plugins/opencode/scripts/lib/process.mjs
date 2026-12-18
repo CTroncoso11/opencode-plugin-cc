@@ -288,6 +288,38 @@ export function isProcessAlive(pid) {
 }
 
 /**
+ * The command line of a running process, or null when it cannot be read.
+ * @param {number} pid
+ * @returns {string|null}
+ */
+export function processCommandLine(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  if (process.platform === "linux") {
+    try {
+      return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ").trim() || null;
+    } catch {
+      return null;
+    }
+  }
+  const query = IS_WINDOWS
+    ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15_000 })
+    : spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 5_000 });
+  return query.status === 0 ? query.stdout.trim() || null : null;
+}
+
+/**
+ * Whether `pid` is still a companion process that runs `script`: a pid kept
+ * in a job record may belong to another program once its worker is gone.
+ * @param {number|undefined} pid
+ * @param {string} script - the companion script's file name
+ * @returns {boolean}
+ */
+export function isScriptProcess(pid, script) {
+  if (!pid || !isProcessAlive(pid)) return false;
+  return processCommandLine(pid)?.includes(script) ?? false;
+}
+
+/**
  * Stop a process and the processes it started. On Windows the whole tree is
  * killed with taskkill; elsewhere `signal` goes to the process group of a
  * detached process, or to the process alone when it leads no group.

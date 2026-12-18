@@ -125,39 +125,48 @@ registerJobHook({
     const cwd = verifyDirectory({ workspace: ctx.workspace, directory: ctx.directory, flags });
     let failure = null;
     let retried = false;
-    for (let attempt = 1; ; attempt++) {
-      ctx.update({ phase: "verifying" });
-      ctx.log(`[verifying] Running ${cmd} (attempt ${attempt} of ${retries + 1})`);
-      const run = await runVerifyCommand(cmd, { cwd, signal: ctx.signal });
-      ctx.update({ verify: { cmd, passed: run.passed, attempts: attempt, output: run.output } });
-      ctx.log(`[verifying] ${run.passed ? "Passed" : `Failed: ${describeVerifyFailure(cmd, run)}`}`);
-      if (run.passed) break;
-      if (attempt > retries) {
-        failure = `Verify failed after ${attempt} attempt(s): ${describeVerifyFailure(cmd, run)}.`;
-        break;
+    let interrupted = false;
+    try {
+      for (let attempt = 1; ; attempt++) {
+        ctx.update({ phase: "verifying" });
+        ctx.log(`[verifying] Running ${cmd} (attempt ${attempt} of ${retries + 1})`);
+        const run = await runVerifyCommand(cmd, { cwd, signal: ctx.signal });
+        ctx.update({ verify: { cmd, passed: run.passed, attempts: attempt, output: run.output } });
+        ctx.log(`[verifying] ${run.passed ? "Passed" : `Failed: ${describeVerifyFailure(cmd, run)}`}`);
+        if (run.passed) break;
+        if (attempt > retries) {
+          failure = new Error(`Verify failed after ${attempt} attempt(s): ${describeVerifyFailure(cmd, run)}.`);
+          break;
+        }
+        ctx.update({ phase: "investigating" });
+        ctx.log("[investigating] Sending the verify failure back to OpenCode");
+        retried = true;
+        const response = await ctx.client.sendPrompt(ctx.sessionId, verifyRetryPrompt(cmd, run, { attempt, retries }), {
+          ...ctx.promptOptions,
+          agent: ctx.options.agentName,
+          model: retryModel(ctx),
+          readOnly: !ctx.options.isWrite,
+          signal: ctx.signal,
+          timeoutMs: ctx.timeoutMs,
+          onProgress,
+        });
+        result.response = response;
+        result.text = extractResponseText(response);
       }
-      ctx.update({ phase: "investigating" });
-      ctx.log("[investigating] Sending the verify failure back to OpenCode");
-      retried = true;
-      const response = await ctx.client.sendPrompt(ctx.sessionId, verifyRetryPrompt(cmd, run, { attempt, retries }), {
-        agent: ctx.options.agentName,
-        model: retryModel(ctx),
-        readOnly: !ctx.options.isWrite,
-        signal: ctx.signal,
-        onProgress,
-      });
-      result.response = response;
-      result.text = extractResponseText(response);
+    } catch (error) {
+      failure = error;
+      interrupted = true;
+      ctx.log(`[verifying] The verify retry failed: ${error.message}`);
     }
     if (retried) {
       await recordOutcome(ctx.workspace, ctx.job.id, {
-        client: ctx.client, sessionId: ctx.sessionId, response: result.response, before: findJob(ctx.workspace, ctx.job.id)?.worktreeBefore ?? null,
+        client: ctx.client, sessionId: ctx.sessionId, response: interrupted ? null : result.response, before: findJob(ctx.workspace, ctx.job.id)?.worktreeBefore ?? null,
         request: ctx.options, directory: ctx.directory, sinceMs: ctx.options.resumeSessionId ? runStarts.get(ctx) ?? 0 : 0,
-      });
+      }).catch(() => {});
     }
     if (failure) {
       result.ok = false;
-      result.error = new Error(failure);
+      result.error = failure;
     }
   },
 });

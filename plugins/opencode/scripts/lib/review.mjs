@@ -10,6 +10,7 @@ import { getConfig } from "./config.mjs";
 import { stateRoot } from "./state.mjs";
 import { renderNativeReview } from "./render.mjs";
 import { emptyUsage } from "./usage.mjs";
+import { usageError } from "./errors.mjs";
 
 export const REVIEW_SCOPES = ["auto", "working-tree", "branch", "staged"];
 
@@ -75,6 +76,19 @@ export async function resolveReviewTarget(client, workspace, { scope = "auto", b
   if (local) return branchDiff(local, `OpenCode detected no base branch, so the review uses the local ${local} branch. Pass --base <ref> to pick another one.`);
   const why = name ? `the current branch is the base branch ${name}` : "no base branch was detected";
   return workingTree(`Fell back to working tree changes because ${why}. Pass --base <ref> to review a branch diff.`);
+}
+
+/**
+ * Reject a --base that git cannot resolve before any job or session starts.
+ * Outside a repository with commits git cannot tell, so the base is kept.
+ * @param {string} workspace
+ * @param {string|undefined} base
+ */
+export async function assertReviewBase(workspace, base) {
+  if (!base || !await resolveRev(workspace, "HEAD^{commit}")) return;
+  if (!await resolveRev(workspace, `${base}^{commit}`)) {
+    throw usageError(`--base ${base} is not a branch, tag or commit in ${workspace}.`);
+  }
 }
 
 /**

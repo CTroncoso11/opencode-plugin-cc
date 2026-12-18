@@ -25,7 +25,18 @@ import { applyPatch, createJobWorktree, diffJobWorktree, discardJobWorktree, sna
  * @property {string} at - when the state last changed
  */
 
-const SNAPSHOT_REFS = "refs/opencode/jobs";
+const LEGACY_SNAPSHOT_REFS = "refs/opencode/jobs";
+
+/**
+ * Where a workspace pins its job snapshots. Linked worktrees of one
+ * repository share refs but each has its own job state, so the refs are
+ * kept apart by the same hash that names the workspace's state folder.
+ * @param {string} workspace
+ * @returns {string}
+ */
+export function snapshotRefRoot(workspace) {
+  return `refs/opencode/${path.basename(stateRoot(workspace))}/jobs`;
+}
 
 /**
  * Where the patch of an isolated job is saved.
@@ -103,46 +114,62 @@ export async function captureIsolation(workspace, jobId, worktree) {
 export async function pinSnapshots(workspace, jobId, objects) {
   const lines = Object.entries(objects)
     .filter(([, id]) => id)
-    .map(([name, id]) => `update ${SNAPSHOT_REFS}/${jobId}/${name} ${id}\n`);
+    .map(([name, id]) => `update ${snapshotRefRoot(workspace)}/${jobId}/${name} ${id}\n`);
   if (lines.length > 0) await runCommand("git", ["update-ref", "--stdin"], { cwd: workspace, input: lines.join("") });
 }
 
 /**
- * The job ids that have pinned snapshot refs, with their ref names.
+ * The job ids that have pinned snapshot refs under `root`, with their ref names.
  * @param {string} workspace
+ * @param {string} root
  * @returns {Promise<Map<string, string[]>>}
  */
-async function pinnedRefs(workspace) {
-  const { stdout, exitCode } = await runCommand("git", ["for-each-ref", "--format=%(refname)", `${SNAPSHOT_REFS}/`], { cwd: workspace });
+async function pinnedRefs(workspace, root) {
+  const { stdout, exitCode } = await runCommand("git", ["for-each-ref", "--format=%(refname)", `${root}/`], { cwd: workspace });
   const byJob = new Map();
   if (exitCode !== 0) return byJob;
   for (const ref of stdout.split(/\r?\n/).filter(Boolean)) {
-    const jobId = ref.slice(SNAPSHOT_REFS.length + 1).split("/")[0];
+    const jobId = ref.slice(root.length + 1).split("/")[0];
     byJob.set(jobId, [...(byJob.get(jobId) ?? []), ref]);
   }
   return byJob;
 }
 
 /**
- * Drop the snapshot refs of some jobs.
+ * Delete refs in one git call.
+ * @param {string} workspace
+ * @param {string[]} refs
+ */
+async function deleteRefs(workspace, refs) {
+  if (refs.length > 0) await runCommand("git", ["update-ref", "--stdin"], { cwd: workspace, input: refs.map((ref) => `delete ${ref}\n`).join("") });
+}
+
+/**
+ * Drop the snapshot refs of some jobs of this workspace, also those an
+ * earlier build pinned under the shared refs/opencode/jobs/.
  * @param {string} workspace
  * @param {string[]} jobIds
  */
 export async function unpinSnapshots(workspace, jobIds) {
-  const refs = await pinnedRefs(workspace);
-  const lines = jobIds.flatMap((id) => refs.get(id) ?? []).map((ref) => `delete ${ref}\n`);
-  if (lines.length > 0) await runCommand("git", ["update-ref", "--stdin"], { cwd: workspace, input: lines.join("") });
+  if (jobIds.length === 0) return;
+  const refs = [];
+  for (const root of [snapshotRefRoot(workspace), LEGACY_SNAPSHOT_REFS]) {
+    const byJob = await pinnedRefs(workspace, root);
+    refs.push(...jobIds.flatMap((id) => byJob.get(id) ?? []));
+  }
+  await deleteRefs(workspace, refs);
 }
 
 /**
  * Remove the snapshot refs and patch files of jobs that are no longer in the
- * workspace state.
+ * workspace state. Only this workspace's refs are looked at: another
+ * worktree of the same repository pins its own jobs.
  * @param {string} workspace
  */
 export async function sweepSnapshots(workspace) {
   const known = new Set((loadState(workspace).jobs ?? []).map((job) => job.id));
-  const refs = await pinnedRefs(workspace);
-  await unpinSnapshots(workspace, [...refs.keys()].filter((id) => !known.has(id)));
+  const byJob = await pinnedRefs(workspace, snapshotRefRoot(workspace));
+  await deleteRefs(workspace, [...byJob].filter(([id]) => !known.has(id)).flatMap(([, refs]) => refs));
   const jobsDir = path.join(stateRoot(workspace), "jobs");
   let names = [];
   try {
@@ -262,7 +289,30 @@ export async function requireFinishedJob(ref, workspace) {
   if (isActiveJob(job)) {
     throw new CompanionError(`Job ${job.id} is still ${job.status}; wait for it or cancel it first.`, EXIT.RUNNING);
   }
+  const sharing = await activeWorktreeJob(located.workspace, job);
+  if (sharing) {
+    throw new CompanionError(
+      `Job ${sharing.id} is still ${sharing.status} in job ${job.id}'s worktree; wait for it or cancel it first.`,
+      EXIT.RUNNING,
+    );
+  }
   return { job, workspace: located.workspace };
+}
+
+/**
+ * An active job that runs in the same worktree as `job`: an --escalate retry,
+ * a follow-up or an approved build. A job whose worker died is healed first.
+ * @param {string} workspace
+ * @param {object} job
+ * @returns {Promise<object|null>}
+ */
+async function activeWorktreeJob(workspace, job) {
+  if (!job.worktree?.path) return null;
+  const sharing = () => (loadState(workspace).jobs ?? []).filter((j) => j.id !== job.id && j.worktree?.path === job.worktree.path && isActiveJob(j));
+  const active = sharing();
+  if (active.length === 0) return null;
+  await healJobs(workspace, active);
+  return sharing()[0] ?? null;
 }
 
 /**
@@ -340,7 +390,7 @@ export async function applyIsolatedJob(workspace, job, { keep = false } = {}) {
   if (isolationState(job) !== "pending") throw usageError(`Job ${job.id}'s worktree was already ${isolationState(job)}.`);
   if (!fs.existsSync(worktree.path)) throw usageError(`Job ${job.id}'s worktree is gone: ${worktree.path}.`);
   const diff = await diffJobWorktree(workspace, worktree);
-  const result = await applyPatch(workspace, diff);
+  const result = await applyPatch(workspace, diff, { eolSource: worktree.path });
   if (!result.applied) return { ...result, kept: true, leftover: null };
   markIsolation(workspace, worktree.path, { state: "applied", files: result.files, tree: diff.tree });
   await pinSnapshots(workspace, job.id, { base: worktree.base, tree: diff.tree });

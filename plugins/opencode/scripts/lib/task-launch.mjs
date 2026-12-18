@@ -5,11 +5,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { EXIT, CompanionError } from "./errors.mjs";
-import { printJobReport } from "./cli.mjs";
+import { EXIT, CompanionError, usageError } from "./errors.mjs";
+import { commandName, printJobReport } from "./cli.mjs";
 import { spawnOrphan } from "./process.mjs";
 import { jobLogPath, upsertJob } from "./state.mjs";
-import { awaitJobReport } from "./job-wait.mjs";
+import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "./job-wait.mjs";
 import { runRoutedTask } from "./model-routing.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "../..");
@@ -50,6 +50,24 @@ export async function spawnJobProcess(workspace, jobId, subcommand) {
  */
 export function startTaskWorker(workspace, jobId) {
   return spawnJobProcess(workspace, jobId, "task-worker");
+}
+
+/**
+ * The blocking wait of `--wait` (and `run`): at most --max-wait seconds from
+ * `startedAt`, under the Bash tool's 600-second limit.
+ * @param {Record<string, unknown>} options
+ * @param {number} startedAt
+ * @returns {{ startedAt: number, deadline: number }|null} null without --wait
+ */
+export function blockingWait(options, startedAt) {
+  if (options.background && options.wait) {
+    throw usageError(commandName() === "run"
+      ? "run always waits; use task --background to start without waiting."
+      : "Use only one of --background and --wait.");
+  }
+  if (options["max-wait"] !== undefined && !options.wait) throw usageError("--max-wait needs --wait (or the run subcommand).");
+  if (!options.wait) return null;
+  return { startedAt, deadline: startedAt + parseMaxWait(options["max-wait"], BLOCKING_WAIT_SECONDS, RUN_MAX_WAIT_LIMIT) * 1000 };
 }
 
 /**

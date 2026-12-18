@@ -280,19 +280,39 @@ export function formatDuration(ms) {
   return `${h}h ${rm}m`;
 }
 
+const FLOW_PARENT = /^(fanout|best-of|queue)-/;
+
+/**
+ * Whether a parent job (fanout, best-of, queue) started this job, directly or
+ * through the escalation retries and follow-ups of such a child. Job ids
+ * start with their type, so this holds also after the parent was pruned.
+ * @param {object} job
+ * @param {Map<string, object>} byId - the workspace's jobs by id
+ * @returns {boolean}
+ */
+export function isFlowChild(job, byId) {
+  const seen = new Set();
+  for (let current = job; current?.parentJobId && !seen.has(current.id); current = byId.get(current.parentJobId)) {
+    if (FLOW_PARENT.test(current.parentJobId)) return true;
+    seen.add(current.id);
+  }
+  return false;
+}
+
 /**
  * The newest task job that has an OpenCode session, limited to the current
  * Claude session when its ID is known. Jobs a parent job started (fanout
  * tasks, best-of candidates, queue items) are left out: they may have run in
- * a worktree that no longer exists.
+ * a worktree that no longer exists. Follow-ups and resumed tasks count.
  * @param {object[]} jobs
  * @param {string|undefined} claudeSessionId
  * @param {(job: object) => boolean} [accept] - extra filter, e.g. on status
  * @returns {object|null}
  */
 export function latestTaskSession(jobs, claudeSessionId, accept = () => true) {
+  const byId = new Map((jobs ?? []).map((j) => [j.id, j]));
   const candidates = (jobs ?? []).filter((j) =>
-    j.type === "task" && j.opencodeSessionId && !j.parentJobId &&
+    j.type === "task" && j.opencodeSessionId && !isFlowChild(j, byId) &&
     (!claudeSessionId || j.sessionId === claudeSessionId) && accept(j));
   return sortJobsNewestFirst(candidates)[0] ?? null;
 }

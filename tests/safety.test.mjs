@@ -349,9 +349,10 @@ test("undo reverts only what OpenCode changed; other changes made while the job 
   assert.equal(task.exitCode, 0, task.stderr);
   assert.doesNotMatch(task.stdout, /changed outside the edit rules/, "other people's changes are not blamed on the job");
   const jobId = jobIdOf(task.stdout);
-  assert.deepEqual((await refsUnder(repo, `refs/opencode/jobs/${jobId}/`)).sort(), [
-    `refs/opencode/jobs/${jobId}/after`, `refs/opencode/jobs/${jobId}/before`,
-  ], "the snapshots are pinned against git gc");
+  const pins = (await refsUnder(repo, "refs/opencode/")).filter((ref) => ref.includes(`/jobs/${jobId}/`)).sort();
+  assert.equal(pins.length, 2, "the snapshots are pinned against git gc");
+  assert.match(pins[0], new RegExp(`^refs/opencode/[0-9a-f]{16}/jobs/${jobId}/after$`), "the pins are kept apart per workspace");
+  assert.match(pins[1], new RegExp(`/jobs/${jobId}/before$`));
 
   const dry = await run.exec({ cwd: repo }, "undo", jobId, "--dry-run", "--json");
   assert.equal(dry.exitCode, 0, dry.stderr);
@@ -366,7 +367,7 @@ test("undo reverts only what OpenCode changed; other changes made while the job 
   assert.equal(fs.existsSync(path.join(repo, "c.txt")), false);
   assert.equal(fs.readFileSync(path.join(repo, "user.txt"), "utf8"), "mine\n");
   assert.equal(fs.readFileSync(path.join(repo, "README.md"), "utf8"), "# user edit\n");
-  assert.deepEqual(await refsUnder(repo, `refs/opencode/jobs/${jobId}/`), [], "undo drops the pins");
+  assert.deepEqual((await refsUnder(repo, "refs/opencode/")).filter((ref) => ref.includes(`/${jobId}/`)), [], "undo drops the pins");
   assert.match((await run.exec({ cwd: repo }, "result", jobId)).stdout, /Left alone \(changed while the job ran, but not by OpenCode\): README\.md, user\.txt/);
 });
 
@@ -447,13 +448,19 @@ test("--allow-path outside the workspace is rejected before any job or request",
   assert.match(inside.stdout, /Allowed paths\*\*: \.\/README\.md/);
 });
 
-test("a task removes the snapshot refs of jobs that are no longer recorded", async (t) => {
+test("a task removes the snapshot refs of its workspace's jobs that are no longer recorded, and no other workspace's", async (t) => {
   const { baseUrl } = await serveV2(t);
   const run = cli(t, baseUrl);
   const repo = await createGitRepo(t);
+  const first = await run.exec({ cwd: repo }, "task", "Reply");
+  assert.equal(first.exitCode, 0, first.stderr);
+  const own = (await refsUnder(repo, "refs/opencode/")).find((ref) => ref.includes(`/jobs/${jobIdOf(first.stdout)}/`));
+  const root = own.slice(0, own.indexOf("/jobs/") + "/jobs".length);
   const tree = (await runCommand("git", ["rev-parse", "HEAD^{tree}"], { cwd: repo })).stdout.trim();
-  await runCommand("git", ["update-ref", "refs/opencode/jobs/task-gone/before", tree], { cwd: repo });
+  const others = ["refs/opencode/0123456789abcdef/jobs/task-other/before", "refs/opencode/jobs/task-legacy/before"];
+  for (const ref of [`${root}/task-gone/before`, ...others]) await runCommand("git", ["update-ref", ref, tree], { cwd: repo });
   const task = await run.exec({ cwd: repo }, "task", "Reply");
   assert.equal(task.exitCode, 0, task.stderr);
-  assert.deepEqual(await refsUnder(repo, "refs/opencode/jobs/task-gone/"), []);
+  assert.deepEqual(await refsUnder(repo, `${root}/task-gone/`), []);
+  for (const ref of others) assert.deepEqual(await refsUnder(repo, ref), [ref], "refs another worktree pinned stay");
 });

@@ -36,6 +36,12 @@ const RULES = [
     group: 1,
     accept: (value) => /[A-Za-z]/.test(value) && /\d/.test(value) && new Set(value).size >= 8,
   },
+  {
+    kind: "password assignment",
+    pattern: /\b[\w.-]*(?:passw(?:or)?d|passphrase|pwd)["']?\s*[:=]\s*(?:"([^"\s]{8,})"|'([^'\s]{8,})'|([^\s"'`,;]{8,}))/gi,
+    group: [1, 2, 3],
+    accept: (value) => /[A-Za-z]/.test(value) && /[\d]|[^\w.]/.test(value) && !/[()]/.test(value) && !/^[$%]/.test(value),
+  },
 ];
 
 /**
@@ -65,7 +71,7 @@ export function scanSecrets(text) {
   const seen = new Set();
   for (const rule of RULES) {
     for (const match of source.matchAll(rule.pattern)) {
-      const value = rule.group ? match[rule.group] : match[0];
+      const value = rule.group ? [rule.group].flat().map((group) => match[group]).find(Boolean) : match[0];
       if (!value || PLACEHOLDER.test(value) || (rule.accept && !rule.accept(value, match))) continue;
       const line = lineOf(match.index + match[0].indexOf(value));
       const key = `${line}:${value}`;

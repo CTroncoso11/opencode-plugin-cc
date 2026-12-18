@@ -14,19 +14,17 @@ function cacheLine(cache) {
   return cache?.bypassed ? "- **Review Cache**: skipped (--no-cache)" : null;
 }
 
-registerReportSection({
-  id: "review",
-  order: 150,
-  render: (job) => {
-    const review = job.type === "review" ? job.review : null;
-    if (!review) return null;
-    const lines = [cacheLine(review.cache)];
-    if (review.adversarial) {
-      lines.push(
-        `- **Adversarial Model**: ${review.adversarial.model ?? "agent default"} (${review.adversarial.source})`,
-        `- **Adversarial Session**: ${review.adversarial.sessionId ?? "none"}`,
-      );
-    }
-    return lines.filter(Boolean).join("\n") || null;
-  },
-});
+function renderReviewLines(job) {
+  const review = job.type === "review" ? job.review : null;
+  if (!review) return null;
+  const lines = [cacheLine(review.cache)];
+  if (review.adversarial) {
+    lines.push(
+      `- **Adversarial Model**: ${review.adversarial.model ?? "agent default"} (${review.adversarial.source})`,
+      `- **Adversarial Session**: ${review.adversarial.sessionId ?? "none"}`,
+    );
+  }
+  return lines.filter(Boolean).join("\n") || null;
+}
+
+registerReportSection({ id: "review", order: 110, render: renderReviewLines, summary: renderReviewLines });

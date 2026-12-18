@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getConfig } from "./config.mjs";
-import { isPinnedJob, listWorkspaceStates, loadState, pruneJobs, stateRoot, updateState } from "./state.mjs";
+import { listWorkspaceStates, loadState, pinnedJobIds, pruneJobs, stateRoot, updateState } from "./state.mjs";
 
 const DAY_MS = 86_400_000;
 const ORPHAN_GRACE_MS = 3_600_000;
@@ -25,7 +25,10 @@ function finishedAt(job) {
  */
 export function selectJobsToKeep(jobs, { days, maxJobs, now = Date.now() }) {
   let kept = jobs;
-  if (days > 0) kept = kept.filter((job) => isPinnedJob(job) || finishedAt(job) >= now - days * DAY_MS);
+  if (days > 0) {
+    const pinned = pinnedJobIds(jobs);
+    kept = kept.filter((job) => pinned.has(job.id) || finishedAt(job) >= now - days * DAY_MS);
+  }
   if (maxJobs > 0) kept = pruneJobs(kept, maxJobs);
   return kept;
 }

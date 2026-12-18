@@ -1,14 +1,13 @@
 import { readPrompt } from "../lib/args.mjs";
 import { usageError } from "../lib/errors.mjs";
-import { commandContext, commandName, connectChecked, requireJob } from "../lib/cli.mjs";
+import { commandContext, connectChecked, requireJob } from "../lib/cli.mjs";
 import { getConfig } from "../lib/config.mjs";
 import { escalationChain, routeModel } from "../lib/model-routing.mjs";
 import { loadState } from "../lib/state.mjs";
 import { isActiveJob, latestTaskSession } from "../lib/job-control.mjs";
 import { createJobRecord, getClaudeSessionId } from "../lib/tracked-jobs.mjs";
-import { BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "../lib/job-wait.mjs";
 import { taskIsolation } from "../lib/isolation.mjs";
-import { launchTask } from "../lib/task-launch.mjs";
+import { blockingWait, launchTask } from "../lib/task-launch.mjs";
 import { startApproval } from "../lib/plan-first.mjs";
 
 export const schema = {
@@ -19,7 +18,8 @@ export const schema = {
 export async function run(argv) {
   const startedAt = Date.now();
   const { options, positional, workspace } = await commandContext(argv, schema, "task");
-  if (options.approve) return startApproval(workspace, String(options["resume-job"]), options, positional);
+  const wait = blockingWait(options, startedAt);
+  if (options.approve) return startApproval(workspace, String(options["resume-job"]), options, positional, { wait });
 
   const taskText = readPrompt(options, positional);
   if (!taskText) {
@@ -28,13 +28,6 @@ export async function run(argv) {
   if ([options["resume-last"], options["resume-job"], options.fresh].filter(Boolean).length > 1) {
     throw usageError("Use only one of --resume-last, --resume-job and --fresh.");
   }
-  if (options.background && options.wait) {
-    throw usageError(commandName() === "run"
-      ? "run always waits; use task --background to start without waiting."
-      : "Use only one of --background and --wait.");
-  }
-  if (options["max-wait"] !== undefined && !options.wait) throw usageError("--max-wait needs --wait (or the run subcommand).");
-  const maxWait = options.wait ? parseMaxWait(options["max-wait"], BLOCKING_WAIT_SECONDS, RUN_MAX_WAIT_LIMIT) : 0;
 
   const isWrite = options.agent !== "plan";
   const agentName = options.agent ?? "build";
@@ -51,7 +44,6 @@ export async function run(argv) {
   const isolation = await taskIsolation(workspace, { isolate: options.isolate === true, resumeSessionId });
   const job = createJobRecord(workspace, "task", { agent: agentName, model: request.model, resumeSessionId, request, routing, ...isolation });
 
-  const wait = options.wait ? { startedAt, deadline: startedAt + maxWait * 1000 } : null;
   return launchTask(workspace, job, { background: !!options.background, wait });
 }
 

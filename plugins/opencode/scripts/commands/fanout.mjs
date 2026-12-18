@@ -4,6 +4,7 @@ import path from "node:path";
 import { readPrompt } from "../lib/args.mjs";
 import { usageError } from "../lib/errors.mjs";
 import { commandContext } from "../lib/cli.mjs";
+import { assertNoSecrets } from "../lib/secret-scan.mjs";
 import {
   withTaskOptions, taskRequest, checkModels, resolveBase, startParent, coordinateParent, applyEntries, describeApply,
   saveEntries, followUpParent, deriveTitle, parentMaxWait,
@@ -15,7 +16,7 @@ const ACTIONS = new Set(["apply", "discard", "diff"]);
 
 export const schema = {
   valueOptions: ["tasks-file", "concurrency", "base", "title", "verify", "setup", "max-wait", "job-id"],
-  booleanOptions: ["apply", "background", "isolate"],
+  booleanOptions: ["apply", "background"],
   listOptions: ["task"],
 };
 
@@ -28,6 +29,12 @@ export async function run(argv) {
   }
 
   const tasks = readTasks(options);
+  if (!options["allow-secrets"]) {
+    for (const [index, task] of tasks.entries()) {
+      assertNoSecrets(task.prompt, { what: `Task ${index + 1}` });
+      if (task.title) assertNoSecrets(task.title, { what: `The title of task ${index + 1}` });
+    }
+  }
   const concurrency = options.concurrency === undefined ? tasks.length : Number(options.concurrency);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw usageError("--concurrency must be a whole number of 1 or more.");
   const maxWait = parentMaxWait(options);

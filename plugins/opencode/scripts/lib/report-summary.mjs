@@ -1,6 +1,8 @@
 // Summary reports: the full report goes to a file and the caller gets a short
 // summary with its path (--summary, or the reportMode setting). Packs that add
-// job fields show them here through a section's `summary` renderer.
+// job fields show them here through a section's `summary` renderer: a summary
+// made of `- **Name**: value` lines joins the header's field list, any other
+// summary is a block before or after the output excerpt, by its order.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -11,6 +13,7 @@ import { jobReportPath } from "./state.mjs";
 
 export const EXCERPT_LINES = 15;
 export const EXCERPT_CHARS = 1500;
+const OUTPUT_ORDER = 200;
 
 /**
  * `--full` and `--summary` of the current call win, then the flags the task
@@ -69,7 +72,10 @@ export function renderSummary(job, resultData, reportFile) {
 
   const extras = sections
     .filter((section) => section.id !== "header" && typeof section.summary === "function")
-    .map((section) => section.summary(job, resultData));
+    .map((section) => ({ order: section.order, text: section.summary(job, resultData) }))
+    .filter((extra) => extra.text);
+  const fields = extras.filter((extra) => extra.text.startsWith("- ")).map((extra) => extra.text);
+  const blocks = (before) => extras.filter((extra) => !extra.text.startsWith("- ") && (extra.order < OUTPUT_ORDER) === before).map((extra) => extra.text);
 
   const output = splitSection(render("output"));
   let outputBlock = null;
@@ -83,7 +89,7 @@ export function renderSummary(job, resultData, reportFile) {
     ].join("\n");
   }
 
-  return [`${header}\n- **Full Report**: ${reportFile.replace(/\\/g, "/")}`, ...extras, outputBlock]
+  return [[header, `- **Full Report**: ${reportFile.replace(/\\/g, "/")}`, ...fields].join("\n"), ...blocks(true), outputBlock, ...blocks(false)]
     .filter(Boolean)
     .join("\n\n");
 }

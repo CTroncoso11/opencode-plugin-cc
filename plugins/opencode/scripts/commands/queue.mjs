@@ -134,10 +134,10 @@ async function runQueue(workspace, runnerId) {
       const entries = [];
       let failed = 0;
       while (!cancelled()) {
-        const item = claimNextItem(workspace, runnerId);
-        if (!item) break;
-        const entry = createChildJob(workspace, runnerId, { label: item.title, title: item.title, request: item.request }, entries.length + 1);
-        updateItem(workspace, item.id, { jobId: entry.jobId });
+        const claimed = claimNextItem(workspace, runnerId, (item) =>
+          createChildJob(workspace, runnerId, { label: item.title, title: item.title, request: item.request }, entries.length + 1));
+        if (!claimed) break;
+        const { item, job: entry } = claimed;
         entries.push(entry);
         saveEntries(workspace, runnerId, entries, { title: queueTitle(entries.length) });
         report("running", `Running ${item.id} as ${entry.jobId}`);
@@ -145,7 +145,7 @@ async function runQueue(workspace, runnerId) {
           start: (id) => startTaskWorker(workspace, id), concurrency: 1, shouldStop: cancelled,
         });
         const job = await settleChild(workspace, runnerId, entries, entries.length - 1);
-        updateItem(workspace, item.id, { status: job.status, finishedAt: job.completedAt ?? new Date().toISOString() });
+        updateItem(workspace, item.id, { jobId: job.id, status: job.status, finishedAt: job.completedAt ?? new Date().toISOString() });
         log(`${item.id} ${job.status}`);
         if (job.status !== "completed") {
           failed += 1;

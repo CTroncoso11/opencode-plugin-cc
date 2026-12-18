@@ -5,7 +5,7 @@ import { snapshotWorktree } from "./git.mjs";
 import { upsertJob } from "./state.mjs";
 import { findJob } from "./job-control.mjs";
 import { runTrackedJob, recordOutcome } from "./tracked-jobs.mjs";
-import { createJobContext, listJobHooks, runJobHooks } from "./job-hooks.mjs";
+import { createJobContext, listJobHooks, runAfterRunHooks, runJobHooks } from "./job-hooks.mjs";
 
 /**
  * @param {string} workspace
@@ -57,13 +57,13 @@ export async function runTask(workspace, jobId, request) {
       await recordOutcome(workspace, jobId, outcomeOf(response));
       const outcome = { ok: true, text: extractResponseText(response), response };
       afterRunStarted = true;
-      await runJobHooks("onAfterRun", ctx, outcome);
+      await runAfterRunHooks(ctx, outcome);
       if (!outcome.ok) throw outcome.error ?? new Error("A job hook failed the run.");
       return { rendered: outcome.text, summary: outcome.text.slice(0, 500) };
     } catch (error) {
       if (!afterRunStarted) {
         await recordOutcome(workspace, jobId, outcomeOf(null)).catch(() => {});
-        await runJobHooks("onAfterRun", ctx, { ok: false, error }).catch(() => {});
+        await runAfterRunHooks(ctx, { ok: false, error }).catch(() => {});
       }
       throw error;
     }

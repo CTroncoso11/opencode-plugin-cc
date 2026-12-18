@@ -5,7 +5,7 @@
 
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { isProcessAlive, killProcessTree } from "./process.mjs";
+import { isProcessAlive, isScriptProcess, killProcessTree } from "./process.mjs";
 import { connect } from "./opencode-server.mjs";
 import { upsertJob } from "./state.mjs";
 import { activeChildJobs, findJob, isActiveJob } from "./job-control.mjs";
@@ -15,6 +15,7 @@ import { recordJobOutcome } from "./tracked-jobs.mjs";
 import { recordStoppedJob } from "./isolation.mjs";
 
 const WORKER_EXIT_WAIT_MS = 3000;
+const COMPANION_SCRIPT_NAME = "opencode-companion.mjs";
 
 /**
  * Whether a job can still be stopped: it runs, or it failed and its worker is
@@ -59,12 +60,13 @@ async function abortJob(workspace, job) {
 
 /**
  * Stop the job's worker with the processes it started, and wait briefly for
- * it to exit.
+ * it to exit. A pid that no longer runs the companion (the worker died and
+ * the system gave the pid to another program) is left alone.
  * @param {number|undefined} pid
  * @returns {Promise<boolean>} whether a worker was signalled
  */
 async function stopWorker(pid) {
-  if (!pid || pid === process.pid || !isProcessAlive(pid)) return false;
+  if (!pid || pid === process.pid || !isScriptProcess(pid, COMPANION_SCRIPT_NAME)) return false;
   killProcessTree(pid);
   const deadline = Date.now() + WORKER_EXIT_WAIT_MS;
   while (isProcessAlive(pid) && Date.now() < deadline) await delay(100);

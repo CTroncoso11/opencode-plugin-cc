@@ -20,6 +20,10 @@ import { gateSkipDecision, recordGateStop, resolveGateModel } from "./lib/review
 import { readHookInput } from "./lib/hook-input.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "..");
+// hooks.json gives the Stop hook 900 s; the review must end before that, so
+// the session is interrupted and the gate's spend is still audited.
+const GATE_TIMEOUT_MS = Number(process.env.OPENCODE_GATE_TIMEOUT_MS) || 840_000;
+const HOOK_STARTED_AT = Date.now();
 
 function runningTaskNote(state, sessionId) {
   const active = (state.jobs ?? []).filter((job) => isActiveJob(job) && (!sessionId || job.sessionId === sessionId));
@@ -135,6 +139,7 @@ async function main() {
       agent: "plan",
       allowShell: true,
       model,
+      timeoutMs: Math.max(1, GATE_TIMEOUT_MS - (Date.now() - HOOK_STARTED_AT)),
     });
     const verdict = parseStopReviewOutput(extractResponseText(response));
     if (!verdict.ok) {

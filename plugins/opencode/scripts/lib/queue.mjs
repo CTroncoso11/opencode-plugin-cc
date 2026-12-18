@@ -6,6 +6,7 @@ import { withFileLock } from "./file-lock.mjs";
 import { isProcessAlive } from "./process.mjs";
 import { generateJobId, stateRoot } from "./state.mjs";
 import { findJob, isActiveJob } from "./job-control.mjs";
+import { escalationPending, latestAttempt } from "./model-routing.mjs";
 
 /**
  * @typedef {{ id: string, title: string, request: object, status: string, jobId: string|null, addedAt: string, startedAt: string|null, finishedAt: string|null }} QueueItem
@@ -59,19 +60,25 @@ export function isRunnerAlive(workspace, runnerId) {
 
 /**
  * Bring items in line with their jobs: a running item whose job finished
- * takes the job's status; one that never got a job goes back to queued.
+ * (with the last attempt of an --escalate chain) takes the job's status.
+ * The runner claims an item and creates its job under the queue lock, so
+ * only an item from an older queue file can run without a job; it goes back
+ * to queued.
  * @param {string} workspace
  * @param {Queue} queue - changed in place
  */
 export function reconcileQueue(workspace, queue) {
   for (const item of queue.items) {
     if (item.status !== "running") continue;
-    const job = item.jobId ? findJob(workspace, item.jobId) : null;
-    if (!item.jobId) item.status = "queued";
-    else if (!isActiveJob(job)) {
-      item.status = job?.status ?? "failed";
-      item.finishedAt = item.finishedAt ?? job?.completedAt ?? new Date().toISOString();
+    if (!item.jobId) {
+      item.status = "queued";
+      continue;
     }
+    const first = findJob(workspace, item.jobId);
+    const job = first ? latestAttempt(workspace, first) : null;
+    if (isActiveJob(job) || escalationPending(job)) continue;
+    item.status = job?.status ?? "failed";
+    item.finishedAt = item.finishedAt ?? job?.completedAt ?? new Date().toISOString();
   }
 }
 
@@ -107,18 +114,23 @@ export function findItem(queue, ref) {
 
 /**
  * Take the next queued item for a runner, or null when the runner no longer
- * owns the queue or nothing is queued.
+ * owns the queue or nothing is queued. `createJob` makes the item's job in
+ * the same critical section, so no other call sees a running item without
+ * its job.
+ * @template T
  * @param {string} workspace
  * @param {string} runnerId
- * @returns {QueueItem|null}
+ * @param {(item: QueueItem) => T & { jobId: string }} createJob
+ * @returns {{ item: QueueItem, job: T }|null}
  */
-export function claimNextItem(workspace, runnerId) {
+export function claimNextItem(workspace, runnerId, createJob) {
   return updateQueue(workspace, (queue) => {
     if (queue.runner !== runnerId) return null;
     const item = queue.items.find((i) => i.status === "queued");
     if (!item) return null;
-    Object.assign(item, { status: "running", startedAt: new Date().toISOString() });
-    return { ...item };
+    const job = createJob({ ...item });
+    Object.assign(item, { status: "running", startedAt: new Date().toISOString(), jobId: job.jobId });
+    return { item: { ...item }, job };
   });
 }
 

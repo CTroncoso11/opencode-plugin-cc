@@ -195,6 +195,8 @@ test("answer --reject dismisses a question and --no-questions keeps them denied"
   const dismissed = await run("answer", jobID, "--reject", "decide yourself");
   assert.equal(dismissed.exitCode, 0, dismissed.stderr);
   assert.match(dismissed.stdout, /dismissed \(decide yourself\)/);
+  assert.match(dismissed.stdout, /ends OpenCode's current step[\s\S]*followup /, "a dismissed question is not reported as a run that goes on");
+  assert.doesNotMatch(dismissed.stdout, /OpenCode continues/);
   const cancel = calls.find((c) => c.method === "DELETE" && c.path.endsWith("/form/frm_color"));
   assert.equal(cancel.query.get("message"), "decide yourself");
   assert.equal((await run("wait-and-result", jobID, "--max-wait", "10")).exitCode, 0);
