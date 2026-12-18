@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it, test, type TestContext } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
-import { field, jsonField, records, useDataDir } from "./support.ts";
+import { field, jsonField, records, useDataDir, waitFor } from "./support.ts";
 import { cli, runStopHook, serveV2, type CliRunner } from "./v2-fixture.mjs";
 import { readAudit } from "../plugins/opencode/src/lib/audit.ts";
 import { autoHealJob } from "../plugins/opencode/src/lib/auto-heal.ts";
@@ -147,7 +147,7 @@ describe("job selection", () => {
       cleanupTmpDir(dir);
     });
     await new Promise((resolve) => child.once("spawn", resolve));
-    assert.equal(isScriptProcess(child.pid, "pid-probe.mjs"), true);
+    await waitFor("the probe command line", () => isScriptProcess(child.pid, "pid-probe.mjs"));
     assert.equal(isScriptProcess(child.pid, "opencode-companion."), false);
     assert.equal(isScriptProcess(999_999_999, "opencode-companion."), false);
   });

@@ -14,6 +14,7 @@ const IS_WINDOWS = process.platform === "win32";
 export const MAX_VERIFY_RETRIES = 10;
 const VERIFY_TIMEOUT_MS = Number(process.env["OPENCODE_VERIFY_TIMEOUT_MS"]) || 900_000;
 const OUTPUT_LIMIT = 8_000;
+const PIPE_DRAIN_MS = 1_000;
 const TERMINATING: ReadonlyArray<NodeJS.Signals> = ["SIGTERM", "SIGINT"];
 
 export interface VerifyValidation {
@@ -133,7 +134,19 @@ export function runVerifyCommand(cmd: string, { cwd, signal, timeoutMs = VERIFY_
       resolve({ passed: exitCode === 0 && !timedOut, exitCode, timedOut, output: tailText(output) });
     };
     child.on("error", (err) => done(null, err));
-    child.on("close", (code) => done(code));
+    let drain: NodeJS.Timeout | undefined;
+    // A background process the command started can keep the pipes open after
+    // the command exits; stop reading them so the run still ends.
+    child.once("exit", () => {
+      drain = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, PIPE_DRAIN_MS);
+    });
+    child.on("close", (code) => {
+      clearTimeout(drain);
+      done(code);
+    });
   });
 }
 

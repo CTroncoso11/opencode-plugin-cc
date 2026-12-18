@@ -6,6 +6,8 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "../../helpers.mjs";
 import { useDataDir } from "../../support.ts";
+
+export { sleep, waitFor } from "../../support.ts";
 import { serveV2, type V2Fixture, type V2Options } from "../../v2-fixture.mjs";
 import type { ParallelEntry } from "../../../plugins/opencode/src/lib/parallel.ts";
 import { upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
@@ -76,14 +78,6 @@ export const markJob = (workspace: string, id: string, status: string, extra: Re
   upsertJob(workspace, { id, status, ...extra });
 };
 
-/** Poll until `done` holds (default: up to 20 s); fails the test with `what` otherwise. */
-export async function waitFor(what: string, done: () => boolean, timeoutMs = 20_000): Promise<void> {
-  for (const start = Date.now(); !done(); await sleep(25)) {
-    if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${what}`);
-  }
-}
-
-export const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A completed child with a worktree folder on disk and its job record. */
 export function child(t: TestContext, workspace: string, n: number, fields: Partial<ParallelEntry> = {}, status = "completed"): ParallelEntry {

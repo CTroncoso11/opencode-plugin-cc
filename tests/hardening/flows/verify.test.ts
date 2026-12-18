@@ -280,7 +280,7 @@ describe("runVerifyCommand edge cases", () => {
     }
   });
 
-  it("kills the command but leaves the process to the command runtime when the worker is told to stop", async () => {
+  it("kills the command but leaves the process to the command runtime when the worker is told to stop", async (t) => {
     const exits: Array<number | undefined> = [];
     const realExit = process.exit;
     process.exit = ((code?: number) => {
@@ -288,8 +288,12 @@ describe("runVerifyCommand edge cases", () => {
     }) as typeof process.exit;
     try {
       const listening = process.listenerCount("SIGTERM");
-      const pending = runVerifyCommand(node("setTimeout(()=>{},30000)"), { cwd: process.cwd() });
+      const dir = createTmpDir("verify-stop");
+      t.after(() => cleanupTmpDir(dir));
+      const started = path.join(dir, "started").replaceAll("\\", "/");
+      const pending = runVerifyCommand(node(`require('fs').writeFileSync('${started}','');setTimeout(()=>{},30000)`), { cwd: process.cwd() });
       await waitFor("the stop handler", () => process.listenerCount("SIGTERM") > listening);
+      await waitFor("the command to start", () => fs.existsSync(started));
       process.emit("SIGTERM");
       const run = await pending;
       assert.equal(run.passed, false);
@@ -298,6 +302,14 @@ describe("runVerifyCommand edge cases", () => {
       process.exit = realExit;
     }
     assert.deepEqual(exits, []);
+  });
+
+  it("ends soon after the command exits even when a process it started keeps the output pipes open", async () => {
+    const holder = "require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},8000)'],{stdio:'inherit',detached:true}).unref()";
+    const startedAt = Date.now();
+    const run = await runVerifyCommand(node(holder), { cwd: process.cwd() });
+    assert.equal(run.passed, true, run.output);
+    assert.ok(Date.now() - startedAt < 6_000, "the run did not wait for the background process");
   });
 
   it("falls back to the platform shell when sh is not on the PATH", { skip: process.platform !== "win32" && "sh is /bin/sh here" }, (t) => {

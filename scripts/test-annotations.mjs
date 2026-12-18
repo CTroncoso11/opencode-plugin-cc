@@ -31,9 +31,9 @@ for (const [index, line] of lines.entries()) {
     .filter(Boolean)
     .slice(0, 12)
     .join("\n");
-  const file = location ? location[1].replace(/^.*?[\\/](tests[\\/])/, "$1").replaceAll("\\", "/") : "";
-  const position = location ? `file=${file},line=${location[2]},` : "";
-  console.log(`::error ${position}title=${escapeData(failed[1]).replaceAll(",", "%2C").replaceAll(":", "%3A")}::${escapeData(detail)}`);
+  const file = location?.[1] ? location[1].replace(/^.*?[\\/](tests[\\/])/, "$1").replaceAll("\\", "/") : "";
+  const position = file && location?.[2] ? `file=${file},line=${location[2]},` : "";
+  console.log(`::error ${position}title=${escapeData(failed[1] ?? "").replaceAll(",", "%2C").replaceAll(":", "%3A")}::${escapeData(detail)}`);
   count += 1;
 }
 console.log(`${count} failed test(s) annotated.`);

@@ -12,18 +12,11 @@ import { ProcessLive, Process } from "../../../plugins/opencode/src/core/service
 import { CommandFailedError } from "../../../plugins/opencode/src/core/errors.ts";
 import { tempDir, withEnv } from "./harness.ts";
 import { childExit } from "../../helpers.mjs";
+import { waitFor } from "../../support.ts";
 
 const NODE = process.execPath;
 const SLEEP_MS = 30_000;
 const sleeper = ["-e", `setTimeout(() => {}, ${SLEEP_MS})`];
-
-async function until(condition: () => boolean, timeoutMs = 20_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    assert.ok(Date.now() < deadline, "condition not met in time");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 const exists = (...files: string[]) => (file: string): boolean => files.includes(file);
 
@@ -122,7 +115,7 @@ test("spawnDetached writes the child's output to a log file and the child outliv
   const log = path.join(dir, "out.log");
   const child = spawnDetached(NODE, ["-e", "console.log('from child')"], { logFile: log, cwd: dir });
   assert.ok(child.pid);
-  await until(() => fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("from child"));
+  await waitFor("the child to write its log", () => fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("from child"));
   const survivor = spawnDetached(NODE, sleeper);
   const survivorPid = survivor.pid;
   assert.ok(survivorPid);
@@ -140,7 +133,7 @@ test("spawnOrphan returns a live pid, and a bad command rejects", async () => {
   } finally {
     killProcessTree(pid);
   }
-  await until(() => !isProcessAlive(pid));
+  await waitFor("the process to exit", () => !isProcessAlive(pid));
   await assert.rejects(spawnOrphan(path.resolve("no-such-command-here.exe"), []), /spawn .*no-such-command-here\.exe ENOENT|ENOENT: .*(?:uv|posix)_spawn '.*no-such-command-here\.exe'/);
 });
 
@@ -179,7 +172,7 @@ test("killProcessTree stops a process and ignores a missing one", async () => {
   killProcessTree(2 ** 22 - 1);
   const pid = await spawnOrphan(NODE, sleeper);
   killProcessTree(pid);
-  await until(() => !isProcessAlive(pid));
+  await waitFor("the process to exit", () => !isProcessAlive(pid));
 });
 
 test("killProcessTree swallows a missing process group and an already dead process", async (t) => {
@@ -224,7 +217,7 @@ test("the Process service starts and kills orphans, and reports a launch failure
   const pid = await runProcess((p) => p.spawnOrphan(NODE, sleeper));
   assert.equal(await runProcess((p) => p.isAlive(pid)), true);
   await runProcess((p) => p.killTree(pid));
-  await until(() => !isProcessAlive(pid));
+  await waitFor("the process to exit", () => !isProcessAlive(pid));
   const failure = await Effect.runPromise(Effect.exit(Effect.gen(function* () {
     return yield* (yield* Process).spawnOrphan(path.resolve("none-here.exe"), []);
   })).pipe(Effect.provide(ProcessLive)));
@@ -239,7 +232,7 @@ test("a scoped child is killed when its scope closes first", async () => {
     assert.equal(isProcessAlive(child.pid), true);
     return child.pid;
   })).pipe(Effect.provide(ProcessLive)));
-  await until(() => !isProcessAlive(pid));
+  await waitFor("the process to exit", () => !isProcessAlive(pid));
 });
 
 test("a scoped child that already exited reports its code and is not killed again", async () => {
@@ -258,10 +251,10 @@ test("interrupting a fiber that owns a scoped child kills the child", async () =
       childPid = child.pid;
       yield* child.exited;
     })));
-    yield* Effect.promise(() => until(() => childPid > 0));
+    yield* Effect.promise(() => waitFor("the child pid", () => childPid > 0));
     yield* Fiber.interrupt(fiber);
   }).pipe(Effect.provide(ProcessLive)));
-  await until(() => !isProcessAlive(childPid));
+  await waitFor("the process to exit", () => !isProcessAlive(childPid));
 });
 
 test("a scoped child that cannot start fails with CommandFailedError", async () => {
