@@ -11,7 +11,8 @@ import { CommandFailedError, OpenCodeError, UsageError, type CompanionFailure } 
 import { AuditLog } from "../../plugins/opencode/src/core/services/AuditLog.ts";
 import { CompanionConfig } from "../../plugins/opencode/src/core/services/CompanionConfig.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
-import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts";
+import { JobHealer, type HealEntry } from "../../plugins/opencode/src/core/services/JobHealer.ts";
+import { JobPruner, type PruneReport, type PruneRequest } from "../../plugins/opencode/src/core/services/JobPruner.ts";
 import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
@@ -63,6 +64,21 @@ export interface World {
   readonly modelChoices?: Readonly<Record<string, ModelChoice>>;
   /** Called by Settings.set; fails to reject the value. */
   readonly setSetting?: (scope: string, keyPath: string, value: unknown) => Effect.Effect<void, CompanionFailure>;
+  /** The URL OpenCode.endpoint finds. */
+  readonly endpoint?: string;
+  readonly pluginDataEnv?: string;
+  /** Defaults to "linux". */
+  readonly platform?: NodeJS.Platform;
+  /** Answers Process.run for commands other than `<binary> --version`. */
+  readonly run?: (command: string, args: ReadonlyArray<string>) => Effect.Effect<CommandResult>;
+  /** Jobs JobHealer.healable reports as stuck. */
+  readonly stuckJobIds?: ReadonlyArray<string>;
+  /** What JobHealer.healEach does to a job; skipped when undefined. */
+  readonly healAction?: (jobId: string, dryRun: boolean) => HealEntry | undefined;
+  /** Settings per workspace, over CONFIG_DEFAULTS. */
+  readonly settings?: Readonly<Record<string, Partial<Config>>>;
+  /** What JobPruner.prune reports; defaults to an empty report that keeps every job. */
+  readonly prune?: (workspace: string, request: PruneRequest) => PruneReport;
 }
 
 export interface Recorder {
@@ -81,9 +97,14 @@ export interface Recorder {
   readonly checkedModels: string[];
   readonly settingWrites: Array<{ readonly scope: string; readonly keyPath: string; readonly value: unknown }>;
   readonly appended: Array<{ readonly workspace: string; readonly record: JsonRecord }>;
+  readonly healRequests: Array<{ readonly workspace: string; readonly jobIds: ReadonlyArray<string>; readonly dryRun: boolean }>;
+  readonly pruned: Array<{ readonly workspace: string; readonly request: PruneRequest }>;
+  readonly swept: string[];
+  readonly processRuns: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }>;
 }
 
-export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace;
+export type TestServices =
+  | AuditLog | CompanionConfig | Git | JobHealer | JobPruner | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace;
 
 const AGENT_DEFAULT: ModelChoice = { model: undefined, source: "agent default", profile: null };
 
@@ -92,7 +113,7 @@ const notInTests = (what: string) => Effect.die(`${what} is not available in uni
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
     healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], audited: [], appended: [],
-    modelRequests: [], checkedModels: [], settingWrites: [],
+    modelRequests: [], checkedModels: [], settingWrites: [], healRequests: [], pruned: [], swept: [], processRuns: [],
   };
   const stateOf = (workspace: string): WorkspaceState => ({
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
@@ -124,12 +145,32 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       diff: () => Effect.succeed(Option.none()),
       changes: () => Effect.succeed(Option.none()),
     }),
-    Layer.succeed(CompanionConfig, { claudeSessionId: world.claudeSessionId, setupRetry: SETUP_RETRY }),
+    Layer.succeed(CompanionConfig, {
+      claudeSessionId: world.claudeSessionId, setupRetry: SETUP_RETRY, pluginDataEnv: world.pluginDataEnv, platform: world.platform ?? "linux",
+    }),
     Layer.succeed(JobHealer, {
       heal: (workspace, jobIds) => Effect.sync(() => void recorder.healed.push({ workspace, jobIds })),
+      healable: (workspace, include) =>
+        Effect.succeed(stateOf(workspace).jobs.map(readJob).filter((job) => include(job) && (world.stuckJobIds?.includes(job.id) ?? false))),
+      healEach: (workspace, jobs, { dryRun }) => Effect.sync(() => {
+        recorder.healRequests.push({ workspace, jobIds: jobs.map((job) => job.id), dryRun });
+        return jobs.flatMap(({ id }) => {
+          const entry = world.healAction?.(id, dryRun);
+          return entry ? [entry] : [];
+        });
+      }),
+    }),
+    Layer.succeed(JobPruner, {
+      prune: (workspace, request) => Effect.sync(() => {
+        recorder.pruned.push({ workspace, request });
+        return world.prune?.(workspace, request)
+          ?? { workspace, removedJobs: [], removedFiles: 0, freedBytes: 0, keptJobs: stateOf(workspace).jobs.length, dryRun: request.dryRun };
+      }),
+      sweepSnapshots: (workspace) => Effect.sync(() => void recorder.swept.push(workspace)),
     }),
     Layer.succeed(OpenCode, {
       serverRunning: world.serverRunning ?? Effect.succeed(false),
+      endpoint: Effect.succeed(Option.fromUndefinedOr(world.endpoint)),
       serverVersion: ({ anyVersion }) => world.serverVersion?.(anyVersion) ?? Effect.succeed(Option.none()),
       providers: () => Effect.suspend(() => {
         recorder.providerCalls.push(recorder.providerCalls.length + 1);
@@ -167,7 +208,8 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       serverUrl: Effect.succeed(Option.fromUndefinedOr(world.serverUrl)),
     }),
     Layer.succeed(Settings, {
-      get: () => Effect.succeed(world.config ?? CONFIG_DEFAULTS),
+      get: (workspace) =>
+        Effect.succeed(world.config ?? { ...CONFIG_DEFAULTS, ...(workspace === undefined ? {} : world.settings?.[workspace]) }),
       scope: (scope) => Effect.succeed(world.scopes?.[scope] ?? {}),
       set: (scope, keyPath, value) => Effect.gen(function* () {
         const key = typeof keyPath === "string" ? keyPath : keyPath.join(".");
@@ -179,7 +221,11 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     }),
     Layer.succeed(Process, {
       which: (name) => Effect.succeed(name === "opencode" ? Option.fromUndefinedOr(world.opencodeBinary) : Option.none()),
-      run: () => world.version ?? Effect.succeed({ stdout: "opencode v2.6.3\n", stderr: "", exitCode: 0 }),
+      run: (command, args) => {
+        recorder.processRuns.push({ command, args });
+        if (world.run && args[0] !== "--version") return world.run(command, args);
+        return world.version ?? Effect.succeed({ stdout: "opencode v2.6.3\n", stderr: "", exitCode: 0 });
+      },
       isAlive: (pid) => Effect.succeed(world.alivePids?.includes(pid) ?? false),
       runsScript: (pid) => Effect.succeed(world.companionPids?.includes(pid) ?? false),
       killTree: (pid) => Effect.sync(() => void recorder.killed.push(pid)),
@@ -203,6 +249,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       }),
       setReviewGate: (workspace, enabled) =>
         Effect.sync(() => void recorder.configs.set(workspace, { ...stateOf(workspace).config, reviewGate: enabled })),
+      stateRoot: (workspace) => Effect.succeed(`${workspace}/.state`),
       jobLogPath: (workspace, jobId) => Effect.succeed(logPath(workspace, jobId)),
       readLogTail: (_workspace, jobId, lines) => Effect.succeed((world.logs?.[jobId] ?? []).slice(-lines)),
       modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>

@@ -1,8 +1,9 @@
 import { Console, Data, Effect, Layer, Option, Schedule } from "effect";
-import { compareServerVersion } from "../../../scripts/lib/version-check.mjs";
+import { compareServerVersion } from "../../lib/version-check.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { renderSetup } from "../../lib/render.ts";
 import { commandInput } from "../cli.ts";
+import { opencodeVersion } from "../installation.ts";
 import { SetupOptions } from "../domain/flags.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
@@ -34,12 +35,6 @@ interface Providers {
 
 /** The first answer listed no providers: the server may still be loading the folder. */
 class NoProvidersYet extends Data.TaggedError("NoProvidersYet") {}
-
-const opencodeVersion = (binary: string) =>
-  Effect.gen(function* () {
-    const result = yield* (yield* Process).run(binary, ["--version"]);
-    return result.exitCode === 0 ? result.stdout.trim() : null;
-  });
 
 const probeServer = Effect.gen(function* () {
   const running = yield* (yield* OpenCode).serverRunning.pipe(Effect.timeoutOption(SERVER_PROBE_TIMEOUT));

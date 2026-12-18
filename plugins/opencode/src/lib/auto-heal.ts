@@ -11,7 +11,7 @@
 // heal at the top of status-reading paths without their own error handling.
 
 import { recordAudit } from "../../scripts/lib/audit.mjs";
-import { describeActivity } from "../../scripts/lib/progress.mjs";
+import { describeActivity } from "./progress.ts";
 import { messageOf } from "./errors.ts";
 import { writeJson } from "./fs.ts";
 import { isActiveJob, type StoredJob } from "./job-control.ts";

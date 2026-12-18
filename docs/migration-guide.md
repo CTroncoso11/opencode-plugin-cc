@@ -25,22 +25,25 @@ Migrated so far (`src/lib/`): `args`, `audit`, `auto-heal`, `change-output`,
 `file-lock`, `fs`, `hook-input`, `job-control`, `job-filters`, `job-hooks`,
 `job-wait` (loads `src/core/job-wait.ts` on its first wait), `jobs`, `json`,
 `limits`, `local-day`, `model-routing`, `opencode-server`, `orphan-launcher`,
-`plugin-paths`, `process`, `progress-text`, `prompt-template`, `render`,
-`report-summary`, `review`, `review-gate`, `run-signal`, `state`,
-`task-launch`, `task-options`, `task-runner` (loads `src/core/task-runner.ts`
-on its first run), `tracked-jobs`, `usage`, `workspace`; the
-`claude-efficiency`, `cost-limits`, `model-routing` and `review` packs.
+`plugin-paths`, `process`, `progress`, `progress-text`, `prompt-template`,
+`prune`, `render`, `report-summary`, `review`, `review-gate`, `run-signal`,
+`session-diff`, `session-events`, `state`, `task-launch`, `task-options`,
+`task-runner` (loads `src/core/task-runner.ts` on its first run),
+`tracked-jobs`, `usage`, `version-check`, `workspace`; the
+`claude-efficiency`, `cost-limits`, `model-routing`, `review` and `runtime`
+packs.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), job waits
 (`src/core/job-wait.ts`: the poller, `runJobs` and `awaitJobReport` on
 `Schedule`), the subcommands `setup`, `status`, `task`, `run`, `task-worker`,
 `task-resume-candidate`, `cancel`, `cost` (server statistics in
-`src/core/spend.ts`), `config`, `models`, `result`, `wait-and-result` and
-`review`, the stop gate's review run (`src/core/stop-gate.ts`, loaded by the
-Stop hook only when a stop needs a review), and the entry points
-`src/opencode-companion.ts`, `src/session-lifecycle-hook.ts`,
-`src/stop-review-gate-hook.ts` and `src/cross-review-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
+`src/core/spend.ts`), `config`, `models`, `result`, `wait-and-result`,
+`review`, `heal`, `doctor` and `prune`, the stop gate's review run
+(`src/core/stop-gate.ts`, loaded by the Stop hook only when a stop needs a
+review), and the entry points `src/opencode-companion.ts`,
+`src/session-lifecycle-hook.ts`, `src/stop-review-gate-hook.ts` and
+`src/cross-review-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
 not migrated yet: `legacyPromise` passes the command's interruption on as a
 run signal (`src/lib/run-signal.ts`), so a task run started deep inside
 JavaScript (model routing, flows) is interrupted with its command.
@@ -78,15 +81,16 @@ chunk stays small.
 
 | Service | Methods | Live Layer |
 | --- | --- | --- |
-| `CompanionConfig` | `claudeSessionId`, `setupRetry` | environment |
+| `CompanionConfig` | `claudeSessionId`, `setupRetry`, `pluginDataEnv`, `platform` | environment |
 | `Process` | `which`, `run`, `isAlive`, `spawnOrphan`, `scoped` (a child whose process tree is killed when the scope closes early) | native on `src/lib/process.ts` |
 | `Git` | `root`, `snapshot`, `diff`, `changes` (`Option.none()` outside a repository or on a git failure) | wraps `scripts/lib/git.mjs` |
 | `Workspace` | `resolve(cwd)` | on `Git` (`WorkspaceOnGit`) |
 | `FileLock` | `lock(path)`, scoped; `LockTimeoutError` after 30 s | native, `Schedule` retries |
-| `StateStore` | `load`, `listWorkspaces`, `workspacesWith`, `setReviewGate`, `jobLogPath`, `readLogTail`, `modify` | native; `modify` runs under `FileLock` with an atomic write (`StateStoreWithLock`) |
+| `StateStore` | `load`, `listWorkspaces`, `workspacesWith`, `setReviewGate`, `stateRoot`, `jobLogPath`, `readLogTail`, `modify` | native; `modify` runs under `FileLock` with an atomic write (`StateStoreWithLock`) |
 | `Settings` | `get`, `scope`, `set`, `model` | on `src/lib/config.ts` |
-| `OpenCode` | `serverRunning`, `serverVersion`, `providers`, `lastActivity`, `backgroundJobs`, `client`, `models`, `checkModel`, `serverUrl`, `createSession`, `prompt`, `command` (a server command such as `/review`; interruption interrupts the session) | promise client of `@opencode/client` |
-| `JobHealer` | `heal(workspace, jobIds?)` | wraps the v3 `healJobs` |
+| `OpenCode` | `serverRunning`, `endpoint`, `serverVersion`, `providers`, `lastActivity`, `backgroundJobs`, `client`, `models`, `checkModel`, `serverUrl`, `createSession`, `prompt`, `command` (a server command such as `/review`; interruption interrupts the session) | promise client of `@opencode/client` |
+| `JobHealer` | `heal(workspace, jobIds?)`, `healable(workspace, include)` (the stuck records), `healEach(workspace, jobs, { dryRun })` (per-job actions; loads the packs first) | wraps the v3 `healJobs`, `healableJobs`, `autoHealJobs` |
+| `JobPruner` | `prune(workspace, retention)` (loads the packs first), `sweepSnapshots` | plans with `src/lib/prune.ts` and writes through `StateStore.modify` (time from `Clock`); `sweepSnapshots` of `isolation.mjs` |
 | `ReviewGate` | `resetBaseline` | on `src/lib/review-gate.ts` |
 | `Worktree` | `acquire` (scoped: discard on failure, apply or keep on success), `diff`, `apply`, `discard` | wraps `scripts/lib/worktree.mjs` |
 | `Notifier` | `notify` | `NotifierLive`, `NotifierSilent` |

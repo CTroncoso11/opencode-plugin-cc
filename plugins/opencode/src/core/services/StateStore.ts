@@ -3,7 +3,7 @@ import { tailLines } from "../../lib/fs.ts";
 import { findJob, type StoredJob } from "../../lib/job-control.ts";
 import { isRecord } from "../../lib/json.ts";
 import {
-  jobLogPath, listWorkspaceStates, loadState, readStateForUpdate, stateFilePath, upsertJobIn, withWorkspace, workspaceStatesWith,
+  jobLogPath, listWorkspaceStates, loadState, readStateForUpdate, stateFilePath, stateRoot, upsertJobIn, withWorkspace, workspaceStatesWith,
   type JobData, type StateData,
 } from "../../lib/state.ts";
 import { decodeJobs, decodeWorkspaceState, type WorkspaceJobs, type WorkspaceState } from "../domain/job.ts";
@@ -22,6 +22,8 @@ export class StateStore extends Context.Service<StateStore, {
   readonly workspacesWith: (current: string) => Effect.Effect<ReadonlyArray<WorkspaceJobs>>;
   /** Turn the stop review gate on or off. */
   readonly setReviewGate: (workspace: string, enabled: boolean) => Effect.Effect<void, StateError | LockTimeoutError>;
+  /** The folder of a workspace's state.json and job files. */
+  readonly stateRoot: (workspace: string) => Effect.Effect<string>;
   readonly jobLogPath: (workspace: string, jobId: string) => Effect.Effect<string>;
   /** The last `lines` non-empty lines of a job log; none when it does not exist. */
   readonly readLogTail: (workspace: string, jobId: string, lines: number) => Effect.Effect<ReadonlyArray<string>>;
@@ -58,6 +60,7 @@ export const StateStoreLive = Layer.effect(StateStore, Effect.gen(function* () {
     workspacesWith: (current) => Effect.sync(() => toJobs(workspaceStatesWith(current))),
     setReviewGate: (workspace, enabled) =>
       modify(workspace, (state) => [undefined, { ...state, config: { ...(isRecord(state.config) ? state.config : {}), reviewGate: enabled } }]),
+    stateRoot: (workspace) => Effect.sync(() => stateRoot(workspace)),
     jobLogPath: (workspace, jobId) => Effect.sync(() => jobLogPath(workspace, jobId)),
     readLogTail: (workspace, jobId, lines) => Effect.sync(() => tailLines(jobLogPath(workspace, jobId), lines)),
     modify,

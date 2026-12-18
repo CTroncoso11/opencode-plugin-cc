@@ -20,3 +20,10 @@ export function recordField(value: unknown, key: string): JsonRecord | undefined
   const field = value[key];
   return isRecord(field) ? field : undefined;
 }
+
+/** The value when it is a record, or an empty record. */
+export const recordOf = (value: unknown): JsonRecord => (isRecord(value) ? value : {});
+
+export const numberOrNull = (value: unknown): number | null => (typeof value === "number" ? value : null);
+
+export const stringOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
