@@ -10,7 +10,7 @@ function logLevelFromEnv(): LogLevel.LogLevel {
 }
 
 /** Logs go to stderr, so stdout carries only the command's output. */
-const Logging = Layer.mergeAll(
+export const Logging = Layer.mergeAll(
   Layer.succeed(References.LogToStderr, true),
   Layer.succeed(References.MinimumLogLevel, logLevelFromEnv()),
 );

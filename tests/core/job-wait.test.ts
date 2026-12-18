@@ -6,7 +6,7 @@ import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 import { withEnv } from "../hardening/runtime-ux/helpers.ts";
 import { jsonField, useDataDir } from "../support.ts";
 import {
-  awaitJobReport, awaitJobReportPromise, jobPoller, layer as waitLayer, runJobs, WORKER_EXITED, type JobWaitServices,
+  awaitJobReport, awaitJobReportPromise, jobPoller, layer as waitLayer, runJobs, waitForJob, WORKER_EXITED, type JobWaitServices,
 } from "../../plugins/opencode/src/core/job-wait.ts";
 import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts";
 import { ProcessLive } from "../../plugins/opencode/src/core/services/Process.ts";
@@ -66,6 +66,22 @@ test("awaitJobReport stops at the deadline of the TestClock and prints the job a
   assert.equal(jsonField(line, "elapsed"), 3);
   assert.equal(jsonField(line, "task_id"), job.id);
   assert.equal(jsonField(line, "next"), `wait-and-result ${job.id} --cwd "${workspace}"`);
+});
+
+test("waitForJob returns a running job at the deadline of the TestClock, and a settled one as soon as it ends", async (t) => {
+  const workspace = workspaceFor(t);
+  const running = createJobRecord(workspace, "task", { status: "running" });
+  const late = await runAtT0(waitForJob(workspace, running.id, { startedAt: T0, deadline: T0 + 2_000 }), TestClock.adjust("2 seconds"));
+  assert.deepEqual(late.value, { kind: "running", jobId: running.id });
+  assert.deepEqual(late.stdout, [], "the API wait prints nothing");
+
+  const drive = Effect.gen(function* () {
+    yield* TestClock.adjust("250 millis");
+    yield* Effect.sync(() => upsertJob(workspace, { id: running.id, status: "completed" }));
+    yield* TestClock.adjust("250 millis");
+  });
+  const settled = await runAtT0(waitForJob(workspace, running.id, { startedAt: T0, deadline: T0 + 60_000 }), drive);
+  assert.deepEqual(settled.value, { kind: "report", jobId: running.id });
 });
 
 test("awaitJobReport follows a failed --escalate job to its retry and reports the retry", async (t) => {

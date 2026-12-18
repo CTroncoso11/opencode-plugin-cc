@@ -7,13 +7,13 @@ import { getConfig } from "../../lib/config.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { isActiveJob, latestTaskSession, workspaceJobs } from "../../lib/job-control.ts";
 import { isRecord, stringField } from "../../lib/json.ts";
-import { blockingWait, launchTask } from "../../lib/task-launch.ts";
+import { blockingWait, launchTask, startTaskWorker } from "../../lib/task-launch.ts";
 import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { createJobRecord } from "../../lib/tracked-jobs.ts";
 import { layer as approvalLayer, startApproval } from "../approval.ts";
 import { TaskOptions, type TaskFlags } from "../domain/flags.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
-import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
+import { extendedCommandInput, legacy, legacyPromise, loadPacks, type ExtendedInput } from "../legacy.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
 import type { Settings } from "../services/Settings.ts";
 import type { StateStore } from "../services/StateStore.ts";
@@ -46,16 +46,16 @@ const resumeSessionOf = (options: TaskFlags, workspace: string) =>
     return latestTaskSession(workspaceJobs(workspace), claudeSessionId)?.opencodeSessionId ?? null;
   });
 
-export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, CompanionConfig | StateStore | Settings> =>
-  Effect.gen(function* () {
-    const startedAt = yield* Clock.currentTimeMillis;
-    yield* loadPacks;
-    const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, TaskOptions, TASK_SCHEMA, "task", { startsJob: (parsed) => !parsed["approve"] });
-    const wait = yield* legacy(() => blockingWait(raw, startedAt));
-    if (options.approve) {
-      return yield* startApproval({ workspace, ref: String(raw["resume-job"]), options: raw, noteWords: positional, wait });
-    }
+type TaskInput = ExtendedInput<TaskFlags>;
 
+export interface CreatedTask {
+  readonly workspace: string;
+  readonly job: { readonly id: string; readonly request?: unknown };
+}
+
+/** Check a task request and record its job (with its worktree when isolated); nothing runs yet. */
+const createTaskJob = ({ options, raw, positional, workspace }: TaskInput): Effect.Effect<CreatedTask, CompanionFailure, CompanionConfig> =>
+  Effect.gen(function* () {
     const taskText = yield* legacy(() => readPrompt(raw, positional));
     if (!taskText) {
       return yield* new UsageError({ message: "No task text. Pass the prompt as text, with --prompt-file <path>, or with --prompt-file - to read stdin." });
@@ -85,8 +85,38 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
     const created = yield* legacy(() => createJobRecord(workspace, "task", {
       agent: agentName, model: request.model, resumeSessionId, request, routing, ...(isRecord(isolation) ? isolation : {}),
     }));
-    const job = yield* legacyPromise(() => isolateLateWriter(workspace, created, isolationRequest));
+    return { workspace, job: yield* legacyPromise(() => isolateLateWriter(workspace, created, isolationRequest)) };
+  });
+
+const taskInput = (argv: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    yield* loadPacks;
+    return yield* extendedCommandInput(argv, TaskOptions, TASK_SCHEMA, "task", { startsJob: (parsed) => !parsed["approve"] });
+  });
+
+export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, CompanionConfig | StateStore | Settings> =>
+  Effect.gen(function* () {
+    const startedAt = yield* Clock.currentTimeMillis;
+    const input = yield* taskInput(argv);
+    const { options, raw, positional, workspace } = input;
+    const wait = yield* legacy(() => blockingWait(raw, startedAt));
+    if (options.approve) {
+      return yield* startApproval({ workspace, ref: String(raw["resume-job"]), options: raw, noteWords: positional, wait });
+    }
+    const { job } = yield* createTaskJob(input);
     return yield* legacyPromise(() => launchTask(workspace, job, { background: options.background === true, wait }));
+  });
+
+/** Record a task job from `task` arguments and start its detached worker; the job does not wait. */
+export const startTask = (argv: ReadonlyArray<string>): Effect.Effect<CreatedTask, CompanionFailure, CompanionConfig> =>
+  Effect.gen(function* () {
+    const input = yield* taskInput(argv);
+    if (input.options.approve || input.options.wait) {
+      return yield* new UsageError({ message: "A started task runs in the background; --approve and --wait are not available here." });
+    }
+    const created = yield* createTaskJob(input);
+    yield* legacyPromise(() => startTaskWorker(created.workspace, created.job.id));
+    return created;
   });
 
 export const layer = Layer.mergeAll(CompanionConfigLive, approvalLayer);

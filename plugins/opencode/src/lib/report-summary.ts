@@ -67,13 +67,18 @@ function splitSection(rendered: string | null | undefined | false): Section | nu
   return match?.[1] !== undefined && match[2] !== undefined ? { heading: match[1].trim(), text: match[2] } : { heading: "Output", text: rendered };
 }
 
-function outputBlock(rendered: string | null | undefined | false): string | null {
-  const output = splitSection(rendered);
-  if (!output) return null;
-  const shown = excerpt(output.text);
+/** The heading and an excerpt of the job's output section (its error for a failed job); null while it waits for input. */
+export function outputExcerpt(job: ReportJob, resultData: ResultData | null | undefined): (Excerpt & { readonly heading: string }) | null {
+  const output = splitSection(listReportSections().find((section) => section.id === "output")?.render(job, resultData));
+  return output ? { heading: output.heading, ...excerpt(output.text) } : null;
+}
+
+function outputBlock(job: ReportJob, resultData: ResultData | null | undefined): string | null {
+  const shown = outputExcerpt(job, resultData);
+  if (!shown) return null;
   const more = shown.omittedLines;
   return [
-    `### ${output.heading}${more > 0 ? " (excerpt)" : ""}`,
+    `### ${shown.heading}${more > 0 ? " (excerpt)" : ""}`,
     "",
     more > 0 ? `${shown.text}\n\n(${more} more line${more === 1 ? "" : "s"} in the full report)` : shown.text,
   ].join("\n");
@@ -102,7 +107,7 @@ export function renderSummary(job: ReportJob, resultData: ResultData | null | un
   return [
     [header, `- **Full Report**: ${reportFile.replace(/\\/g, "/")}`, ...fields].join("\n"),
     ...blocks(true),
-    outputBlock(render("output")),
+    outputBlock(job, resultData),
     ...blocks(false),
   ]
     .filter(Boolean)
@@ -116,8 +121,13 @@ export function renderSummary(job: ReportJob, resultData: ResultData | null | un
 export function formatJobReport(workspace: string, job: ReportJob, resultData: ResultData | null | undefined, options?: Flags): string {
   const full = renderResult(job, resultData);
   if (reportMode(workspace, options, job) !== "summary") return full;
-  const file = jobReportPath(workspace, job.id);
+  return renderSummary(job, resultData, writeFullReport(workspace, job.id, full));
+}
+
+/** Write a job's full report to `jobReportPath`; the file's path. */
+export function writeFullReport(workspace: string, jobId: string, report: string): string {
+  const file = jobReportPath(workspace, jobId);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${full}\n`);
-  return renderSummary(job, resultData, file);
+  fs.writeFileSync(file, `${report}\n`);
+  return file;
 }

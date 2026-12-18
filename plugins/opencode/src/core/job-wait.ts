@@ -137,23 +137,23 @@ const decodeProgress = Schema.decodeUnknownOption(JobProgress);
 export const progressLine = (job: StoredJob, elapsedMs: number): string =>
   formatProgressLine({ elapsedMs, phase: job.phase, progress: Option.getOrNull(decodeProgress(job["progress"])) });
 
-type WaitStep =
-  | { readonly kind: "report"; readonly jobId: string }
-  | { readonly kind: "running"; readonly jobId: string }
-  | { readonly kind: "wait"; readonly jobId: string };
+/** How a wait ended: the job (the last attempt of its chain) settled or waits for input, or the deadline passed. */
+export interface WaitOutcome {
+  readonly kind: "report" | "running";
+  readonly jobId: string;
+}
 
 /**
- * Wait until the job ends or the deadline passes. A failed --escalate job
- * hands over to the job that retries it. A finished job, or one waiting for
- * input, prints its report; a job still running prints one JSON line and
- * ends with EXIT.RUNNING.
+ * Wait until the job ends, waits for input, or the deadline passes. A failed
+ * --escalate job hands over to the job that retries it. With `progress`, a
+ * progress line goes to stderr every few seconds.
  */
-export const awaitJobReport = (workspace: string, jobId: string, { startedAt, deadline, progress = false }: WaitWindow): Effect.Effect<ExitCode, CompanionFailure, JobWaitServices> =>
+export const waitForJob = (workspace: string, jobId: string, { startedAt, deadline, progress = false }: WaitWindow): Effect.Effect<WaitOutcome, CompanionFailure, JobWaitServices> =>
   Effect.gen(function* () {
     const poll = yield* jobPoller(workspace);
     let current = jobId;
     let nextProgressAt = startedAt + PROGRESS_INTERVAL_MS;
-    const step: Effect.Effect<WaitStep, CompanionFailure> = Effect.gen(function* () {
+    const step: Effect.Effect<WaitOutcome | null, CompanionFailure> = Effect.gen(function* () {
       const job = yield* pollLastAttempt(workspace, poll, current);
       current = job?.id ?? current;
       if (job?.status === WAITING_STATUS || !stillRuns(job)) return { kind: "report", jobId: current } as const;
@@ -162,17 +162,27 @@ export const awaitJobReport = (workspace: string, jobId: string, { startedAt, de
         nextProgressAt = now + PROGRESS_INTERVAL_MS;
         yield* Console.error(progressLine(job, now - startedAt));
       }
-      return { kind: now >= deadline ? "running" : "wait", jobId: current } as const;
+      return now >= deadline ? { kind: "running", jobId: current } as const : null;
     });
+    const outcome = yield* step.pipe(Effect.repeat({ schedule: pollSchedule, until: (result) => result !== null }));
+    return outcome ?? { kind: "running", jobId: current };
+  });
 
-    const outcome = yield* step.pipe(Effect.repeat({ schedule: pollSchedule, until: (result) => result.kind !== "wait" }));
+/**
+ * Wait for the job (see waitForJob). A finished job, or one waiting for
+ * input, prints its report; a job still running prints one JSON line and
+ * ends with EXIT.RUNNING.
+ */
+export const awaitJobReport = (workspace: string, jobId: string, window: WaitWindow): Effect.Effect<ExitCode, CompanionFailure, JobWaitServices> =>
+  Effect.gen(function* () {
+    const outcome = yield* waitForJob(workspace, jobId, window);
     if (outcome.kind === "report") return yield* legacy(() => printJobReport(workspace, outcome.jobId));
 
     const now = yield* Clock.currentTimeMillis;
     const logFile = yield* (yield* StateStore).jobLogPath(workspace, outcome.jobId);
     yield* Console.log(JSON.stringify({
       status: "running",
-      elapsed: Math.floor((now - startedAt) / 1000),
+      elapsed: Math.floor((now - window.startedAt) / 1000),
       task_id: outcome.jobId,
       workspace,
       log_file: logFile,

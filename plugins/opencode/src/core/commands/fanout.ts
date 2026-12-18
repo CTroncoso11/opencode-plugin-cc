@@ -8,11 +8,12 @@ import { isRecord, stringValue } from "../../lib/json.ts";
 import { deriveTitle, describeApply, parentMaxWait, taskRequest, withTaskOptions } from "../../lib/parallel.ts";
 import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { FanoutOptions } from "../domain/flags.ts";
+import type { OptionsOf } from "../domain/options.ts";
 import type { ChildSpec } from "../domain/parallel.ts";
 import { UsageError } from "../errors.ts";
-import { extendedCommandInput, legacy, loadPacks } from "../legacy.ts";
+import { extendedCommandInput, legacy, loadPacks, type ExtendedInput } from "../legacy.ts";
 import {
-  applyEntries, checkModels, coordinateParent, followUpParent, parentLayer, resolveBase, saveEntries, startParent,
+  applyEntries, checkModels, coordinateParent, followUpParent, parentLayer, resolveBase, saveEntries, startParent, type ParentPlan,
 } from "../parallel.ts";
 
 const MAX_TASKS = 16;
@@ -74,6 +75,11 @@ export function readTasks(options: Readonly<Record<string, unknown>>): TaskInput
   if (options["prompt-file"] !== undefined) tasks.push({ prompt: readPrompt(options, []) });
   const file = options["tasks-file"];
   if (file !== undefined) tasks.push(...parseTasksFile(readTasksFile(String(file)), { json: /\.json$/i.test(String(file)) }));
+  return checkTasks(tasks);
+}
+
+/** A fanout's task list: 1 to MAX_TASKS tasks, each with a prompt. */
+export function checkTasks(tasks: TaskInput[]): TaskInput[] {
   if (tasks.length === 0) throw usageError("No tasks. Pass --task <text> (repeatable), --prompt-file <path> or --tasks-file <path>.");
   if (tasks.length > MAX_TASKS) throw usageError(`At most ${MAX_TASKS} tasks per fanout; got ${tasks.length}.`);
   for (const [index, task] of tasks.entries()) {
@@ -109,20 +115,11 @@ const coordinate = (workspace: string, parentId: string) =>
       return { text: lines.join("\n"), error: errors.length > 0 ? `${errors.join("; ")}.` : undefined };
     }));
 
-export const fanout = (argv: ReadonlyArray<string>) =>
-  Effect.gen(function* () {
-    yield* loadPacks;
-    const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, FanoutOptions, withTaskOptions(TASK_SCHEMA, FanoutOptions), "fanout");
-    if (options["job-id"]) return yield* coordinate(workspace, options["job-id"]);
-    const [first] = positional;
-    if (first !== undefined && ACTIONS.has(first)) return yield* followUpParent(positional, workspace, { type: "fanout", noun: "task" });
-    if (first !== undefined) {
-      return yield* new UsageError({
-        message: `Unknown action "${first}". Pass tasks with --task, --tasks-file or --prompt-file, or use apply, discard or diff <fanout-id>.`,
-      });
-    }
+export type FanoutInput = ExtendedInput<OptionsOf<typeof FanoutOptions>>;
 
-    const tasks = yield* legacy(() => readTasks(raw));
+/** Check a new fanout of `tasks` and build its children: what startParent needs. */
+export const fanoutPlan = ({ options, raw, workspace }: FanoutInput, tasks: ReadonlyArray<TaskInput>) =>
+  Effect.gen(function* () {
     if (!raw["allow-secrets"]) yield* legacy(() => checkSecrets(tasks));
     const concurrency = options.concurrency === undefined ? tasks.length : Number(options.concurrency);
     if (!Number.isInteger(concurrency) || concurrency < 1) return yield* new UsageError({ message: "--concurrency must be a whole number of 1 or more." });
@@ -136,18 +133,40 @@ export const fanout = (argv: ReadonlyArray<string>) =>
     }));
     yield* checkModels(workspace, specs.map((spec) => spec.request.model));
 
-    return yield* startParent(workspace, "fanout", {
+    return {
       title: options.title ?? `Fanout of ${tasks.length} tasks`,
       request: { concurrency, apply: !!options.apply, setup: options.setup ?? null },
       specs,
       base,
+      dirty,
       background: !!options.background,
       maxWait,
       describe: (entries) => [
         `Tasks: ${entries.map((entry) => `${entry.n}. ${entry.jobId}`).join(", ")}`,
         `Base: ${base}${dirty ? " (uncommitted changes in the workspace are not in the task worktrees)" : ""}`,
       ],
-    });
+    } satisfies ParentPlan;
+  });
+
+export const fanoutInput = (argv: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    yield* loadPacks;
+    return yield* extendedCommandInput(argv, FanoutOptions, withTaskOptions(TASK_SCHEMA, FanoutOptions), "fanout");
+  });
+
+export const fanout = (argv: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const input = yield* fanoutInput(argv);
+    const { options, raw, positional, workspace } = input;
+    if (options["job-id"]) return yield* coordinate(workspace, options["job-id"]);
+    const [first] = positional;
+    if (first !== undefined && ACTIONS.has(first)) return yield* followUpParent(positional, workspace, { type: "fanout", noun: "task" });
+    if (first !== undefined) {
+      return yield* new UsageError({
+        message: `Unknown action "${first}". Pass tasks with --task, --tasks-file or --prompt-file, or use apply, discard or diff <fanout-id>.`,
+      });
+    }
+    return yield* startParent(workspace, "fanout", yield* fanoutPlan(input, yield* legacy(() => readTasks(raw))));
   });
 
 export const layer = parentLayer;

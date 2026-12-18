@@ -13,11 +13,10 @@ import { JobHealer, JobHealerLive } from "../services/JobHealer.ts";
 const RESULT_SCHEMA = {};
 
 /**
- * Print the report of the last attempt of `job`: with --escalate a failed
- * job hands over to the retry that replaced it. A job waiting for input
- * prints its report with the pending questions.
+ * The last attempt of `job`, settled or waiting for input: with --escalate a
+ * failed job hands over to the retry that replaced it. Fails while it runs.
  */
-const printLatestAttempt = (workspace: string, job: StoredJob): Effect.Effect<ExitCode, CompanionFailure, JobHealer> =>
+export const settledAttempt = (workspace: string, job: StoredJob): Effect.Effect<StoredJob, CompanionFailure, JobHealer> =>
   Effect.gen(function* () {
     yield* (yield* JobHealer).heal(workspace, attemptIds(workspace, job));
     const last = lastAttempt(workspace, findJob(workspace, job.id) ?? job);
@@ -27,11 +26,18 @@ const printLatestAttempt = (workspace: string, job: StoredJob): Effect.Effect<Ex
       return yield* new JobRunningError({ message: `Job ${last.id}${via} is ${state}. Use wait-and-result ${job.id}.` });
     }
     yield* legacyPromise(() => refreshBackgroundJobs(workspace, [last], { persist: true }));
+    return last;
+  });
+
+/** Print the report of the settled last attempt of `job`; a job waiting for input prints its report with the pending questions. */
+const printLatestAttempt = (workspace: string, job: StoredJob): Effect.Effect<ExitCode, CompanionFailure, JobHealer> =>
+  Effect.gen(function* () {
+    const last = yield* settledAttempt(workspace, job);
     return yield* legacy(() => printJobReport(workspace, last.id));
   });
 
 /** The newest finished or waiting job of the workspace, after healing its jobs. */
-const latestShown = (workspace: string) =>
+export const latestShown = (workspace: string) =>
   Effect.gen(function* () {
     yield* (yield* JobHealer).heal(workspace);
     const shown = workspaceJobs(workspace).filter((job) => isFinishedJob(job) || job.status === WAITING_STATUS);

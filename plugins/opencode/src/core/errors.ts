@@ -153,11 +153,25 @@ export interface Outcome {
   readonly message?: string;
 }
 
+export interface FailureInfo {
+  /** The failure's tag; `Interrupted` and `Defect` for a cause without a typed failure. */
+  readonly tag: CompanionFailure["_tag"] | "Interrupted" | "Defect";
+  readonly exitCode: ExitCode;
+  /** One line. */
+  readonly message: string;
+}
+
+/** The tag, exit code and message of a failed program's cause. */
+export function failureInfo(cause: Cause.Cause<CompanionFailure>): FailureInfo {
+  const failure = Cause.findErrorOption(cause);
+  if (Option.isSome(failure)) return { tag: failure.value._tag, exitCode: exitCodeOf(failure.value), message: oneLine(failure.value.message) };
+  if (Cause.hasInterruptsOnly(cause)) return { tag: "Interrupted", exitCode: EXIT.FAILED, message: INTERRUPTED };
+  return { tag: "Defect", exitCode: EXIT.FAILED, message: oneLine(messageOf(Cause.squash(cause))) };
+}
+
 /** The process outcome of a finished command program. */
 export function outcomeOf(exit: Exit.Exit<ExitCode, CompanionFailure>): Outcome {
   if (Exit.isSuccess(exit)) return { exitCode: exit.value };
-  const failure = Cause.findErrorOption(exit.cause);
-  if (Option.isSome(failure)) return { exitCode: exitCodeOf(failure.value), message: oneLine(failure.value.message) };
-  if (Cause.hasInterruptsOnly(exit.cause)) return { exitCode: EXIT.FAILED, message: INTERRUPTED };
-  return { exitCode: EXIT.FAILED, message: oneLine(messageOf(Cause.squash(exit.cause))) };
+  const { exitCode, message } = failureInfo(exit.cause);
+  return { exitCode, message };
 }

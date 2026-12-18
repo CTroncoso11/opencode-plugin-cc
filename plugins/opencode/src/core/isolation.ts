@@ -117,6 +117,22 @@ export const discardIsolatedJob = (workspace: string, job: StoredJob, worktree: 
     }));
   });
 
+/** Apply the isolated job `ref` names (see applyIsolatedJob). */
+export const applyJobRef = (ref: string | undefined, cwdWorkspace: string, keep: boolean) =>
+  Effect.gen(function* () {
+    const { job, workspace } = yield* finishedJob(ref, cwdWorkspace);
+    const worktree = yield* isolatedWorktree(job);
+    return { job, workspace, worktree, result: yield* applyIsolatedJob(workspace, job, worktree, keep) };
+  });
+
+/** Discard the isolated job `ref` names (see discardIsolatedJob). */
+export const discardJobRef = (ref: string | undefined, cwdWorkspace: string) =>
+  Effect.gen(function* () {
+    const { job, workspace } = yield* finishedJob(ref, cwdWorkspace);
+    const worktree = yield* isolatedWorktree(job);
+    return { job, workspace, worktree, result: yield* discardIsolatedJob(workspace, job, worktree) };
+  });
+
 /** The patch between two saved snapshots; they may be gone after a `git gc`. */
 const savedPatch = (workspace: string, from: string, to: string, paths?: ReadonlyArray<string>) =>
   Effect.gen(function* () {

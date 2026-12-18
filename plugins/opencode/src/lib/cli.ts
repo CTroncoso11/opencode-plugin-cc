@@ -8,7 +8,7 @@ import { CompanionError, EXIT, oneLine, type ExitCode } from "./errors.ts";
 import { readJson } from "./fs.ts";
 import { enrichJob, findJob, locateJob, type StoredJob } from "./job-control.ts";
 import { jobReferenceMiss, watchdogStopKind } from "./jobs.ts";
-import { isRecord, stringField } from "./json.ts";
+import { isRecord, stringField, type JsonRecord } from "./json.ts";
 import { connect, parseModel, validateAgent, validateModel, type ConnectedClient } from "./opencode-server.ts";
 import { jobDataPath } from "./state.ts";
 import { resolveJobWorkspace, resolveWorkspace } from "./workspace.ts";
@@ -57,23 +57,36 @@ export async function connectChecked(workspace: string, model: string | undefine
   return client;
 }
 
-/**
- * Print the terminal report for a finished job. Returns 0 when the job
- * completed, 5 when it waits for input, 6 when the budget stopped it, 1 when it failed or was cancelled.
- */
-export function printJobReport(workspace: string, jobId: string): ExitCode {
+/** A stored job and its data file, for a report. */
+export function readJobReport(workspace: string, jobId: string): { readonly job: StoredJob; readonly data: JsonRecord | undefined } {
   const job = findJob(workspace, jobId);
   if (!job) throw new CompanionError(`Job ${jobId} is no longer in ${workspace}.`, EXIT.NOT_FOUND);
   const data = readJson(jobDataPath(workspace, jobId));
-  console.log(formatJobReport(workspace, enrichJob(job, workspace), isRecord(data) ? data : undefined, currentOptions));
+  return { job, data: isRecord(data) ? data : undefined };
+}
+
+/** 0 when the job completed, 5 when it waits for input, 6 when the budget stopped it, 1 when it failed or was cancelled. */
+export function reportExitCode(job: StoredJob): ExitCode {
   const status = stringField(job, "status");
   if (status === "completed") return EXIT.OK;
-  if (status === WAITING_STATUS) {
-    console.error(`opencode-companion ${commandName()}: job ${jobId} is waiting for input; reply with answer ${jobId} <answer>.`);
-    return EXIT.WAITING;
-  }
-  console.error(`opencode-companion ${commandName()}: job ${jobId} ${status}: ${oneLine(stringField(job, "errorMessage") ?? "no details")}`);
+  if (status === WAITING_STATUS) return EXIT.WAITING;
   return status === "failed" && watchdogStopKind(job["stopReason"]) === "budget" ? EXIT.BUDGET : EXIT.FAILED;
+}
+
+/**
+ * Print the terminal report for a finished job. Returns its exit code (see reportExitCode).
+ */
+export function printJobReport(workspace: string, jobId: string): ExitCode {
+  const { job, data } = readJobReport(workspace, jobId);
+  console.log(formatJobReport(workspace, enrichJob(job, workspace), data, currentOptions));
+  const code = reportExitCode(job);
+  if (code === EXIT.OK) return code;
+  if (code === EXIT.WAITING) {
+    console.error(`opencode-companion ${commandName()}: job ${jobId} is waiting for input; reply with answer ${jobId} <answer>.`);
+    return code;
+  }
+  console.error(`opencode-companion ${commandName()}: job ${jobId} ${stringField(job, "status")}: ${oneLine(stringField(job, "errorMessage") ?? "no details")}`);
+  return code;
 }
 
 export interface LocatedJob {

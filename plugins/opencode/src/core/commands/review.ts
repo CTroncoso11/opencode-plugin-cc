@@ -215,7 +215,10 @@ const reviewBody = (run: ReviewRun, log: JobLog) =>
     return result;
   });
 
-export const review = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, AuditLog | Git | OpenCode | StateStore> =>
+type ReviewServices = AuditLog | Git | OpenCode | StateStore;
+
+/** Run a review as a tracked job to its end; a failed review is stored in its job. The job and its workspace. */
+export const runReview = (argv: ReadonlyArray<string>): Effect.Effect<{ readonly workspace: string; readonly jobId: string }, CompanionFailure, ReviewServices> =>
   Effect.gen(function* () {
     yield* loadPacks;
     const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, ReviewOptions, REVIEW_SCHEMA, "review");
@@ -242,7 +245,13 @@ export const review = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Com
     };
     // A failure is stored in the job and shown by the report.
     yield* trackedJob(workspace, job.id, (log) => defectsAsFailures(reviewBody(run, log))).pipe(Effect.ignore);
-    return yield* legacy(() => printJobReport(workspace, job.id));
+    return { workspace, jobId: job.id };
+  });
+
+export const review = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, ReviewServices> =>
+  Effect.gen(function* () {
+    const { workspace, jobId } = yield* runReview(argv);
+    return yield* legacy(() => printJobReport(workspace, jobId));
   });
 
 export const layer = Layer.mergeAll(AuditLogLive, GitLive, OpenCodeLive, StateStoreWithLock);

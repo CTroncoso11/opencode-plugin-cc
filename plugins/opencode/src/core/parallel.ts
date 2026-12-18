@@ -382,6 +382,10 @@ export const coordinateParent = <R>(
     return findJob(workspace, parentId)?.status === "completed" ? EXIT.OK : EXIT.FAILED;
   });
 
+/** Start a parent job's coordinator (`<command> --job-id <id>`) in a detached process. */
+export const spawnCoordinator = (workspace: string, parentId: string, command: string): Effect.Effect<void, CompanionFailure> =>
+  Effect.asVoid(legacyPromise(() => spawnJobProcess(workspace, parentId, command)));
+
 export interface Launch {
   readonly command: string;
   readonly background: boolean;
@@ -399,7 +403,7 @@ export interface Launch {
 export const launchParent = (workspace: string, parentId: string, { command, background, started, maxWait }: Launch): Effect.Effect<ExitCode, CompanionFailure, JobWaitServices> =>
   Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
-    yield* legacyPromise(() => spawnJobProcess(workspace, parentId, command));
+    yield* spawnCoordinator(workspace, parentId, command);
     for (const line of started) yield* Console.log(line);
     if (background) {
       yield* Console.log(`Wait for it with: wait-and-result ${parentId} --cwd "${workspace}"`);
@@ -418,18 +422,36 @@ export interface ParentStart {
   readonly describe: (entries: ReadonlyArray<ParallelEntry>) => ReadonlyArray<string>;
 }
 
-/** Create a fanout or best-of parent job and its children, then start its coordinator. */
-export const startParent = (workspace: string, type: "fanout" | "best-of", { title, request, specs, base, background, maxWait, describe }: ParentStart) =>
+/** A checked new fanout or best-of: what startParent needs, and whether the workspace had uncommitted changes. */
+export interface ParentPlan extends ParentStart {
+  readonly dirty: boolean;
+}
+
+export interface CreatedParent {
+  readonly parentId: string;
+  readonly entries: ReadonlyArray<ParallelEntry>;
+}
+
+/** Create a fanout or best-of parent job and its children; nothing runs yet. */
+export const createParentJobs = (workspace: string, type: "fanout" | "best-of", { title, request, specs, base }: ParentStart) =>
   Effect.gen(function* () {
     const parent = yield* legacy(() => createJobRecord(workspace, type, {
       title, agent: specs[0]?.request.agentName, model: null, request, parallel: { kind: type, base, children: [] },
     }));
     const entries = yield* createChildren(workspace, parent.id, specs, base);
-    return yield* launchParent(workspace, parent.id, {
+    return { parentId: parent.id, entries } satisfies CreatedParent;
+  });
+
+/** Create a fanout or best-of parent job and its children, then start its coordinator. */
+export const startParent = (workspace: string, type: "fanout" | "best-of", start: ParentStart) =>
+  Effect.gen(function* () {
+    const { parentId, entries } = yield* createParentJobs(workspace, type, start);
+    const { background, maxWait, describe } = start;
+    return yield* launchParent(workspace, parentId, {
       command: type,
       background,
       maxWait,
-      started: [`OpenCode ${type} started${background ? " in background" : ""}: ${parent.id}`, ...describe(entries)],
+      started: [`OpenCode ${type} started${background ? " in background" : ""}: ${parentId}`, ...describe(entries)],
     });
   });
 
@@ -466,14 +488,22 @@ const printDiffs = (workspace: string, entries: ReadonlyArray<ParallelEntry>, on
     }
   });
 
-/** Remove the worktrees of the entries not applied yet, and save the parent. */
-const discardEntries = (workspace: string, parentId: string, entries: ReadonlyArray<ParallelEntry>, only: ReadonlyArray<number> | undefined, noun: string) =>
+/** Remove the worktrees of the entries not applied yet, and save the parent. The entries discarded. */
+export const discardEntries = (workspace: string, parentId: string, entries: ReadonlyArray<ParallelEntry>, only: ReadonlyArray<number> | undefined) =>
   Effect.gen(function* () {
     const isTarget = (entry: ParallelEntry) => !!entry.worktree && !entry.applied && selected(entry, only);
     const targets = entries.filter(isTarget);
     const next = yield* Effect.forEach(entries, (entry) => (isTarget(entry) ? discardEntry(workspace, entry) : Effect.succeed(entry)));
     yield* saveEntries(workspace, parentId, next);
-    yield* Console.log(targets.length > 0 ? `Discarded ${targets.map((entry) => `${noun} ${entry.n}`).join(", ")}.` : "Nothing to discard.");
+    return targets;
+  });
+
+/** Apply the entries of a parent (all, or `only`) and save it. */
+export const applyParentEntries = (workspace: string, parentId: string, entries: ReadonlyArray<ParallelEntry>, only: ReadonlyArray<number> | undefined) =>
+  Effect.gen(function* () {
+    const applied = yield* applyEntries(workspace, entries, only);
+    yield* saveEntries(workspace, parentId, applied.entries);
+    return applied;
   });
 
 export interface FollowUp {
@@ -492,6 +522,15 @@ export interface FollowUpOptions<R> {
   readonly actions?: Readonly<Record<string, FollowUpAction<R>>>;
 }
 
+/** A finished parent of `type` with its refreshed entries and the entry numbers `words` name. */
+export const followUpContext = (ref: string | undefined, words: ReadonlyArray<string>, cwdWorkspace: string, type: string) =>
+  Effect.gen(function* () {
+    const { job, workspace } = yield* legacy(() => requireParent(ref, cwdWorkspace, type));
+    const entries = yield* refreshEntries(workspace, job);
+    const only = yield* legacy(() => entryNumbers(words, entries));
+    return { job, workspace, entries, only } satisfies FollowUp;
+  });
+
 /**
  * The follow-up actions on a finished parent: `diff`, `discard` and `apply`,
  * plus the command's own `actions`. `words` are the action, the job
@@ -500,21 +539,20 @@ export interface FollowUpOptions<R> {
 export const followUpParent = <R = never>(words: ReadonlyArray<string>, cwdWorkspace: string, { type, noun, actions = {} }: FollowUpOptions<R>) =>
   Effect.gen(function* () {
     const [action, ref, ...rest] = words;
-    const { job, workspace } = yield* legacy(() => requireParent(ref, cwdWorkspace, type));
-    const entries = yield* refreshEntries(workspace, job);
-    const only = yield* legacy(() => entryNumbers(rest, entries));
+    const context = yield* followUpContext(ref, rest, cwdWorkspace, type);
+    const { job, workspace, entries, only } = context;
     const own = action !== undefined && Object.hasOwn(actions, action) ? actions[action] : undefined;
-    if (own) return yield* own({ job, workspace, entries, only });
+    if (own) return yield* own(context);
     if (action === "diff") {
       yield* printDiffs(workspace, entries, only);
       return EXIT.OK;
     }
     if (action === "discard") {
-      yield* discardEntries(workspace, job.id, entries, only, noun);
+      const targets = yield* discardEntries(workspace, job.id, entries, only);
+      yield* Console.log(targets.length > 0 ? `Discarded ${targets.map((entry) => `${noun} ${entry.n}`).join(", ")}.` : "Nothing to discard.");
       return EXIT.OK;
     }
-    const { entries: next, outcome } = yield* applyEntries(workspace, entries, only);
-    yield* saveEntries(workspace, job.id, next);
+    const { outcome } = yield* applyParentEntries(workspace, job.id, entries, only);
     const lines = describeApply(outcome, noun);
     yield* Console.log(lines.length > 0 ? lines.join("\n") : "Nothing to apply.");
     return outcome.conflicted.length > 0 ? EXIT.FAILED : EXIT.OK;
