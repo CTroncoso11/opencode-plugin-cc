@@ -89,6 +89,8 @@ export interface LauncherInput {
   readonly model?: string | undefined;
   readonly maxCost?: string | undefined;
   readonly verify?: string | undefined;
+  /** The PATH to run with: cron and schtasks start with a minimal one that lacks node and opencode. */
+  readonly path?: string | undefined;
 }
 
 export const SCHEDULED_TAG = "scheduled";
@@ -106,7 +108,8 @@ export function taskArguments(input: LauncherInput): ReadonlyArray<string> {
 
 /** The launcher script: schedulers have short command limits (schtasks 261 characters), so they run this file. */
 export function launcherScript(input: LauncherInput): string {
-  return ["#!/bin/sh", `exec sh ${quote(input.runScript)} ${taskArguments(input).map(quote).join(" ")}`, ""].join("\n");
+  const path = input.path ? [`PATH=${quote(input.path)}`, "export PATH"] : [];
+  return ["#!/bin/sh", ...path, `exec sh ${quote(input.runScript)} ${taskArguments(input).map(quote).join(" ")}`, ""].join("\n");
 }
 
 const CRON_DAY: Readonly<Record<Day, number>> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };

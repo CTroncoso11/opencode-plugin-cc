@@ -12,8 +12,11 @@ import { requireJob } from "../job-lookup.ts";
 import { currentJob, jobView, layer as statusLayer } from "./status.ts";
 import { latestShown, settledAttempt } from "./result.ts";
 
-/** The typed result of the settled last attempt of a job (or of the newest finished job without a reference). */
-/** Failures are those of the lookups, the heal and the report read. */
+/**
+ * The typed result of the settled last attempt of a job (or of the newest
+ * finished job without a reference). It also writes the full report file the
+ * result points to. Failures are those of the lookups, the heal and the report read.
+ */
 export const agentResult = (ref: string | undefined, cwdWorkspace: string) =>
   Effect.gen(function* () {
     yield* loadPacks;

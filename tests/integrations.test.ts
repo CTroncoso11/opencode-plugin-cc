@@ -252,6 +252,7 @@ test("schedule helpers: times, cron and the task call of the launcher", () => {
   const input = { runScript: "/p/run.sh", workspace: "/w", promptFile: "/s/x.md", name: "deps-update", title: "T", verify: "npm test", model: "p/m" };
   assert.deepEqual(taskArguments(input).slice(0, 4), ["task", "--background", "--isolate", "--unattended"]);
   assert.match(launcherScript(input), /^#!\/bin\/sh\nexec sh '\/p\/run\.sh' 'task' .*'--verify' 'npm test' '--verify-retries' '2'\n$/);
+  assert.match(launcherScript({ ...input, path: "/usr/bin:/n" }), /^#!\/bin\/sh\nPATH='\/usr\/bin:\/n'\nexport PATH\nexec sh /);
   assert.match(launcherScript({ ...input, verify: "it's" }), /'it'\\''s'/);
 });
 
@@ -361,18 +362,46 @@ test("open-pr commits the worktree, pushes the branch and opens the pull request
     "/repos/acme/app": { default_branch: "main" },
     "/repos/acme/app/pulls": { number: 21, html_url: "https://gh/pull/21" },
   });
-  const git = fakeProcess(() => ok(""));
+  const git = fakeProcess((call) => ok(call.args[2] === "status" ? " M a.ts\n" : ""));
   const layer = Layer.mergeAll(agentResultLayer, api.layer, git.layer);
   const out = succeeded(await runCommand(openPr([job.id, "--issue", "5", "--json", "--cwd", workspace]).pipe(Effect.provide(layer))));
   const printed = out.stdout.join("\n");
   assert.equal(jsonField(printed, "url"), "https://gh/pull/21");
   assert.equal(jsonField(printed, "base"), "main");
-  assert.deepEqual(git.calls.map((call) => call.args.slice(2, 4)), [["add", "-A"], ["commit", "-m"], ["push", "-u"]]);
+  assert.deepEqual(git.calls.map((call) => call.args.slice(2, 4)), [["add", "--"], ["status", "--porcelain"], ["commit", "-m"], ["push", "-u"]]);
+  assert.deepEqual(git.calls[0]?.args.slice(4), ["a.ts"]);
   assert.ok(git.calls.every((call) => call.args[1] === "/wt"));
   const post = api.requests.find((request) => request.method === "POST");
   assert.equal(field(post?.body, "head"), "opencode/job-1");
   assert.equal(field(post?.body, "title"), "Fix the crash");
   assert.match(String(field(post?.body, "body")), /^Closes #5\n[\s\S]*Solved it\./);
+});
+
+test("open-pr resumes after a failed push without a second commit, and --no-push stops after the commit", async (t) => {
+  const workspace = finishedWorkspace(t);
+  const job = createJobRecord(workspace, "task", PR_JOB_FIELDS);
+  const routes = { "/repos/acme/app": { default_branch: "main" }, "/repos/acme/app/pulls": { number: 22, html_url: "https://gh/pull/22" } };
+  const dirty = (pushFails: boolean) => fakeProcess((call) => {
+    if (call.args[2] === "push" && pushFails) return failed("network down");
+    return ok(call.args[2] === "status" ? " M a.ts\n" : "");
+  });
+  const broken = dirty(true);
+  const first = await runCommand(openPr([job.id, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(agentResultLayer, fakeApi(routes).layer, broken.layer))));
+  assert.notEqual(failureCode(first), EXIT.OK);
+
+  const clean = fakeProcess(() => ok(""));
+  const api = fakeApi(routes);
+  succeeded(await runCommand(openPr([job.id, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(agentResultLayer, api.layer, clean.layer)))));
+  assert.equal(clean.calls.some((call) => call.args[2] === "commit"), false);
+  assert.equal(clean.calls.some((call) => call.args[2] === "push"), true);
+  assert.equal(api.requests.some((request) => request.method === "POST"), true);
+
+  const local = dirty(false);
+  const offline = fakeApi(routes);
+  const out = succeeded(await runCommand(openPr([job.id, "--no-push", "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(agentResultLayer, offline.layer, local.layer)))));
+  assert.equal(local.calls.some((call) => call.args[2] === "push"), false);
+  assert.equal(offline.requests.some((request) => request.method === "POST"), false);
+  assert.match(out.stdout.join("\n"), /no pull request opened/);
 });
 
 test("open-pr --dry-run changes nothing, and it refuses a job that is not a completed pending worktree", async (t) => {

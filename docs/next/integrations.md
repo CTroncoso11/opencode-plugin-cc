@@ -15,7 +15,7 @@ script reads fields and does not parse text. The agents run
 section "Return JSON").
 
 ```bash
-sh run.sh agent-result [<job>|last] [--cwd <dir>]
+sh run.sh agent-result [<job>] [--cwd <dir>]
 ```
 
 Without a job it takes the newest finished job. The exit code is the one of

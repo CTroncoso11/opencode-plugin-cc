@@ -62,7 +62,7 @@ export const schedule = (argv: ReadonlyArray<string>) =>
     const launcher = forwardSlashes(path.join(folder, `${name}.sh`));
     const runScript = forwardSlashes(path.join(pluginRoot(), "scripts", "run.sh"));
     const input = {
-      runScript, workspace: forwardSlashes(workspace), promptFile, name, title: preset.title, model: options.model, maxCost: options["max-cost"], verify: options.verify,
+      runScript, workspace: forwardSlashes(workspace), promptFile, name, title: preset.title, model: options.model, maxCost: options["max-cost"], verify: options.verify, path: process.env["PATH"],
     };
     yield* attempt(() => {
       fs.mkdirSync(folder, { recursive: true });

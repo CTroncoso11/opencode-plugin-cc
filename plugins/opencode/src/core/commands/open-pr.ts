@@ -29,11 +29,18 @@ const git = (directory: string, args: ReadonlyArray<string>) =>
     return result.stdout;
   });
 
+const pending = (directory: string, files: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    yield* git(directory, ["add", "--", ...files]);
+    return (yield* git(directory, ["status", "--porcelain", "--", ...files])).trim() !== "";
+  });
+
 const firstLine = (text: string): string => text.trim().split("\n")[0]?.trim() ?? "";
 
 /**
- * Commit what the isolated job left uncommitted in its worktree, push the
- * branch and open the pull request with the job report as the body.
+ * Commit the files the isolated job changed (only when something is left to
+ * commit, so a retry after a failed push resumes), push the branch and open
+ * the pull request with the job report as the body. `--no-push` stops after the commit.
  */
 export const openPr = (argv: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -63,16 +70,16 @@ export const openPr = (argv: ReadonlyArray<string>) =>
     };
     const publish = !opened.dryRun
       ? Effect.gen(function* () {
-        yield* git(worktree.path, ["add", "-A"]);
-        yield* git(worktree.path, ["commit", "-m", title]);
-        if (options["no-push"] !== true) yield* git(worktree.path, ["push", "-u", "origin", worktree.branch]);
+        if (yield* pending(worktree.path, result.files)) yield* git(worktree.path, ["commit", "-m", title]);
+        if (options["no-push"] === true) return null;
+        yield* git(worktree.path, ["push", "-u", "origin", worktree.branch]);
         return yield* requestJson(PullRequest, "POST", `${repoPath(repo)}/pulls`, { title, head: worktree.branch, base, body, draft: opened.draft });
       })
       : Effect.succeed(null);
     const pull = yield* publish;
     const final: OpenedPr = pull ? { ...opened, number: pull.number, url: pull.html_url } : opened;
     yield* Console.log(options.json ? JSON.stringify(final, null, 2) : [
-      final.url ? `Opened ${final.url}` : `Dry run: would open a pull request from ${final.branch} to ${final.base}`,
+      final.url ? `Opened ${final.url}` : !final.dryRun ? `Committed to ${final.branch}; no pull request opened (--no-push).` : `Dry run: would open a pull request from ${final.branch} to ${final.base}`,
       `Title: ${final.title}`,
     ].join("\n"));
     return EXIT.OK;
