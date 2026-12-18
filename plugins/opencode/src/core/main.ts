@@ -119,6 +119,30 @@ export const CORE_COMMANDS = {
     const { answer, layer } = await import("./commands/answer.ts");
     return runCommand("answer", answer(argv), layer);
   },
+  dashboard: async (argv) => {
+    const { dashboard, layer } = await import("./commands/dashboard.ts");
+    return runCommand("dashboard", dashboard(argv), layer);
+  },
+  diff: async (argv) => {
+    const { diff, layer } = await import("./commands/diff.ts");
+    return runCommand("diff", diff(argv), layer);
+  },
+  open: async (argv) => {
+    const { open, layer } = await import("./commands/open.ts");
+    return runCommand("open", open(argv), layer);
+  },
+  "save-recipe": async (argv) => {
+    const { saveRecipe, layer } = await import("./commands/save-recipe.ts");
+    return runCommand("save-recipe", saveRecipe(argv), layer);
+  },
+  selftest: async (argv) => {
+    const { selftest, layer } = await import("./commands/selftest.ts");
+    return runCommand("selftest", selftest(argv), layer);
+  },
+  update: async (argv) => {
+    const { update, layer } = await import("./commands/update.ts");
+    return runCommand("update", update(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof CORE_COMMANDS;
