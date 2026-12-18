@@ -6,7 +6,7 @@ import {
   resolveResultJob,
   resolveCancelableJob,
   enrichJob,
-} from "../plugins/opencode/scripts/lib/job-control.mjs";
+} from "../plugins/opencode/src/lib/job-control.ts";
 
 describe("job-control", () => {
   const jobs = [
@@ -17,20 +17,20 @@ describe("job-control", () => {
 
   it("sortNewestFirst sorts by updatedAt descending", () => {
     const sorted = sortNewestFirst(jobs);
-    assert.equal(sorted[0].id, "task-def");
-    assert.equal(sorted[1].id, "review-abc");
-    assert.equal(sorted[2].id, "task-ghi");
+    assert.equal(sorted[0]?.id, "task-def");
+    assert.equal(sorted[1]?.id, "review-abc");
+    assert.equal(sorted[2]?.id, "task-ghi");
   });
 
   it("matchJobReference finds exact match", () => {
     const { job, ambiguous } = matchJobReference(jobs, "task-def");
-    assert.equal(job.id, "task-def");
+    assert.equal(job?.id, "task-def");
     assert.equal(ambiguous, false);
   });
 
   it("matchJobReference finds prefix match", () => {
     const { job, ambiguous } = matchJobReference(jobs, "review");
-    assert.equal(job.id, "review-abc");
+    assert.equal(job?.id, "review-abc");
     assert.equal(ambiguous, false);
   });
 
@@ -48,17 +48,17 @@ describe("job-control", () => {
 
   it("resolveResultJob returns latest finished without ref", () => {
     const { job } = resolveResultJob(jobs);
-    assert.equal(job.id, "review-abc");
+    assert.equal(job?.id, "review-abc");
   });
 
   it("resolveResultJob includes failed jobs", () => {
     const { job } = resolveResultJob(jobs, "task-ghi");
-    assert.equal(job.id, "task-ghi");
+    assert.equal(job?.id, "task-ghi");
   });
 
   it("resolveCancelableJob returns running job", () => {
     const { job } = resolveCancelableJob(jobs);
-    assert.equal(job.id, "task-def");
+    assert.equal(job?.id, "task-def");
   });
 
   it("resolveCancelableJob returns null when no running jobs", () => {
@@ -68,7 +68,7 @@ describe("job-control", () => {
   });
 
   it("enrichJob adds the elapsed time of a finished job", () => {
-    const enriched = enrichJob({ ...jobs[0], completedAt: "2026-01-01T00:01:05Z" }, "/tmp/test");
+    const enriched = enrichJob({ ...jobs[0], id: "review-abc", completedAt: "2026-01-01T00:01:05Z" }, "/tmp/test");
     assert.equal(enriched.elapsedMs, 65_000);
     assert.equal(enriched.elapsed, "1m 5s");
     assert.equal(enriched.progressPreview, undefined);

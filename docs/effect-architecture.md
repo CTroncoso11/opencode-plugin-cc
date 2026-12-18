@@ -3,8 +3,9 @@
 The companion moves from plain JavaScript to TypeScript and
 [Effect](https://effect.website) 4.1.0, the version `@opencode/client` already
 depends on. This document is the target design and the plan to get there. The
-`setup` and `status` subcommands already run on it (the vertical slice in
-`plugins/opencode/src/core/`); every other subcommand is still JavaScript.
+`setup`, `status` and the task path (`task`, `task-worker`,
+`task-resume-candidate`, `cancel`, the task runner and job cancel) already run
+on it (`plugins/opencode/src/core/`); the other subcommands are still JavaScript.
 
 Read [build.md](build.md) first: it explains the bundles, the strict
 TypeScript settings and the lint rules this design relies on.
@@ -157,16 +158,33 @@ a tag without an exit code does not compile.
    stderr line). A second Ctrl-C during the finalizers ends the process at once.
 4. Maps the `Exit` to an exit code and the stderr line.
 
-The companion keeps its dispatch table (`scripts/commands/index.mjs`) and sends
-`setup` and `status` to `runCoreCommand` through a dynamic
-`import("../../src/core/main.ts")`; only those subcommands load the Effect
-chunk, and they skip the JavaScript extension packs. Porting another subcommand
-replaces its line with `core("<name>")` and adds it to `COMMANDS` in `main.ts`:
+The companion keeps its dispatch table (`src/lib/commands.ts`) and sends the
+ported subcommands to `runCoreCommand` through a dynamic
+`import("../core/main.ts")`; only those subcommands load the Effect chunk, and
+the dispatcher does not load the extension packs for them (a ported command
+that needs them loads them itself). Porting another subcommand replaces its
+line with `core("<name>")` and adds it to `COMMANDS` in `main.ts`:
 
-```js
-// scripts/commands/index.mjs
+```ts
+// src/lib/commands.ts
   status: () => core("status"),
 ```
+
+### Task runs
+
+`runTask` (`src/core/task-runner.ts`) runs one task job inside `trackedJob`,
+which marks the job running, then completed (a `StateStore.modify` under the
+state lock) or failed, and audits it on every ending, interruption included.
+`OpenCode.prompt` admits the prompt and waits for the session; once admitted,
+the prompt is a resource (`acquireUseRelease`): a failure or an interruption
+interrupts the session before the effect ends. A hook's `ctx.abort(reason)`
+completes a `Deferred` that races the prompt (`Effect.raceFirst`), so a
+watchdog interrupts the run; the failure is `BudgetExceededError`,
+`SizeExceededError` or `TimeoutExceededError` by the stop reason's prefix.
+JavaScript callers (`runRoutedTask`) use `runTask` from `src/lib/task-runner.ts`,
+which loads the Effect chunk on the first run and passes the run signal of
+the calling command, so SIGINT and SIGTERM reach a task started deep inside
+JavaScript.
 
 v3 packs extend a command's options with `extendOptions`. A ported command
 defines its options with `defineOptions` (one Schema per command), so a pack
@@ -445,10 +463,9 @@ no Effect import, and the JavaScript modules re-export them: `src/lib/jobs.ts`
 `inferPhase`, `formatDuration`) is used by `job-control.mjs` and by
 `domain/job.ts`. The JavaScript subcommands and hooks load it without Effect.
 
-Two helpers still have a JavaScript twin, because they read files or the
-service directly. Delete each JavaScript side when its last caller is migrated:
+One helper still has a twin that reads files directly. Delete the plain side
+when its last caller is migrated:
 
-| TypeScript | JavaScript |
+| Effect | Plain TypeScript |
 | --- | --- |
-| `breadcrumbOf` and `withBreadcrumbs` in `commands/status.ts` | `addBreadcrumbs` (in the v3 `auto-heal.mjs`) |
-| `locateJob` in `commands/status.ts` (on `StateStore`) | `job-control.mjs` `locateJob` (used by `result` and `cancel`) |
+| `locateJob` in `commands/status.ts` (on `StateStore`) | `locateJob` in `src/lib/job-control.ts` (used by `requireJob`) |

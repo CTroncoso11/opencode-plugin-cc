@@ -1,6 +1,6 @@
 import { Context, Effect, Layer } from "effect";
-import { healJobs } from "../../../scripts/lib/auto-heal.mjs";
-import { loadState } from "../../lib/state.ts";
+import { healJobs } from "../../lib/auto-heal.ts";
+import { workspaceJobs } from "../../lib/job-control.ts";
 import { CommandFailedError, messageOf } from "../errors.ts";
 
 /** Reconciles jobs whose worker may have exited after OpenCode finished them. */
@@ -12,7 +12,7 @@ export class JobHealer extends Context.Service<JobHealer, {
 export const JobHealerLive = Layer.succeed(JobHealer, {
   heal: (workspace, jobIds) =>
     Effect.tryPromise({
-      try: () => healJobs(workspace, (loadState(workspace).jobs ?? []).filter((job) => jobIds === undefined || jobIds.includes(job.id))),
+      try: () => healJobs(workspace, workspaceJobs(workspace).filter((job) => jobIds === undefined || jobIds.includes(job.id))),
       catch: (cause) => new CommandFailedError({ message: messageOf(cause), cause }),
     }),
 });

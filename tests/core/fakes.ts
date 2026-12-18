@@ -5,14 +5,17 @@ import { TestClock, TestConsole } from "effect/testing";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CommandFailedError, OpenCodeError, UsageError } from "../../plugins/opencode/src/core/errors.ts";
+import { AuditLog } from "../../plugins/opencode/src/core/services/AuditLog.ts";
 import { CompanionConfig } from "../../plugins/opencode/src/core/services/CompanionConfig.ts";
+import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
 import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts";
 import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
-import type { StateData } from "../../plugins/opencode/src/lib/state.ts";
+import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
+import type { JobData, StateData } from "../../plugins/opencode/src/lib/state.ts";
 
 export const WORKSPACE = "/work/repo";
 export const MISSING_DIR = "/work/missing";
@@ -30,6 +33,13 @@ export interface World {
   readonly lastActivity?: (sessionId: string) => Effect.Effect<Option.Option<Activity>>;
   readonly backgroundJobs?: Readonly<Record<string, ReadonlyArray<BackgroundJob>>>;
   readonly claudeSessionId?: string;
+  /** The OpenCode answer to every prompt; defaults to a failure. */
+  readonly prompt?: (sessionId: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
+  /** Process IDs that run the companion script. */
+  readonly companionPids?: ReadonlyArray<number>;
+  readonly alivePids?: ReadonlyArray<number>;
+  /** The client OpenCode.client returns; without one it fails. */
+  readonly client?: ConnectedClient;
 }
 
 export interface Recorder {
@@ -38,14 +48,21 @@ export interface Recorder {
   readonly gateResets: string[];
   readonly providerCalls: number[];
   readonly backgroundRequests: Array<{ readonly directory: string; readonly sessionIds: ReadonlyArray<string> }>;
+  readonly upserts: Array<{ readonly workspace: string; readonly job: JobData }>;
+  readonly sessions: string[];
+  readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
+  readonly killed: number[];
+  readonly audited: string[];
 }
 
-export type TestServices = CompanionConfig | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
+export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
 
 const notInTests = (what: string) => Effect.die(`${what} is not available in unit tests`);
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
-  const recorder: Recorder = { healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [] };
+  const recorder: Recorder = {
+    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], audited: [],
+  };
   const stateOf = (workspace: string): WorkspaceState => ({
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
     jobs: world.states?.[workspace]?.jobs ?? [],
@@ -56,6 +73,20 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     typeof world.providers === "function" ? world.providers(attempt) : world.providers ?? Effect.succeed([]);
 
   const layer = Layer.mergeAll(
+    Layer.succeed(AuditLog, {
+      recordJob: (_workspace, jobId) => Effect.sync(() => {
+        recorder.audited.push(jobId);
+        return true;
+      }),
+      append: () => Effect.succeed(false),
+      read: () => Effect.succeed([]),
+    }),
+    Layer.succeed(Git, {
+      root: () => Effect.succeed(Option.none()),
+      snapshot: () => Effect.succeed(Option.none()),
+      diff: () => Effect.succeed(Option.none()),
+      changes: () => Effect.succeed(Option.none()),
+    }),
     Layer.succeed(CompanionConfig, { claudeSessionId: world.claudeSessionId, setupRetry: SETUP_RETRY }),
     Layer.succeed(JobHealer, {
       heal: (workspace, jobIds) => Effect.sync(() => void recorder.healed.push({ workspace, jobIds })),
@@ -75,12 +106,22 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
           return jobs ? [[id, jobs] as const] : [];
         }));
       }),
-      client: () => Effect.fail(new OpenCodeError({ message: "no client in unit tests" })),
+      client: () => (world.client ? Effect.succeed(world.client) : Effect.fail(new OpenCodeError({ message: "no client in unit tests" }))),
+      createSession: (_client, { title }) => Effect.sync(() => {
+        recorder.sessions.push(title);
+        return `session-${recorder.sessions.length}`;
+      }),
+      prompt: (_client, sessionId, text) => Effect.suspend(() => {
+        recorder.prompts.push({ sessionId, text });
+        return world.prompt?.(sessionId, text) ?? Effect.fail(new OpenCodeError({ message: "no prompts in unit tests" }));
+      }),
     }),
     Layer.succeed(Process, {
       which: (name) => Effect.succeed(name === "opencode" ? Option.fromUndefinedOr(world.opencodeBinary) : Option.none()),
       run: () => world.version ?? Effect.succeed({ stdout: "opencode v2.6.3\n", stderr: "", exitCode: 0 }),
-      isAlive: () => Effect.succeed(false),
+      isAlive: (pid) => Effect.succeed(world.alivePids?.includes(pid) ?? false),
+      runsScript: (pid) => Effect.succeed(world.companionPids?.includes(pid) ?? false),
+      killTree: (pid) => Effect.sync(() => void recorder.killed.push(pid)),
       spawnOrphan: () => Effect.fail(new CommandFailedError({ message: "no processes in unit tests" })),
       scoped: () => notInTests("Process.scoped"),
     }),
@@ -101,6 +142,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       readLogTail: (_workspace, jobId, lines) => Effect.succeed((world.logs?.[jobId] ?? []).slice(-lines)),
       modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>
         Effect.sync(() => f({ config: { ...stateOf(workspace).config }, jobs: stateOf(workspace).jobs.map((job) => ({ ...job })) })[0]),
+      upsertJob: (workspace, job) => Effect.sync(() => void recorder.upserts.push({ workspace, job })),
     }),
     Layer.succeed(Workspace, {
       resolve: (cwd) =>

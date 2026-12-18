@@ -1114,8 +1114,9 @@ manual runs still fail on it. When the latest job fails and the pinned jobs
 pass, a new client release broke the plugin: fix the plugin, then raise the pin
 in `plugins/opencode/package.json`.
 
-`scripts/opencode-companion.mjs` only dispatches: each subcommand is a module in
-`scripts/commands/`, listed in `scripts/commands/index.mjs`. The shared modules
+The companion entry point only dispatches: each subcommand is a module in
+`scripts/commands/` or, once ported to Effect, in `src/core/commands/`, listed
+in `src/lib/commands.ts`. The shared modules
 and extension points (settings, usage, worktrees, report sections, task hooks)
 are described in [docs/v3-contract.md](docs/v3-contract.md).
 

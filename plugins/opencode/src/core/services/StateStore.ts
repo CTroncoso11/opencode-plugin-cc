@@ -1,9 +1,9 @@
-import { Context, Effect, Layer } from "effect";
+import { Clock, Context, Effect, Layer } from "effect";
 import { tailLines } from "../../lib/fs.ts";
 import { isRecord } from "../../lib/json.ts";
 import {
-  jobLogPath, listWorkspaceStates, loadState, readStateForUpdate, stateFilePath, withWorkspace, workspaceStatesWith,
-  type StateData,
+  jobLogPath, listWorkspaceStates, loadState, readStateForUpdate, stateFilePath, upsertJobIn, withWorkspace, workspaceStatesWith,
+  type JobData, type StateData,
 } from "../../lib/state.ts";
 import { decodeJobs, decodeWorkspaceState, type WorkspaceJobs, type WorkspaceState } from "../domain/job.ts";
 import { messageOf, StateError, type LockTimeoutError } from "../errors.ts";
@@ -27,6 +27,8 @@ export class StateStore extends Context.Service<StateStore, {
    * result and the new state. The lock is released on interruption too.
    */
   readonly modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) => Effect.Effect<A, StateError | LockTimeoutError>;
+  /** Insert a job record, or merge fields into it, under the state lock. */
+  readonly upsertJob: (workspace: string, job: JobData) => Effect.Effect<void, StateError | LockTimeoutError>;
 }>()("opencode/StateStore") {}
 
 const toJobs = (entries: ReadonlyArray<{ readonly workspace: string; readonly jobs: ReadonlyArray<unknown> }>): ReadonlyArray<WorkspaceJobs> =>
@@ -55,6 +57,11 @@ export const StateStoreLive = Layer.effect(StateStore, Effect.gen(function* () {
     jobLogPath: (workspace, jobId) => Effect.sync(() => jobLogPath(workspace, jobId)),
     readLogTail: (workspace, jobId, lines) => Effect.sync(() => tailLines(jobLogPath(workspace, jobId), lines)),
     modify,
+    upsertJob: (workspace, job) =>
+      Clock.currentTimeMillis.pipe(Effect.flatMap((now) => modify(workspace, (state) => {
+        upsertJobIn(state, job, new Date(now).toISOString());
+        return [undefined, state];
+      }))),
   };
 }));
 

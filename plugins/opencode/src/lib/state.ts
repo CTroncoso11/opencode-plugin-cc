@@ -217,20 +217,22 @@ export function generateJobId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
 }
 
+/** Insert or update a job in a state read for an update; changes `state` in place. */
+export function upsertJobIn(state: StateData, job: JobData, now: string): void {
+  const jobs = state.jobs ?? [];
+  const idx = jobs.findIndex((j) => j.id === job.id);
+  const existing = jobs[idx];
+  if (existing) {
+    jobs[idx] = { ...existing, ...job, updatedAt: now };
+  } else {
+    jobs.push({ ...job, createdAt: now, updatedAt: now });
+  }
+  state.jobs = pruneJobs(jobs, jobLimit(state));
+}
+
 /** Insert or update a job in the state. */
 export function upsertJob(workspacePath: string, job: JobData): void {
-  updateState(workspacePath, (state) => {
-    const jobs = state.jobs ?? [];
-    const idx = jobs.findIndex((j) => j.id === job.id);
-    const now = new Date().toISOString();
-    const existing = jobs[idx];
-    if (existing) {
-      jobs[idx] = { ...existing, ...job, updatedAt: now };
-    } else {
-      jobs.push({ ...job, createdAt: now, updatedAt: now });
-    }
-    state.jobs = pruneJobs(jobs, jobLimit(state));
-  });
+  updateState(workspacePath, (state) => upsertJobIn(state, job, new Date().toISOString()));
 }
 
 const retainers: Array<(job: JobData) => boolean> = [];

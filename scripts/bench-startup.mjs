@@ -63,6 +63,8 @@ function buildBaseline(ref) {
   const archive = mustRun("git", ["archive", "--format=tar", ref, "plugins/opencode", "scripts"], { maxBuffer: 1 << 28 });
   mustRun("tar", ["-x"], { cwd: dir, input: archive });
   const plugin = path.join(dir, "plugins/opencode");
+  // The build reads and bundles the dependencies of this checkout.
+  fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"), "junction");
   if (fs.existsSync(path.join(dir, "scripts/build.ts"))) {
     mustRun("bun", [path.join(dir, "scripts/build.ts")], { cwd: dir });
   } else {

@@ -1,16 +1,4 @@
-import { workspaceOption } from "../lib/args.mjs";
-import { EXIT, CompanionError, usageError } from "../lib/errors.mjs";
-import { commandContext } from "../lib/cli.mjs";
-import { findJob } from "../lib/job-control.mjs";
-import { runRoutedTask } from "../lib/model-routing.mjs";
+// @ts-check
+import { core } from "../../src/lib/commands.ts";
 
-export const schema = { valueOptions: ["job-id"] };
-
-export async function run(argv) {
-  const { options, workspace } = await commandContext(argv, schema);
-  const jobId = options["job-id"];
-  if (!jobId || !workspaceOption(options)) throw usageError("task-worker needs --job-id and --cwd.");
-  const request = findJob(workspace, jobId)?.request;
-  if (!request?.taskText) throw new CompanionError(`No queued task ${jobId} in ${workspace}.`, EXIT.NOT_FOUND);
-  return (await runRoutedTask(workspace, jobId, request)).ok ? EXIT.OK : EXIT.FAILED;
-}
+export const { run } = core("task-worker");

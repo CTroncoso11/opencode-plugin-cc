@@ -19,10 +19,22 @@ imported `effect`, every one of them would load Effect: about 400 ms per
 process from source, and a bigger bundle. `import type` is erased, so it is
 free.
 
-Migrated so far (`src/lib/`): `args`, `cli`, `command-name`, `config`,
-`errors`, `file-lock`, `fs`, `hook-input`, `job-filters`, `jobs`, `json`,
-`opencode-server`, `orphan-launcher`, `plugin-paths`, `process`,
-`progress-text`, `render`, `state`, `workspace`.
+Migrated so far (`src/lib/`): `args`, `auto-heal`, `claude-session`, `cli`,
+`command-name`, `commands` (the subcommand registry), `config`, `errors`,
+`extensions` (the pack list), `file-lock`, `fs`, `hook-input`, `job-control`,
+`job-filters`, `job-hooks`, `jobs`, `json`, `opencode-server`,
+`orphan-launcher`, `plugin-paths`, `process`, `progress-text`, `render`,
+`run-signal`, `state`, `task-launch`, `task-options`, `task-runner` (loads
+`src/core/task-runner.ts` on its first run), `tracked-jobs`, `workspace`.
+
+In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
+(`src/core/job-cancel.ts`, with promise wrappers for JavaScript), the
+subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`
+and `cancel`, and the entry points `src/opencode-companion.ts` and
+`src/session-lifecycle-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
+not migrated yet: `legacyPromise` passes the command's interruption on as a
+run signal (`src/lib/run-signal.ts`), so a task run started deep inside
+JavaScript (model routing, flows) is interrupted with its command.
 
 ### Domain types (`src/core/domain/`)
 
@@ -125,10 +137,12 @@ export { a, b } from "../../src/lib/<name>.ts";
    Layer.mergeAll(...)` with the live Layers it uses.
 2. Parse with `commandInput(argv, <Name>Options)` from `src/core/cli.ts`.
 3. Add it to `COMMANDS` in `src/core/main.ts` (one entry) and replace its line in
-   `scripts/commands/index.mjs` with `core("<name>")`. Core commands skip the
-   extension packs; a command that needs report sections or job hooks loads
-   them itself.
-4. Delete `scripts/commands/<name>.mjs`.
+   `src/lib/commands.ts` with `core("<name>")`. Core commands skip the
+   extension packs; a command that needs report sections, job hooks or pack
+   options loads them itself (`loadPacks`, and `extendedCommandInput` for the
+   pack options and validators, in `src/core/legacy.ts`).
+4. Make `scripts/commands/<name>.mjs` a shim (`export const { run } =
+   core("<name>")`) while JavaScript imports it, else delete it.
 5. Unit tests in `tests/core/<name>.test.ts` with the fakes; the process tests
    in `tests/*.test.mjs` keep passing unchanged.
 
@@ -163,7 +177,7 @@ merges stay trivial:
 | File | Rule |
 | --- | --- |
 | `src/core/domain/*.ts` | Add fields and types; do not rename or remove one another group uses |
-| `src/core/main.ts`, `scripts/commands/index.mjs` | One line per command |
+| `src/core/main.ts`, `src/lib/commands.ts` | One line per command |
 | `tests/core/fakes.ts` | Add a `World` option and a `Recorder` list per new service method |
 | `tests/support.ts`, `tests/v2-fixture.d.mts` | Add helpers; do not change existing signatures |
 | `src/core/layers.ts` | One import and one name per new service |
@@ -185,6 +199,9 @@ commands and the tests of its area):
 | UX | `notify`, `attachments`, `rules-sync`, `prune`, `report-summary`, commands `followup`, `statusline`, `sync-rules`, `prune`, hook `session-lifecycle-hook` |
 
 The report sections and job hooks in `scripts/lib/report-sections/` and
-`scripts/lib/job-hooks/` belong to the area of the same name. A new pack file
-needs a line in `EXTENSIONS` (`scripts/commands/index.mjs`);
-`tests/extensions.test.ts` checks the list against the folders.
+`scripts/lib/job-hooks/` belong to the area of the same name. A migrated pack
+goes to `src/lib/report-sections/<pack>.ts` or `src/lib/job-hooks/<pack>.ts`
+and registers in the same registries (`src/lib/render.ts`,
+`src/lib/job-hooks.ts`) as the JavaScript packs. A new pack file, JavaScript or
+TypeScript, needs a line in `EXTENSIONS` (`src/lib/extensions.ts`);
+`tests/extensions.test.ts` checks the list against the four folders.

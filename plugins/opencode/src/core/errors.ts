@@ -36,9 +36,9 @@ export class GitError extends Data.TaggedError("GitError")<{
 export class LockTimeoutError extends Data.TaggedError("LockTimeoutError")<{ readonly message: string; readonly path: string }> {}
 
 /** A watchdog stopped a job: its stop reason starts with "budget:", "size:" or "timeout:". */
-export class BudgetExceededError extends Data.TaggedError("BudgetExceededError")<{ readonly message: string }> {}
-export class SizeExceededError extends Data.TaggedError("SizeExceededError")<{ readonly message: string }> {}
-export class TimeoutExceededError extends Data.TaggedError("TimeoutExceededError")<{ readonly message: string }> {}
+export class BudgetExceededError extends Data.TaggedError("BudgetExceededError")<{ readonly message: string; readonly cause?: unknown }> {}
+export class SizeExceededError extends Data.TaggedError("SizeExceededError")<{ readonly message: string; readonly cause?: unknown }> {}
+export class TimeoutExceededError extends Data.TaggedError("TimeoutExceededError")<{ readonly message: string; readonly cause?: unknown }> {}
 
 /** An apply found conflicts; nothing was written. */
 export class WorktreeConflictError extends Data.TaggedError("WorktreeConflictError")<{

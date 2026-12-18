@@ -262,7 +262,7 @@ function allowedActions(options: SessionAccess): string[] {
   ];
 }
 
-export type CreateSessionOptions = Omit<Input<Native["session"]["create"]>, "location" | "model" | "permissions"> & SessionAccess & {
+export type CreateSessionOptions = Omit<NonNullable<Input<Native["session"]["create"]>>, "location" | "model" | "permissions"> & SessionAccess & {
   readonly model?: string | undefined;
 };
 

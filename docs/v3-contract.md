@@ -39,7 +39,7 @@ scripts/
     task-runner.mjs          runTask (calls the job hooks)
     tracked-jobs.mjs         createJobRecord, runTrackedJob, recordOutcome
     job-control.mjs          findJob, locateJob, enrichJob, toJobView, ...
-    auto-heal.mjs            healJobs, addBreadcrumbs, autoHealJobs, ...
+    auto-heal.mjs            healJobs, autoHealJobs, healableJobs, ...
     state.mjs                loadState, updateState, upsertJob, JOB_FIELD_DEFAULTS, ...
     report-sections/<pack>.mjs   pack report sections (listed in EXTENSIONS)
     job-hooks/<pack>.mjs         pack job hooks and option extensions (listed in EXTENSIONS)
@@ -68,12 +68,12 @@ export async function run(argv) {
 }
 ```
 
-Add one line to `scripts/commands/index.mjs`, in alphabetical order inside the
+Add one line to `src/lib/commands.ts`, in alphabetical order inside the
 `// v3 commands (alphabetical)` block. The registry loads a module only when its
 subcommand runs:
 
 ```js
-  cost: () => import("./cost.mjs"),
+  cost: () => import("../../scripts/commands/cost.mjs"),
 ```
 
 - `--cwd` / `--workspace` work on every subcommand; `commandContext` resolves
@@ -93,13 +93,16 @@ subcommand runs:
 ### Extension folders
 
 Before a JavaScript subcommand runs, the dispatcher imports the pack files
-listed in `EXTENSIONS` (`scripts/commands/index.mjs`): those in
-`lib/report-sections/` and then those in `lib/job-hooks/`, in file-name order.
+listed in `EXTENSIONS` (`src/lib/extensions.ts`): those in
+`lib/report-sections/` and then those in `lib/job-hooks/`, in file-name order;
+a pack migrated to TypeScript (`src/lib/report-sections/<pack>.ts`,
+`src/lib/job-hooks/<pack>.ts`) is listed and loaded the same way.
 The bundle needs static imports, so a new pack file gets a line there;
 `tests/extensions.test.ts` checks the list against the folders. A pack
 registers its sections, hooks and extra flags there, so it does not edit the
 renderer or the task runner. Name the file after the pack, for example
-`lib/job-hooks/budget.mjs`. Do not import `commands/index.mjs` from these files.
+`lib/job-hooks/budget.mjs`. Do not import `commands/index.mjs` or
+`src/lib/commands.ts` from these files.
 
 ### Flags on an existing subcommand
 

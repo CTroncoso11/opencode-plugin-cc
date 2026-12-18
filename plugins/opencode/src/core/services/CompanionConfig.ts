@@ -1,5 +1,5 @@
 import { Context, Duration, Layer } from "effect";
-import { getClaudeSessionId } from "../../../scripts/lib/tracked-jobs.mjs";
+import { getClaudeSessionId } from "../../lib/claude-session.ts";
 
 const envMs = (name: string, fallback: number): Duration.Duration => Duration.millis(Number(process.env[name]) || fallback);
 

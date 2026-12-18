@@ -1,17 +1,18 @@
-import { Context, Effect, Layer, Option, Schema } from "effect";
-import { getSessionLastActivity } from "../../../scripts/lib/auto-heal.mjs";
+import { Context, Effect, Exit, Layer, Option, Schema } from "effect";
 import { fetchBackgroundJobs } from "../../../scripts/lib/progress.mjs";
+import { getSessionLastActivity } from "../../lib/auto-heal.ts";
 import { errorText } from "../../lib/errors.ts";
-import { connect, isServerRunning, serverVersion, type ConnectedClient } from "../../lib/opencode-server.ts";
+import {
+  connect, isServerRunning, serverVersion, type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage,
+} from "../../lib/opencode-server.ts";
 import { Activity } from "../domain/job.ts";
 import { BackgroundJob } from "../domain/progress.ts";
 import { OpenCodeError } from "../errors.ts";
+import { settledPromise } from "../promise.ts";
 
 /**
- * The OpenCode V2 service, as the companion uses it. Planned for the groups
- * that port task runs: `session` (scoped: abort unless the run succeeded),
- * `prompt`, `completion` (events with polling fallback) and `events` (a
- * Stream); until then `client` gives the typed promise client.
+ * The OpenCode V2 service, as the companion uses it. Task runs create a
+ * session and send their prompt here; hooks get the typed promise client.
  */
 export class OpenCode extends Context.Service<OpenCode, {
   /** Whether a compatible V2 service answers; never starts one. */
@@ -26,12 +27,43 @@ export class OpenCode extends Context.Service<OpenCode, {
   readonly backgroundJobs: (directory: string, sessionIds: ReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, ReadonlyArray<BackgroundJob>>>;
   /** The connected promise client; `start: false` only uses a running service. */
   readonly client: (directory: string, options?: { readonly start?: boolean }) => Effect.Effect<ConnectedClient, OpenCodeError>;
+  /** Create a session; its ID. */
+  readonly createSession: (client: CompanionClient, input: SessionInput) => Effect.Effect<string, OpenCodeError>;
+  /**
+   * Send a prompt and wait until the session is idle. Once the prompt is
+   * admitted, a failure or an interruption interrupts the session before the
+   * effect ends. A rejection keeps the client's error as `cause`.
+   */
+  readonly prompt: (client: CompanionClient, sessionId: string, text: string, options: PromptOptions) => Effect.Effect<SessionMessage, OpenCodeError>;
 }>()("opencode/OpenCode") {}
+
+export interface SessionInput {
+  readonly title: string;
+  readonly readOnly: boolean;
+}
 
 const ProviderList = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) });
 const decodeBackgroundJobs = Schema.decodeUnknownOption(Schema.Array(BackgroundJob));
 
 const toOpenCodeError = (cause: unknown) => new OpenCodeError({ message: errorText(cause), cause });
+
+const request = <A>(run: (signal: AbortSignal) => Promise<A>) => Effect.tryPromise({ try: run, catch: toOpenCodeError });
+
+const withSignal = (options: PromptOptions, signal: AbortSignal): PromptOptions =>
+  ({ ...options, signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal });
+
+const prompt = (client: CompanionClient, sessionId: string, text: string, options: PromptOptions) => {
+  let waiting = false;
+  return Effect.acquireUseRelease(
+    request(() => client.sendPromptAsync(sessionId, text, options)),
+    (admitted) => Effect.suspend(() => {
+      waiting = true;
+      // An interrupted wait interrupts the session itself before it settles.
+      return settledPromise((signal) => client.waitForSession(sessionId, admitted.time.created, withSignal(options, signal)), toOpenCodeError);
+    }),
+    (_admitted, exit) => (Exit.isSuccess(exit) || waiting ? Effect.void : Effect.promise(() => client.abortSession(sessionId).then(() => undefined, () => undefined))),
+  );
+};
 
 const client = (directory: string, options: { readonly start?: boolean } = {}) =>
   Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });
@@ -61,4 +93,6 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
       return new Map(entries.flatMap(Option.toArray));
     }),
   client,
+  createSession: (connected, { title, readOnly }) => request(() => connected.createSession({ title, readOnly })).pipe(Effect.map((session) => session.id)),
+  prompt,
 });

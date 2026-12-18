@@ -1,12 +1,12 @@
 // Plumbing shared by the companion subcommands.
 
 import { WAITING_STATUS } from "../../scripts/lib/inbox.mjs";
-import { enrichJob, findJob, locateJob } from "../../scripts/lib/job-control.mjs";
 import { formatJobReport } from "../../scripts/lib/report-summary.mjs";
 import { commandSchema, parseArgs, workspaceOption, type OptionSchema, type ParsedOptions } from "./args.ts";
 import { commandName, setCommandName } from "./command-name.ts";
 import { CompanionError, EXIT, oneLine, type ExitCode } from "./errors.ts";
 import { readJson } from "./fs.ts";
+import { enrichJob, findJob, locateJob, type StoredJob } from "./job-control.ts";
 import { isRecord, stringField } from "./json.ts";
 import { connect, parseModel, validateAgent, validateModel, type ConnectedClient } from "./opencode-server.ts";
 import { jobDataPath } from "./state.ts";
@@ -67,7 +67,7 @@ export function printJobReport(workspace: string, jobId: string): ExitCode {
 }
 
 export interface LocatedJob {
-  readonly job: object;
+  readonly job: StoredJob;
   readonly workspace: string;
 }
 
