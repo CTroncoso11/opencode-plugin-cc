@@ -5,12 +5,14 @@ import { EXIT } from "../../lib/errors.ts";
 import { missingCapabilities } from "../../lib/capabilities.ts";
 import { compareServerVersion, compareVersions, parseVersion, UPDATE_COMMAND, type VersionCompat } from "../../lib/version-check.ts";
 import { commandInput } from "../cli.ts";
+import { codegraphAdvice } from "../codegraph-advice.ts";
 import { DoctorOptions } from "../domain/flags.ts";
 import { opencodeVersion } from "../installation.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
 import { JobHealerLive } from "../services/JobHealer.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
 import { Process, ProcessLive } from "../services/Process.ts";
+import { SettingsLive } from "../services/Settings.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 import { healStuck, stuckJobs } from "./heal.ts";
@@ -140,6 +142,7 @@ export const doctor = (argv: ReadonlyArray<string>) =>
       check("state-dir", "PASS", stateRoot),
       yield* stuckJobsCheck(workspace, claudeSessionId, fix),
       yield* diskFreeCheck(stateRoot, platform),
+      yield* codegraphAdvice(workspace).pipe(Effect.map((advice) => check("codegraph", advice.status, advice.detail, advice.hint))),
     ];
     const failures = checks.filter((c) => c.status === "FAIL").length;
     const warnings = checks.filter((c) => c.status === "WARN").length;
@@ -151,4 +154,4 @@ export const doctor = (argv: ReadonlyArray<string>) =>
     return failures > 0 ? EXIT.FAILED : EXIT.OK;
   });
 
-export const layer = Layer.mergeAll(CompanionConfigLive, JobHealerLive, OpenCodeLive, ProcessLive, StateStoreWithLock, WorkspaceOnGit);
+export const layer = Layer.mergeAll(CompanionConfigLive, JobHealerLive, OpenCodeLive, ProcessLive, SettingsLive, StateStoreWithLock, WorkspaceOnGit);

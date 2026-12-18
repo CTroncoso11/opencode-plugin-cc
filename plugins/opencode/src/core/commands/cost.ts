@@ -4,6 +4,7 @@ import { formatCount, formatUSD, summarizeAudit, type SpendSummary } from "../..
 import { EXIT } from "../../lib/errors.ts";
 import { dayRanges, localDate } from "../../lib/local-day.ts";
 import { commandInput } from "../cli.ts";
+import { codegraphQueries } from "../codegraph-advice.ts";
 import type { AuditFilter } from "../domain/audit.ts";
 import { CostOptions, type CostFlags } from "../domain/flags.ts";
 import { messageOf, UsageError } from "../errors.ts";
@@ -84,6 +85,8 @@ export interface CostReport {
   readonly server: ServerSpend | null;
   readonly serverError: string | null;
   readonly budget: { readonly dailyUSD: number | null; readonly perJobUSD: number | null; readonly spentTodayUSD: number };
+  /** Queries of the codegraph index by the jobs that finished in the range (jobs still in the state). */
+  readonly codegraphQueries: number;
 }
 
 /** Spend of the plugin's jobs (audit log) and of the OpenCode server for the report range, and the budget. */
@@ -113,15 +116,17 @@ export const costReport = (options: Pick<CostFlags, "days" | "since" | "all">, w
         perJobUSD: budgets.perJobUSD ?? null,
         spentTodayUSD: totalCostUSD(yield* audit.read({ sinceMs: today })),
       },
+      codegraphQueries: yield* codegraphQueries(workspace, all, fromMs, toMs),
     } satisfies CostReport;
   });
 
-function renderCost({ range: { days }, scope, workspace, plugin, server, serverError, budget }: CostReport): string {
+function renderCost({ range: { days }, scope, workspace, plugin, server, serverError, budget, codegraphQueries: queries }: CostReport): string {
   const all = scope === "all";
   const scopeLabel = all ? "all workspaces" : workspace;
   const lines = [`## OpenCode Spend: last ${days} day(s), ${scopeLabel}`, ""];
   lines.push("### Plugin jobs (audit log)", "");
   lines.push(`Total: ${formatUSD(plugin.costUSD)} · ${plugin.jobs} job(s) · ${formatCount(plugin.tokens)} tokens`, "");
+  if (queries > 0) lines.push(`Codegraph: ${formatCount(queries)} quer${queries === 1 ? "y" : "ies"} instead of file reads and greps`, "");
   lines.push("By day:", ...groupLines(plugin.byDay, (g) => `${formatUSD(g.costUSD)} (${g.jobs} jobs)`), "");
   lines.push("By model:", ...groupLines(plugin.byModel, (g) => `${formatUSD(g.costUSD)} (${g.jobs} jobs, ${formatCount(g.tokens)} tokens)`), "");
   if (all) lines.push("By workspace:", ...groupLines(plugin.byWorkspace, (g) => `${formatUSD(g.costUSD)} (${g.jobs} jobs)`), "");

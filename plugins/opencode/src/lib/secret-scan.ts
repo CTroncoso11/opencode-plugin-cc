@@ -119,3 +119,33 @@ export function assertNoSecrets(text: string | null | undefined, { allow = false
     "Nothing was sent to OpenCode. Remove them, or pass --allow-secrets if sending them is intended.",
   );
 }
+
+export interface Redacted {
+  readonly text: string;
+  readonly count: number;
+}
+
+/** Replace every value scanSecrets would report with `[REDACTED <kind>]`. */
+export function redactSecrets(text: string): Redacted {
+  const spans: Array<{ readonly start: number; readonly end: number; readonly kind: string }> = [];
+  for (const rule of RULES) {
+    for (const match of text.matchAll(rule.pattern)) {
+      const value = secretOf(rule, match);
+      if (!value || PLACEHOLDER.test(value) || (rule.accept && !rule.accept(value, match))) continue;
+      const start = match.index + match[0].indexOf(value);
+      spans.push({ start, end: start + value.length, kind: rule.kind });
+    }
+  }
+  if (spans.length === 0) return { text, count: 0 };
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+  let out = "";
+  let at = 0;
+  let count = 0;
+  for (const span of spans) {
+    if (span.start < at) continue;
+    out += `${text.slice(at, span.start)}[REDACTED ${span.kind}]`;
+    at = span.end;
+    count++;
+  }
+  return { text: out + text.slice(at), count };
+}

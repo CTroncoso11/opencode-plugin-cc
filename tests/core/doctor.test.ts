@@ -29,7 +29,7 @@ test("doctor passes every check of a working installation, in this order and sha
   assert.deepEqual(field(report, "summary"), { failures: 0, warnings: 0, fix: false });
   assert.deepEqual(records(field(report, "checks")).map((check) => [check["name"], check["status"]]), [
     ["opencode-binary", "PASS"], ["opencode-version", "PASS"], ["opencode-permissions", "PASS"], ["opencode-server", "PASS"],
-    ["opencode-client", "PASS"], ["plugin-data-env", "PASS"], ["state-dir", "PASS"], ["stuck-jobs", "PASS"], ["disk-free", "PASS"],
+    ["opencode-client", "PASS"], ["plugin-data-env", "PASS"], ["state-dir", "PASS"], ["stuck-jobs", "PASS"], ["disk-free", "PASS"], ["codegraph", "PASS"],
   ]);
   assert.deepEqual(checkOf(report, "opencode-server"), { name: "opencode-server", status: "PASS", detail: "http://127.0.0.1:4096 reachable", hint: null });
   assert.equal(checkOf(report, "opencode-client")?.["detail"], `server ${CLIENT}, bundled client ${CLIENT}`);
@@ -55,6 +55,7 @@ test("doctor fails without OpenCode and prints each problem with its hint", asyn
     `[PASS] state-dir — ${STATE_ROOT}`,
     "[PASS] stuck-jobs — none",
     "[PASS] disk-free — N/A (Windows)",
+    "[PASS] codegraph — not installed (optional)",
     "\n!!  2 warnings, 2 failures — run with --fix to repair",
   ].join("\n"));
 });

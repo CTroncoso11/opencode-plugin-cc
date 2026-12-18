@@ -3,12 +3,14 @@ import { compareServerVersion } from "../../lib/version-check.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { renderSetup } from "../../lib/render.ts";
 import { commandInput } from "../cli.ts";
+import { codegraphTip } from "../codegraph-advice.ts";
 import { opencodeVersion } from "../installation.ts";
 import { SetupOptions } from "../domain/flags.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
 import { Process, ProcessLive } from "../services/Process.ts";
 import { ReviewGate, ReviewGateLive } from "../services/ReviewGate.ts";
+import { SettingsLive } from "../services/Settings.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 
@@ -109,7 +111,8 @@ export const setup = (argv: ReadonlyArray<string>) =>
       reviewGate: gate,
     };
     yield* Console.log(options.json ? JSON.stringify(status, null, 2) : renderSetup(status));
+    if (!options.json) yield* codegraphTip(workspace).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (tip) => Console.log(tip) })));
     return EXIT.OK;
   });
 
-export const layer = Layer.mergeAll(CompanionConfigLive, OpenCodeLive, ProcessLive, ReviewGateLive, StateStoreWithLock, WorkspaceOnGit);
+export const layer = Layer.mergeAll(CompanionConfigLive, OpenCodeLive, ProcessLive, ReviewGateLive, SettingsLive, StateStoreWithLock, WorkspaceOnGit);

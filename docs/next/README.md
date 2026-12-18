@@ -85,3 +85,11 @@ unset. `billing.keys` holds environment variable names only; read the key with
   `CapabilityMissingError` (exit 1, API kind `capability`): "<label> needs
   OpenCode >= X (the server is Y); update it: opencode upgrade". `doctor`
   lists the missing APIs with the update command.
+
+## Run shortcuts
+
+- `lib/run-shortcuts.ts`: `registerRunShortcut({ id, run(workspace, jobId,
+  request) })`. `runRoutedTask` asks every shortcut before a run; one that
+  resolves to true has finished the job itself (for example with `trackedJob`
+  from `core/task-runner.ts`), and no session or prompt is made. The prompt
+  pack's reused results use it ([prompt.md](prompt.md)).

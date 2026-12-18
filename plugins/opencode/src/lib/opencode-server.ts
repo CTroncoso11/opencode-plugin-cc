@@ -51,7 +51,7 @@ function explicitEndpoint(): Endpoint | undefined {
 
 const isV2 = (version: string | null | undefined): boolean => typeof version === "string" && version.startsWith("2.");
 
-const endpointHeaders = (endpoint: Endpoint): Record<string, string> =>
+export const endpointHeaders = (endpoint: Endpoint): Record<string, string> =>
   Service.headers(endpoint.auth ? { url: endpoint.url, auth: endpoint.auth } : { url: endpoint.url }) ?? {};
 
 export async function discoverServer(): Promise<Endpoint | undefined> {

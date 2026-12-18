@@ -13,6 +13,7 @@ import { findJob, type StoredJob } from "./job-control.ts";
 import { isRecord, recordField, stringField, type JsonRecord } from "./json.ts";
 import { connect, parseModel } from "./opencode-server.ts";
 import { isProcessAlive } from "./process.ts";
+import { takeRunShortcut } from "./run-shortcuts.ts";
 import { runSignal } from "./run-signal.ts";
 import { jobLogPath, upsertJob } from "./state.ts";
 import { runTask } from "./task-runner.ts";
@@ -332,6 +333,7 @@ async function recordChain(workspace: string, jobId: string, request: Readonly<J
  * one succeeds or the list ends. An interrupted run is not retried.
  */
 export async function runRoutedTask(workspace: string, jobId: string, request: Readonly<JsonRecord>): Promise<RoutedRun> {
+  if (await takeRunShortcut(workspace, jobId, request)) return { jobId, ok: true };
   const tried: Array<string | null> = [];
   let current: EscalatedJob = { jobId, request };
   for (;;) {
