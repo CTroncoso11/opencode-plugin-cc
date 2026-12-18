@@ -19,6 +19,7 @@ import { Settings } from "../../plugins/opencode/src/core/services/Settings.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
 import type { JsonRecord } from "../../plugins/opencode/src/lib/json.ts";
+import { readJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
 import type { JobData, StateData } from "../../plugins/opencode/src/lib/state.ts";
 
@@ -179,6 +180,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     }),
     Layer.succeed(StateStore, {
       load: (workspace) => Effect.sync(() => stateOf(workspace)),
+      findJob: (workspace, jobId) => Effect.sync(() => {
+        const job = stateOf(workspace).jobs.find((entry) => entry.id === jobId);
+        return job ? readJob({ ...job }) : null;
+      }),
       listWorkspaces: Effect.sync(entries),
       workspacesWith: (current) => Effect.sync(() => {
         const all = entries();

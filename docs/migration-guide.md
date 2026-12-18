@@ -19,20 +19,23 @@ imported `effect`, every one of them would load Effect: about 400 ms per
 process from source, and a bigger bundle. `import type` is erased, so it is
 free.
 
-Migrated so far (`src/lib/`): `args`, `audit`, `auto-heal`, `claude-session`,
-`cli`, `command-name`, `commands` (the subcommand registry), `config`, `cost`,
-`errors`, `extensions` (the pack list), `file-lock`, `fs`, `hook-input`,
-`job-control`, `job-filters`, `job-hooks`, `jobs`, `json`, `limits`,
+Migrated so far (`src/lib/`): `args`, `audit`, `auto-heal`, `change-output`,
+`claude-session`, `cli`, `command-name`, `commands` (the subcommand registry),
+`config`, `cost`, `errors`, `extensions` (the pack list), `file-lock`, `fs`,
+`hook-input`, `job-control`, `job-filters`, `job-hooks`, `job-wait` (loads
+`src/core/job-wait.ts` on its first wait), `jobs`, `json`, `limits`,
 `local-day`, `model-routing`, `opencode-server`, `orphan-launcher`,
-`plugin-paths`, `process`, `progress-text`, `render`, `run-signal`, `state`,
-`task-launch`, `task-options`, `task-runner` (loads `src/core/task-runner.ts`
-on its first run), `tracked-jobs`, `usage`, `workspace`; the `cost-limits` and
-`model-routing` packs.
+`plugin-paths`, `process`, `progress-text`, `render`, `report-summary`,
+`run-signal`, `state`, `task-launch`, `task-options`, `task-runner` (loads
+`src/core/task-runner.ts` on its first run), `tracked-jobs`, `usage`,
+`workspace`; the `claude-efficiency`, `cost-limits` and `model-routing` packs.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
-(`src/core/job-cancel.ts`, with promise wrappers for JavaScript), the
-subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`,
-`cancel`, `cost` (server statistics in `src/core/spend.ts`), `config` and `models`, and the entry points `src/opencode-companion.ts` and
+(`src/core/job-cancel.ts`, with promise wrappers for JavaScript), job waits
+(`src/core/job-wait.ts`: the poller, `runJobs` and `awaitJobReport` on
+`Schedule`), the subcommands `setup`, `status`, `task`, `run`, `task-worker`,
+`task-resume-candidate`, `cancel`, `cost` (server statistics in
+`src/core/spend.ts`), `config`, `models`, `result` and `wait-and-result`, and the entry points `src/opencode-companion.ts` and
 `src/session-lifecycle-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
 not migrated yet: `legacyPromise` passes the command's interruption on as a
 run signal (`src/lib/run-signal.ts`), so a task run started deep inside

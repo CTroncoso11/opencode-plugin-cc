@@ -109,6 +109,23 @@ export function fromLegacy(error: unknown): CompanionFailure {
   }
 }
 
+const INTERRUPTED = "interrupted";
+
+/** The error JavaScript expects for a failure: what JavaScript threw, else a CompanionError with the failure's exit code. */
+export function legacyErrorOfFailure(failure: CompanionFailure): Error {
+  const original: unknown = "cause" in failure ? failure.cause : undefined;
+  return original instanceof Error ? original : new CompanionError(failure.message, exitCodeOf(failure));
+}
+
+/** The error JavaScript expects from a program that failed; an interruption rejects with `interrupted`. */
+export function legacyErrorOf(cause: Cause.Cause<CompanionFailure>, interrupted = INTERRUPTED): Error {
+  const failure = Cause.findErrorOption(cause);
+  if (Option.isSome(failure)) return legacyErrorOfFailure(failure.value);
+  if (Cause.hasInterruptsOnly(cause)) return new CompanionError(interrupted);
+  const defect = Cause.squash(cause);
+  return defect instanceof Error ? defect : new Error(messageOf(defect));
+}
+
 export interface Outcome {
   readonly exitCode: ExitCode;
   /** One line for stderr; undefined when the command already reported. */
@@ -120,6 +137,6 @@ export function outcomeOf(exit: Exit.Exit<ExitCode, CompanionFailure>): Outcome 
   if (Exit.isSuccess(exit)) return { exitCode: exit.value };
   const failure = Cause.findErrorOption(exit.cause);
   if (Option.isSome(failure)) return { exitCode: exitCodeOf(failure.value), message: oneLine(failure.value.message) };
-  if (Cause.hasInterruptsOnly(exit.cause)) return { exitCode: EXIT.FAILED, message: "interrupted" };
+  if (Cause.hasInterruptsOnly(exit.cause)) return { exitCode: EXIT.FAILED, message: INTERRUPTED };
   return { exitCode: EXIT.FAILED, message: oneLine(messageOf(Cause.squash(exit.cause))) };
 }

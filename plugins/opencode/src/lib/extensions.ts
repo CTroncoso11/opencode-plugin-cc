@@ -14,7 +14,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/runtime.mjs": () => import("../../scripts/lib/report-sections/runtime.mjs"),
   "report-sections/safety.mjs": () => import("../../scripts/lib/report-sections/safety.mjs"),
   "report-sections/ux.mjs": () => import("../../scripts/lib/report-sections/ux.mjs"),
-  "job-hooks/claude-efficiency.mjs": () => import("../../scripts/lib/job-hooks/claude-efficiency.mjs"),
+  "job-hooks/claude-efficiency.ts": () => import("./job-hooks/claude-efficiency.ts"),
   "job-hooks/cost-limits.ts": () => import("./job-hooks/cost-limits.ts"),
   "job-hooks/flows-verify.mjs": () => import("../../scripts/lib/job-hooks/flows-verify.mjs"),
   "job-hooks/interactive.mjs": () => import("../../scripts/lib/job-hooks/interactive.mjs"),

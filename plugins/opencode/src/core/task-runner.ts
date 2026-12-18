@@ -17,7 +17,7 @@ import {
 } from "../lib/tracked-jobs.ts";
 import { JobRequest } from "./domain/job.ts";
 import {
-  BudgetExceededError, CommandFailedError, SizeExceededError, TimeoutExceededError, type CompanionFailure,
+  BudgetExceededError, CommandFailedError, legacyErrorOf, legacyErrorOfFailure, SizeExceededError, TimeoutExceededError, type CompanionFailure,
 } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
@@ -45,25 +45,10 @@ export function abortFailure(error: JobAbortError): CompanionFailure {
   }
 }
 
-/** The error a failure stands for: what JavaScript threw, else an Error with its message. */
-export function errorOf(failure: CompanionFailure): Error {
-  const cause: unknown = "cause" in failure ? failure.cause : undefined;
-  return cause instanceof Error ? cause : new Error(failure.message);
-}
-
 const classify = (failure: CompanionFailure): CompanionFailure => {
   const cause: unknown = "cause" in failure ? failure.cause : undefined;
   return cause instanceof JobAbortError ? abortFailure(cause) : failure;
 };
-
-/** The error a run ended with, from its cause. */
-export function errorOfCause(cause: Cause.Cause<CompanionFailure>): Error {
-  const failure = Cause.findErrorOption(cause);
-  if (Option.isSome(failure)) return errorOf(failure.value);
-  if (Cause.hasInterruptsOnly(cause)) return new Error(INTERRUPTED);
-  const defect = Cause.squash(cause);
-  return defect instanceof Error ? defect : new Error(messageOf(defect));
-}
 
 const attempt = <A>(run: () => A): Effect.Effect<A, CompanionFailure> => Effect.try({ try: run, catch: failed });
 
@@ -85,7 +70,7 @@ export const trackedJob = <A extends TrackedResult, R>(
     const log = yield* attempt(() => startTrackedJob(workspace, jobId));
     const finish = (cause: Cause.Cause<CompanionFailure>) =>
       Effect.tryPromise(async () => {
-        failTrackedJob(workspace, jobId, errorOfCause(cause), log);
+        failTrackedJob(workspace, jobId, legacyErrorOf(cause, INTERRUPTED), log);
         await announceFinished(workspace, jobId);
       }).pipe(Effect.ignore);
     const run = Effect.gen(function* () {
@@ -127,7 +112,7 @@ interface Started {
 const recordFailure = (workspace: string, jobId: string, { ctx, outcome }: Started, failure: CompanionFailure) =>
   Effect.promise(async () => {
     await recordOutcome(workspace, jobId, outcome(null)).catch(() => undefined);
-    await runAfterRunHooks(ctx, { ok: false, error: errorOf(failure) }).catch(() => undefined);
+    await runAfterRunHooks(ctx, { ok: false, error: legacyErrorOfFailure(failure) }).catch(() => undefined);
   });
 
 const sessionOf = (client: CompanionClient, jobId: string, request: TaskRequest, log: JobLog) =>
@@ -218,6 +203,6 @@ export function runTaskPromise(workspace: string, jobId: string, request: unknow
     : Effect.fail(failed(new Error(`Task ${jobId} has no valid request.`)));
   return Effect.runPromiseExit(program.pipe(Effect.provide(layer)), { signal }).then((exit) => {
     if (exit._tag === "Success") return exit.value;
-    throw errorOfCause(exit.cause);
+    throw legacyErrorOf(exit.cause, INTERRUPTED);
   });
 }
