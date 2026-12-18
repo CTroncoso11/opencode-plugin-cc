@@ -2,16 +2,19 @@
 
 import { Duration, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
+import { CONFIG_DEFAULTS, type Config } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CommandFailedError, OpenCodeError, UsageError } from "../../plugins/opencode/src/core/errors.ts";
 import { AuditLog } from "../../plugins/opencode/src/core/services/AuditLog.ts";
 import { CompanionConfig } from "../../plugins/opencode/src/core/services/CompanionConfig.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
-import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts";
+import { JobHealer, type HealEntry } from "../../plugins/opencode/src/core/services/JobHealer.ts";
+import { JobPruner, type PruneReport, type PruneRequest } from "../../plugins/opencode/src/core/services/JobPruner.ts";
 import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
+import { Settings } from "../../plugins/opencode/src/core/services/Settings.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
@@ -40,6 +43,21 @@ export interface World {
   readonly alivePids?: ReadonlyArray<number>;
   /** The client OpenCode.client returns; without one it fails. */
   readonly client?: ConnectedClient;
+  /** The URL OpenCode.endpoint finds. */
+  readonly endpoint?: string;
+  readonly pluginDataEnv?: string;
+  /** Defaults to "linux". */
+  readonly platform?: NodeJS.Platform;
+  /** Answers Process.run for commands other than `<binary> --version`. */
+  readonly run?: (command: string, args: ReadonlyArray<string>) => Effect.Effect<CommandResult>;
+  /** Jobs JobHealer.healable reports as stuck. */
+  readonly stuckJobIds?: ReadonlyArray<string>;
+  /** What JobHealer.healEach does to a job; skipped when undefined. */
+  readonly healAction?: (jobId: string, dryRun: boolean) => HealEntry | undefined;
+  /** Settings per workspace, over CONFIG_DEFAULTS. */
+  readonly settings?: Readonly<Record<string, Partial<Config>>>;
+  /** What JobPruner.prune reports; defaults to an empty report that keeps every job. */
+  readonly prune?: (workspace: string, request: PruneRequest) => PruneReport;
 }
 
 export interface Recorder {
@@ -53,15 +71,21 @@ export interface Recorder {
   readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
   readonly killed: number[];
   readonly audited: string[];
+  readonly healRequests: Array<{ readonly workspace: string; readonly jobIds: ReadonlyArray<string>; readonly dryRun: boolean }>;
+  readonly pruned: Array<{ readonly workspace: string; readonly request: PruneRequest }>;
+  readonly swept: string[];
+  readonly commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }>;
 }
 
-export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
+export type TestServices =
+  | AuditLog | CompanionConfig | Git | JobHealer | JobPruner | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace;
 
 const notInTests = (what: string) => Effect.die(`${what} is not available in unit tests`);
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
     healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], audited: [],
+    healRequests: [], pruned: [], swept: [], commands: [],
   };
   const stateOf = (workspace: string): WorkspaceState => ({
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
@@ -87,12 +111,37 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       diff: () => Effect.succeed(Option.none()),
       changes: () => Effect.succeed(Option.none()),
     }),
-    Layer.succeed(CompanionConfig, { claudeSessionId: world.claudeSessionId, setupRetry: SETUP_RETRY }),
+    Layer.succeed(CompanionConfig, {
+      claudeSessionId: world.claudeSessionId, setupRetry: SETUP_RETRY, pluginDataEnv: world.pluginDataEnv, platform: world.platform ?? "linux",
+    }),
     Layer.succeed(JobHealer, {
       heal: (workspace, jobIds) => Effect.sync(() => void recorder.healed.push({ workspace, jobIds })),
+      healable: (_workspace, jobIds) => Effect.succeed(jobIds.filter((id) => world.stuckJobIds?.includes(id) ?? false)),
+      healEach: (workspace, jobIds, { dryRun }) => Effect.sync(() => {
+        recorder.healRequests.push({ workspace, jobIds, dryRun });
+        return jobIds.flatMap((id) => {
+          const entry = world.healAction?.(id, dryRun);
+          return entry ? [entry] : [];
+        });
+      }),
+    }),
+    Layer.succeed(JobPruner, {
+      prune: (workspace, request) => Effect.sync(() => {
+        recorder.pruned.push({ workspace, request });
+        return world.prune?.(workspace, request)
+          ?? { workspace, removedJobs: [], removedFiles: 0, freedBytes: 0, keptJobs: stateOf(workspace).jobs.length, dryRun: request.dryRun };
+      }),
+      sweepSnapshots: (workspace) => Effect.sync(() => void recorder.swept.push(workspace)),
+    }),
+    Layer.succeed(Settings, {
+      get: (workspace) => Effect.succeed({ ...CONFIG_DEFAULTS, ...(workspace === undefined ? {} : world.settings?.[workspace]) }),
+      scope: () => Effect.succeed({}),
+      set: () => notInTests("Settings.set"),
+      model: () => notInTests("Settings.model"),
     }),
     Layer.succeed(OpenCode, {
       serverRunning: world.serverRunning ?? Effect.succeed(false),
+      endpoint: Effect.succeed(Option.fromUndefinedOr(world.endpoint)),
       serverVersion: ({ anyVersion }) => world.serverVersion?.(anyVersion) ?? Effect.succeed(Option.none()),
       providers: () => Effect.suspend(() => {
         recorder.providerCalls.push(recorder.providerCalls.length + 1);
@@ -118,7 +167,11 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     }),
     Layer.succeed(Process, {
       which: (name) => Effect.succeed(name === "opencode" ? Option.fromUndefinedOr(world.opencodeBinary) : Option.none()),
-      run: () => world.version ?? Effect.succeed({ stdout: "opencode v2.6.3\n", stderr: "", exitCode: 0 }),
+      run: (command, args) => {
+        recorder.commands.push({ command, args });
+        if (world.run && args[0] !== "--version") return world.run(command, args);
+        return world.version ?? Effect.succeed({ stdout: "opencode v2.6.3\n", stderr: "", exitCode: 0 });
+      },
       isAlive: (pid) => Effect.succeed(world.alivePids?.includes(pid) ?? false),
       runsScript: (pid) => Effect.succeed(world.companionPids?.includes(pid) ?? false),
       killTree: (pid) => Effect.sync(() => void recorder.killed.push(pid)),
@@ -138,6 +191,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       }),
       setReviewGate: (workspace, enabled) =>
         Effect.sync(() => void recorder.configs.set(workspace, { ...stateOf(workspace).config, reviewGate: enabled })),
+      stateRoot: (workspace) => Effect.succeed(`${workspace}/.state`),
       jobLogPath: (workspace, jobId) => Effect.succeed(logPath(workspace, jobId)),
       readLogTail: (_workspace, jobId, lines) => Effect.succeed((world.logs?.[jobId] ?? []).slice(-lines)),
       modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>

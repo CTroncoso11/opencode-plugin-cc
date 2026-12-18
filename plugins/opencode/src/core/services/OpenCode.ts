@@ -1,9 +1,9 @@
 import { Context, Effect, Exit, Layer, Option, Schema } from "effect";
-import { fetchBackgroundJobs } from "../../../scripts/lib/progress.mjs";
+import { fetchBackgroundJobs } from "../../lib/progress.ts";
 import { getSessionLastActivity } from "../../lib/auto-heal.ts";
 import { errorText } from "../../lib/errors.ts";
 import {
-  connect, isServerRunning, serverVersion, type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage,
+  connect, discoverServer, isServerRunning, serverVersion, type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage,
 } from "../../lib/opencode-server.ts";
 import { Activity } from "../domain/job.ts";
 import { BackgroundJob } from "../domain/progress.ts";
@@ -17,6 +17,8 @@ import { settledPromise } from "../promise.ts";
 export class OpenCode extends Context.Service<OpenCode, {
   /** Whether a compatible V2 service answers; never starts one. */
   readonly serverRunning: Effect.Effect<boolean>;
+  /** The URL of the discovered V2 service; none when no service is found. */
+  readonly endpoint: Effect.Effect<Option.Option<string>>;
   /** The version of the running server; `anyVersion: false` finds only V2 servers. */
   readonly serverVersion: (options: { readonly anyVersion: boolean }) => Effect.Effect<Option.Option<string>>;
   /** IDs of the providers configured for a directory. */
@@ -70,6 +72,7 @@ const client = (directory: string, options: { readonly start?: boolean } = {}) =
 
 export const OpenCodeLive = Layer.succeed(OpenCode, {
   serverRunning: Effect.promise(() => isServerRunning()),
+  endpoint: Effect.promise(() => discoverServer().then((found) => found?.url || undefined, () => undefined)).pipe(Effect.map(Option.fromNullishOr)),
   serverVersion: ({ anyVersion }) => Effect.promise(() => serverVersion({ anyVersion })).pipe(Effect.map(Option.fromNullishOr)),
   providers: (directory) =>
     client(directory, { start: false }).pipe(

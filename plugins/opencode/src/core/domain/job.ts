@@ -26,7 +26,7 @@ export const FilesChanged = Loose({
 });
 export type FilesChanged = typeof FilesChanged.Type;
 
-/** What `jobChanges` (lib/session-diff.mjs) stores in `job.filesChanged`. */
+/** What `jobChanges` (src/lib/session-diff.ts) stores in `job.filesChanged`. */
 export interface JobChanges {
   readonly files: ReadonlyArray<string>;
   readonly stat: string | null;

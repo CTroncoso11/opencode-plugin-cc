@@ -9,9 +9,14 @@ export class CompanionConfig extends Context.Service<CompanionConfig, {
   readonly claudeSessionId: string | undefined;
   /** How long setup waits before it lists the providers again (OPENCODE_SETUP_RETRY_MS). */
   readonly setupRetry: Duration.Duration;
+  /** CLAUDE_PLUGIN_DATA as Claude Code set it; the companion derives its own data folder. */
+  readonly pluginDataEnv: string | undefined;
+  readonly platform: NodeJS.Platform;
 }>()("opencode/CompanionConfig") {}
 
 export const CompanionConfigLive = Layer.sync(CompanionConfig, () => ({
   claudeSessionId: getClaudeSessionId(),
   setupRetry: envMs("OPENCODE_SETUP_RETRY_MS", 1_500),
+  pluginDataEnv: process.env["CLAUDE_PLUGIN_DATA"],
+  platform: process.platform,
 }));

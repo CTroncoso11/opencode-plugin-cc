@@ -6,7 +6,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { recordAudit } from "../../scripts/lib/audit.mjs";
 import { sessionUsage } from "../../scripts/lib/cost.mjs";
-import { jobChanges } from "../../scripts/lib/session-diff.mjs";
+import { jobChanges } from "./session-diff.ts";
 import { sessionMessages } from "../../scripts/lib/usage.mjs";
 import type { JobFinishedListener } from "../core/domain/hooks.ts";
 import { getClaudeSessionId } from "./claude-session.ts";
