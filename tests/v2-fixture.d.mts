@@ -37,7 +37,7 @@ export interface V2Options {
   readonly stall?: boolean;
   readonly text?: string;
   readonly status?: ReadonlyArray<object>;
-  readonly base?: object;
+  readonly base?: object | null;
   readonly models?: ReadonlyArray<FixtureModel> | null;
   readonly agents?: ReadonlyArray<object>;
   /** Called for each prompt; a string rejects it with that message. */

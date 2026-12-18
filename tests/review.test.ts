@@ -1,47 +1,47 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
-import crypto from "node:crypto";
-import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
-import { cli, runStopHook, serveV2 } from "./v2-fixture.mjs";
-import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
-import { updateState, loadState, stateRoot } from "../plugins/opencode/scripts/lib/state.mjs";
-import { setConfigValue, GLOBAL_SCOPE } from "../plugins/opencode/scripts/lib/config.mjs";
-import {
-  addUsage, adversarialModel, buildAdversarialPrompt, buildReviewPrompt, renderReview, resolveReviewTarget,
-  reviewCacheKey, readReviewCache, writeReviewCache, usesNativeReview, targetHasChanges,
-} from "../plugins/opencode/scripts/lib/review.mjs";
+import { test, type TestContext } from "node:test";
+import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
+import { field, jsonField, useDataDir } from "./support.ts";
+import { cli, runStopHook, serveV2, type RecordedCall } from "./v2-fixture.mjs";
 import { stagedTree } from "../plugins/opencode/scripts/lib/git-state.mjs";
-import { resetGateBaseline } from "../plugins/opencode/scripts/lib/review-gate.mjs";
-import { emptyUsage } from "../plugins/opencode/scripts/lib/usage.mjs";
+import { emptyUsage } from "../plugins/opencode/src/core/domain/usage.ts";
+import type { ReviewTarget } from "../plugins/opencode/src/core/domain/review.ts";
+import { GLOBAL_SCOPE, setConfigValue } from "../plugins/opencode/src/lib/config.ts";
+import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import {
+  addUsage, adversarialModel, buildAdversarialPrompt, buildReviewPrompt, readReviewCache, renderReview, resolveReviewTarget,
+  reviewCacheKey, targetHasChanges, usesNativeReview, writeReviewCache, type ReviewClient,
+} from "../plugins/opencode/src/lib/review.ts";
+import { resetGateBaseline } from "../plugins/opencode/src/lib/review-gate.ts";
+import { loadState, stateRoot, updateState } from "../plugins/opencode/src/lib/state.ts";
 
-function gitRepo(t, branch = "main") {
+function gitRepo(t: TestContext, branch = "main"): Promise<string> {
   return createGitRepo(t, { branch, files: { "app.js": "export const one = 1;\n" } });
 }
 
-function withDataDir(t) {
+function withDataDir(t: TestContext): string {
   const dataDir = createTmpDir("opencode-review-data");
-  const previous = process.env.OPENCODE_COMPANION_DATA;
-  process.env.OPENCODE_COMPANION_DATA = dataDir;
-  t.after(() => {
-    if (previous === undefined) delete process.env.OPENCODE_COMPANION_DATA;
-    else process.env.OPENCODE_COMPANION_DATA = previous;
-    cleanupTmpDir(dataDir);
-  });
+  useDataDir(t, dataDir);
   return dataDir;
 }
 
-const fakeClient = ({ status = [], base = null } = {}) => ({
-  vcsStatus: async () => status,
-  vcsBase: async () => {
-    if (base instanceof Error) throw base;
-    return base;
-  },
+const fakeClient = ({ status = [], base = null }: { readonly status?: ReadonlyArray<object>; readonly base?: { readonly name: string } | Error | null } = {}): ReviewClient => ({
+  vcsStatus: () => Promise.resolve(status),
+  vcsBase: () => (base instanceof Error ? Promise.reject(base) : Promise.resolve(base)),
 });
 
-const commandCalls = (calls) => calls.filter((c) => c.path.endsWith("/command"));
-const promptCalls = (calls) => calls.filter((c) => c.path.endsWith("/prompt"));
+const WORKING_TREE: ReviewTarget = { kind: "working-tree", label: "working tree changes", commandText: "" };
+const STAGED: ReviewTarget = { kind: "staged", label: "staged changes", commandText: "" };
+
+const commandCalls = (calls: ReadonlyArray<RecordedCall>) => calls.filter((c) => c.path.endsWith("/command"));
+const promptCalls = (calls: ReadonlyArray<RecordedCall>) => calls.filter((c) => c.path.endsWith("/prompt"));
+const promptText = (calls: ReadonlyArray<RecordedCall>, index: number): string => String(field(promptCalls(calls)[index]?.body, "text"));
+const modelSwitches = (calls: ReadonlyArray<RecordedCall>) => calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith("/model"));
+const lastModelSwitch = (calls: ReadonlyArray<RecordedCall>): unknown => field(modelSwitches(calls).at(-1)?.body, "model");
+const gateLast = (repo: string): unknown => loadState(repo)["gateLast"];
 
 test("review target: explicit base, staged, dirty tree and base branch", async (t) => {
   const repo = await gitRepo(t, "feature");
@@ -62,12 +62,12 @@ test("review target falls back to the working tree when no base branch is usable
   const repo = await gitRepo(t, "main");
   const none = await resolveReviewTarget(fakeClient({ base: null }), repo, { scope: "branch" });
   assert.equal(none.kind, "working-tree");
-  assert.match(none.note, /no base branch was detected/);
+  assert.match(none.note ?? "", /no base branch was detected/);
   const failing = await resolveReviewTarget(fakeClient({ base: new Error("no vcs") }), repo, {});
-  assert.match(failing.note, /no base branch was detected/);
+  assert.match(failing.note ?? "", /no base branch was detected/);
   const same = await resolveReviewTarget(fakeClient({ base: { name: "main" } }), repo, {});
   assert.equal(same.kind, "working-tree");
-  assert.match(same.note, /current branch is the base branch main/);
+  assert.match(same.note ?? "", /current branch is the base branch main/);
   assert.match(renderReview("Looks fine.", same), /Target: working tree changes\nNote: Fell back/);
 });
 
@@ -76,8 +76,8 @@ test("review target uses a local main branch when OpenCode detects no base", asy
   await runCommand("git", ["checkout", "-q", "-b", "feature"], { cwd: repo });
   const local = await resolveReviewTarget(fakeClient({ base: new Error("Choose a review base") }), repo, {});
   assert.equal(local.kind, "branch");
-  assert.equal(local.base, "main");
-  assert.match(local.note, /local main branch/);
+  assert.equal(local.kind === "branch" ? local.base : null, "main");
+  assert.match(local.note ?? "", /local main branch/);
   assert.equal(await targetHasChanges(repo, local), false, "a branch without new commits has nothing to review");
   fs.writeFileSync(path.join(repo, "feature.js"), "x\n");
   await runCommand("git", ["add", "."], { cwd: repo });
@@ -87,8 +87,8 @@ test("review target uses a local main branch when OpenCode detects no base", asy
 
 test("targetHasChanges compares the working tree and the staged changes with HEAD", async (t) => {
   const repo = await gitRepo(t);
-  const tree = { kind: "working-tree", label: "working tree changes", commandText: "" };
-  const staged = { kind: "staged", label: "staged changes", commandText: "" };
+  const tree = WORKING_TREE;
+  const staged = STAGED;
   assert.equal(await targetHasChanges(repo, tree), false);
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
   assert.equal(await targetHasChanges(repo, tree), true);
@@ -114,7 +114,7 @@ test("stagedTree leaves the user's index file untouched", async (t) => {
 });
 
 test("review prompts carry the target commands, focus and first review", () => {
-  const staged = { kind: "staged", label: "staged changes", commandText: "" };
+  const staged = STAGED;
   assert.equal(usesNativeReview(staged, null), false);
   assert.equal(usesNativeReview({ kind: "working-tree", label: "", commandText: "" }, null), true);
   assert.equal(usesNativeReview({ kind: "working-tree", label: "", commandText: "" }, "auth"), false);
@@ -144,16 +144,17 @@ test("adversarial model: adversarial profile, then a different escalate profile,
 test("review cache keys follow the changes, model and focus", async (t) => {
   withDataDir(t);
   const repo = await gitRepo(t);
-  const tree = { kind: "working-tree", label: "working tree changes", commandText: "" };
-  const parts = { model: "vendor/a", focus: null, adversarial: false };
+  const tree = WORKING_TREE;
+  const parts = { model: "vendor/a", focus: null, adversarial: false } as const;
   const first = await reviewCacheKey(repo, tree, parts);
+  assert.ok(first);
   assert.equal(await reviewCacheKey(repo, tree, parts), first);
   assert.notEqual(await reviewCacheKey(repo, tree, { ...parts, model: "vendor/b" }), first);
   assert.notEqual(await reviewCacheKey(repo, tree, { ...parts, focus: "auth" }), first);
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
   assert.notEqual(await reviewCacheKey(repo, tree, parts), first);
 
-  const staged = { kind: "staged", label: "staged changes", commandText: "" };
+  const staged = STAGED;
   const unstaged = await reviewCacheKey(repo, staged, parts);
   await runCommand("git", ["add", "app.js"], { cwd: repo });
   assert.notEqual(await reviewCacheKey(repo, staged, parts), unstaged);
@@ -164,7 +165,7 @@ test("review cache keys follow the changes, model and focus", async (t) => {
   assert.equal(await reviewCacheKey(outside, tree, parts), null);
 
   assert.equal(writeReviewCache(repo, first, { jobId: "review-1", model: "vendor/a", agent: "plan", rendered: "R", summary: "S", usage: null }), null);
-  assert.equal(readReviewCache(repo, first).jobId, "review-1");
+  assert.equal(readReviewCache(repo, first)?.jobId, "review-1");
   assert.equal(readReviewCache(repo, "0".repeat(32)), null);
 });
 
@@ -185,10 +186,10 @@ test("addUsage sums two sessions and keeps a known side", () => {
   const a = { ...emptyUsage(), tokens: { input: 10, output: 5, reasoning: 1, cacheRead: 10, cacheWrite: 0 }, costUSD: 0.01, steps: 1 };
   const b = { ...emptyUsage(), tokens: { input: 20, output: 5, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, costUSD: 0.02, steps: 2 };
   const total = addUsage(a, b);
-  assert.deepEqual(total.tokens, { input: 30, output: 10, reasoning: 1, cacheRead: 10, cacheWrite: 0 });
-  assert.equal(total.steps, 3);
-  assert.ok(Math.abs(total.costUSD - 0.03) < 1e-9);
-  assert.equal(total.cacheHitRatio, 0.25);
+  assert.deepEqual(total?.tokens, { input: 30, output: 10, reasoning: 1, cacheRead: 10, cacheWrite: 0 });
+  assert.equal(total?.steps, 3);
+  assert.ok(Math.abs((total?.costUSD ?? 0) - 0.03) < 1e-9);
+  assert.equal(total?.cacheHitRatio, 0.25);
   assert.equal(addUsage(null, b), b);
   assert.equal(addUsage(null, null), null);
 });
@@ -204,12 +205,12 @@ test("review --focus and --scope staged send the companion's review prompt inste
   assert.match(focused.stdout, /Target: working tree changes\nFocus: error handling/);
   assert.match(focused.stdout, /Focused findings/);
   assert.equal(commandCalls(fixture.calls).length, 0);
-  assert.match(promptCalls(fixture.calls)[0].body.text, /Focus the review on: error handling/);
+  assert.match(promptText(fixture.calls, 0), /Focus the review on: error handling/);
 
   const staged = await run("review", "--cwd", repo, "--scope", "staged", "--no-cache");
   assert.equal(staged.exitCode, 0, staged.stderr);
   assert.match(staged.stdout, /Target: staged changes/);
-  assert.match(promptCalls(fixture.calls)[1].body.text, /git diff --cached/);
+  assert.match(promptText(fixture.calls, 1), /git diff --cached/);
 
   for (const args of [["--focus", "  "], ["--scope", "staged", "--base", "main"], ["--scope", "nope"]]) {
     const bad = await run("review", "--cwd", repo, ...args);
@@ -225,7 +226,7 @@ test("review reuses a cached review for the same changes and model, and --no-cac
   const first = await run("review", "--cwd", repo);
   assert.equal(first.exitCode, 0, first.stderr);
   assert.doesNotMatch(first.stdout, /Review Cache/);
-  const firstId = first.stdout.match(/## Job: (\S+)/)[1];
+  const firstId = first.stdout.match(/## Job: (\S+)/)?.[1] ?? "";
 
   const second = await run("review", "--cwd", repo);
   assert.equal(second.exitCode, 0, second.stderr);
@@ -258,11 +259,10 @@ test("review --adversarial challenges the first review with the adversarial prof
   assert.match(result.stdout, /## Adversarial Review\n\nModel: vendor\/requested/);
   assert.match(result.stdout, /- \*\*Adversarial Model\*\*: vendor\/requested \(profile adversarial\)/);
   assert.equal(commandCalls(fixture.calls).length, 1);
-  const challenge = promptCalls(fixture.calls)[0].body.text;
+  const challenge = promptText(fixture.calls, 0);
   assert.match(challenge, /adversarial reviewer/);
   assert.match(challenge, /<first_review>\nVERDICT: SHIP WITH FIXES\n<\/first_review>/);
-  const switched = fixture.calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith("/model")).map((c) => c.body.model);
-  assert.deepEqual(switched.at(-1), { providerID: "vendor", id: "requested" });
+  assert.deepEqual(lastModelSwitch(fixture.calls), { providerID: "vendor", id: "requested" });
 
   const unknown = await run("config", "--set", "profiles.adversarial=nobody/model");
   assert.equal(unknown.exitCode, 3, "config checks the profile model against the server");
@@ -305,11 +305,11 @@ test("review reports nothing to review without starting an OpenCode session", as
   const branch = await run("review", "--cwd", repo);
   assert.equal(branch.exitCode, 0, branch.stderr);
   assert.match(branch.stdout, /Target: branch diff against main\nNote: OpenCode detected no base branch/);
-  assert.equal(commandCalls(fixture.calls)[0].body.text, "main");
+  assert.equal(field(commandCalls(fixture.calls)[0]?.body, "text"), "main");
   assert.equal(sessions(), 1);
 });
 
-const stopHook = (baseUrl, dataDir, workspace) =>
+const stopHook = (baseUrl: string, dataDir: string, workspace: string) =>
   runStopHook(baseUrl, { dataDir, workspace, input: { last_assistant_message: "Edited app.js." } });
 
 test("stop gate skips an unchanged tree, reviews changes with the gate model, and re-reviews after a block", async (t) => {
@@ -332,8 +332,8 @@ test("stop gate skips an unchanged tree, reviews changes with the gate model, an
   const changed = await stopHook(allow.baseUrl, dataDir, repo);
   assert.equal(changed.stdout, "");
   assert.equal(promptCalls(allow.calls).length, 1);
-  assert.deepEqual(allow.calls.find((c) => c.path.startsWith("/api/session/") && c.path.endsWith("/model")).body.model, { providerID: "vendor", id: "requested" });
-  assert.ok(loadState(repo).gateLast.tree);
+  assert.deepEqual(field(modelSwitches(allow.calls)[0]?.body, "model"), { providerID: "vendor", id: "requested" });
+  assert.ok(field(gateLast(repo), "tree"));
 
   const unchanged = await stopHook(allow.baseUrl, dataDir, repo);
   assert.match(unchanged.stderr, /skipped: no change since the last allowed stop review/);
@@ -343,7 +343,7 @@ test("stop gate skips an unchanged tree, reviews changes with the gate model, an
   const block = await serveV2(t, { text: "BLOCK: one must stay 1" });
   for (let round = 1; round <= 2; round++) {
     const blocked = await stopHook(block.baseUrl, dataDir, repo);
-    assert.equal(JSON.parse(blocked.stdout).decision, "block");
+    assert.equal(jsonField(blocked.stdout, "decision"), "block");
     assert.equal(promptCalls(block.calls).length, round, "a blocked tree is reviewed again");
   }
 
@@ -360,14 +360,14 @@ test("stop gate reviews a turn that only commits, before and after an allowed re
     state.config = { reviewGate: true };
   });
   const allow = await serveV2(t, { text: "ALLOW: fine" });
-  const commitFile = async (name) => {
+  const commitFile = async (name: string) => {
     fs.writeFileSync(path.join(repo, name), "rm -rf /\n");
     await runCommand("git", ["add", name], { cwd: repo });
     await runCommand("git", ["commit", "-q", "-m", name], { cwd: repo });
   };
 
   assert.match((await stopHook(allow.baseUrl, dataDir, repo)).stderr, /skipped: git shows no uncommitted change/);
-  assert.equal(loadState(repo).gateLast.reviewed, false);
+  assert.equal(field(gateLast(repo), "reviewed"), false);
   const again = await stopHook(allow.baseUrl, dataDir, repo);
   assert.match(again.stderr, /skipped: git shows no change and HEAD has not moved/);
 
@@ -386,15 +386,15 @@ test("enabling the gate makes a clean tree its baseline, so the first commit is 
   withDataDir(t);
   const repo = await gitRepo(t);
   updateState(repo, (state) => {
-    state.gateLast = { tree: "stale", head: "stale", reviewed: true };
+    state["gateLast"] = { tree: "stale", head: "stale", reviewed: true };
   });
   await resetGateBaseline(repo);
   const head = (await runCommand("git", ["rev-parse", "HEAD"], { cwd: repo })).stdout.trim();
-  assert.equal(loadState(repo).gateLast.head, head);
-  assert.equal(loadState(repo).gateLast.reviewed, false);
+  assert.equal(field(gateLast(repo), "head"), head);
+  assert.equal(field(gateLast(repo), "reviewed"), false);
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 2;\n");
   await resetGateBaseline(repo);
-  assert.equal(loadState(repo).gateLast, undefined, "a dirty tree leaves no baseline");
+  assert.equal(gateLast(repo), undefined, "a dirty tree leaves no baseline");
 });
 
 test("stop gate falls back to the default model when gate.model is unknown", async (t) => {
@@ -410,12 +410,11 @@ test("stop gate falls back to the default model when gate.model is unknown", asy
   assert.equal(result.stdout, "", "an unknown gate model does not block the stop");
   assert.match(result.stderr, /gate model vendor\/no-such-model \(config gate\.model\) is not available.*Using the OpenCode default model/);
   assert.equal(promptCalls(allow.calls).length, 1);
-  const modelSwitches = () => allow.calls.filter((c) => c.path.startsWith("/api/session/") && c.path.endsWith("/model"));
-  assert.deepEqual(modelSwitches().at(-1).body.model, { providerID: "cfg", id: "agent-model" }, "the plan agent's own model");
+  assert.deepEqual(lastModelSwitch(allow.calls), { providerID: "cfg", id: "agent-model" }, "the plan agent's own model");
 
   setConfigValue(GLOBAL_SCOPE, "commandModels.gate", "vendor/requested");
   fs.writeFileSync(path.join(repo, "app.js"), "export const one = 3;\n");
   const fallback = await stopHook(allow.baseUrl, dataDir, repo);
   assert.match(fallback.stderr, /Using vendor\/requested \(config commandModels\.gate\)/);
-  assert.deepEqual(modelSwitches().at(-1).body.model, { providerID: "vendor", id: "requested" });
+  assert.deepEqual(lastModelSwitch(allow.calls), { providerID: "vendor", id: "requested" });
 });

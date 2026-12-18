@@ -8,6 +8,8 @@ import {
   CommandFailedError, exitCodeOf, fromLegacy, JobRunningError, JobWaitingError, legacyErrorOf, LockTimeoutError, NotFoundError, OpenCodeError,
   outcomeOf, StateError, UsageError,
 } from "../../plugins/opencode/src/core/errors.ts";
+import { usageOrNull } from "../../plugins/opencode/src/core/domain/usage.ts";
+import { addUsage } from "../../plugins/opencode/src/lib/review.ts";
 import { CompanionError, EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { job } from "./fakes.ts";
 
@@ -114,4 +116,18 @@ test("state decoding keeps the routing of a job when its escalation or chain doe
     { id: "task-2", routing: { profile: "fast", chain: { attempts: 2 } } },
     { id: "task-3", routing: { escalation: { reason: "No stronger profile.", extra: true } } },
   ]);
+});
+
+test("a stored usage total is read leniently, so a partial one still adds up", () => {
+  const stored = usageOrNull({ tokens: { input: 10, cacheRead: 30 }, costUSD: 0.5, cacheSavingsUSD: 0.2 });
+  assert.deepEqual(stored, {
+    tokens: { input: 10, output: 0, reasoning: 0, cacheRead: 30, cacheWrite: 0 }, costUSD: 0.5, steps: 0, cacheHitRatio: null, cacheSavingsUSD: 0.2,
+  });
+  const session = usageOrNull({ tokens: { input: 10, output: 5, reasoning: 0, cacheRead: 0, cacheWrite: 0 }, costUSD: 0.25, steps: 1, cacheHitRatio: 0 });
+  const total = addUsage(stored, session);
+  assert.equal(total?.costUSD, 0.75);
+  assert.equal(total?.tokens.input, 20);
+  assert.equal(total?.cacheHitRatio, 0.6);
+  assert.equal(usageOrNull("not usage"), null);
+  assert.equal(usageOrNull(null), null);
 });

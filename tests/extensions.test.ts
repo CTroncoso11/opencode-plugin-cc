@@ -6,7 +6,7 @@ import { COMMANDS } from "../plugins/opencode/src/lib/commands.ts";
 import { EXTENSIONS } from "../plugins/opencode/src/lib/extensions.ts";
 
 const PLUGIN = path.resolve("plugins/opencode");
-const CORE_COMMANDS = ["setup", "status", "task", "task-worker", "task-resume-candidate", "cancel", "cost", "config", "models", "result", "wait-and-result", "run"];
+const CORE_COMMANDS = ["setup", "status", "task", "task-worker", "task-resume-candidate", "cancel", "cost", "config", "models", "result", "wait-and-result", "run", "review"];
 
 /** Files with `extension` in a folder, by file name; none when the folder does not exist. */
 const filesIn = (folder: string, extension: string): string[] => {

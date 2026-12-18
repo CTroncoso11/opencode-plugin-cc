@@ -41,6 +41,8 @@ export interface World {
   readonly claudeSessionId?: string;
   /** The OpenCode answer to every prompt; defaults to a failure. */
   readonly prompt?: (sessionId: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
+  /** The OpenCode answer to every server command; defaults to a failure. */
+  readonly command?: (sessionId: string, name: string, text: string) => Effect.Effect<SessionMessage, OpenCodeError>;
   /** Process IDs that run the companion script. */
   readonly companionPids?: ReadonlyArray<number>;
   readonly alivePids?: ReadonlyArray<number>;
@@ -72,11 +74,13 @@ export interface Recorder {
   readonly upserts: Array<{ readonly workspace: string; readonly job: JobData }>;
   readonly sessions: string[];
   readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
+  readonly commands: Array<{ readonly sessionId: string; readonly name: string; readonly text: string }>;
   readonly killed: number[];
   readonly audited: string[];
   readonly modelRequests: Array<{ readonly directory: string; readonly all: boolean }>;
   readonly checkedModels: string[];
   readonly settingWrites: Array<{ readonly scope: string; readonly keyPath: string; readonly value: unknown }>;
+  readonly appended: Array<{ readonly workspace: string; readonly record: JsonRecord }>;
 }
 
 export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace;
@@ -87,7 +91,7 @@ const notInTests = (what: string) => Effect.die(`${what} is not available in uni
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
-    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], audited: [],
+    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], audited: [], appended: [],
     modelRequests: [], checkedModels: [], settingWrites: [],
   };
   const stateOf = (workspace: string): WorkspaceState => ({
@@ -105,7 +109,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         recorder.audited.push(jobId);
         return true;
       }),
-      append: () => Effect.succeed(false),
+      append: (workspace, record) => Effect.sync(() => {
+        recorder.appended.push({ workspace, record });
+        return true;
+      }),
       read: ({ workspace, sinceMs = 0, untilMs = Infinity } = {}) => Effect.succeed((world.audit ?? []).filter((entry) => {
         const ts = Date.parse(entry.ts);
         return (!workspace || entry.workspace === workspace) && ts >= sinceMs && ts < untilMs;
@@ -144,6 +151,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       prompt: (_client, sessionId, text) => Effect.suspend(() => {
         recorder.prompts.push({ sessionId, text });
         return world.prompt?.(sessionId, text) ?? Effect.fail(new OpenCodeError({ message: "no prompts in unit tests" }));
+      }),
+      command: (_client, sessionId, name, text) => Effect.suspend(() => {
+        recorder.commands.push({ sessionId, name, text });
+        return world.command?.(sessionId, name, text) ?? Effect.fail(new OpenCodeError({ message: "no commands in unit tests" }));
       }),
       models: (directory, { all }) => Effect.suspend(() => {
         recorder.modelRequests.push({ directory, all });

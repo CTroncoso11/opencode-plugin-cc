@@ -50,9 +50,13 @@ const classify = (failure: CompanionFailure): CompanionFailure => {
   return cause instanceof JobAbortError ? abortFailure(cause) : failure;
 };
 
-const attempt = <A>(run: () => A): Effect.Effect<A, CompanionFailure> => Effect.try({ try: run, catch: failed });
+export const attempt = <A>(run: () => A): Effect.Effect<A, CompanionFailure> => Effect.try({ try: run, catch: failed });
 
-const attemptPromise = <A>(run: () => Promise<A>): Effect.Effect<A, CompanionFailure> => Effect.tryPromise({ try: run, catch: failed });
+export const attemptPromise = <A>(run: () => Promise<A>): Effect.Effect<A, CompanionFailure> => Effect.tryPromise({ try: run, catch: failed });
+
+/** A defect (a throw outside attempt) becomes a failure, so a boundary that handles failures sees it too. */
+export const defectsAsFailures = <A, R>(self: Effect.Effect<A, CompanionFailure, R>): Effect.Effect<A, CompanionFailure, R> =>
+  self.pipe(Effect.catchDefect((defect) => Effect.fail(failed(defect))));
 
 /**
  * Run a job with its lifecycle: running, then completed with the body's
