@@ -31,9 +31,13 @@ Extra sections appear when they apply:
 
 Claude dispatches and waits directly through Bash. Return OpenCode's report rather than implementing a substitute solution.
 
+## Parent Jobs
+
+A `fanout`, `best-of` or `queue` report has no OpenCode session of its own. After the output it shows a table of its child task jobs: status, changes (`<n> file(s), +<added> -<removed>`), verify result, cost, and for best-of also tokens and duration. The last column says what happened to each child's changes: `in worktree` (not applied yet), `applied`, `picked`, `discarded`, `conflict: <files>` or `no changes`. The table reads each child job when the report prints, so after a cancel or a stopped coordinator it shows the children's real status. The header's model lists the models the children used; "Files Changed" lists what was applied to the workspace (for the queue, what its tasks changed). Return it verbatim; the commands under "Next:" are for the user to choose, not for Claude to run unasked. A foreground `fanout` or `best-of` that exits 2 is still running: wait with the `next` command from its JSON line.
+
 ## Resuming Sessions
 
-`task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available. `task --resume-job <task-id>` reuses the session of that one finished task in the same workspace; use it when several jobs run in parallel. `followup <task-id> --prompt-file <file>` does the same from any folder, keeps the job's agent, model and title, and records the new job's `parentJobId`.
+`task --resume-last` reuses the latest task session in the workspace, filtered to the current Claude session when its ID is available. `task --resume-job <task-id>` reuses the session of that one finished task in the same workspace; use it when several jobs run in parallel. Tasks started by `fanout`, `best-of` or `queue` are never picked by `--resume-last`. `followup <task-id> --prompt-file <file>` does the same from any folder, keeps the job's agent, model and title, and records the new job's `parentJobId`.
 
 ## Inspecting Progress
 
@@ -56,9 +60,9 @@ Every `Job` has all of these keys; unknown values are `null`:
 
 | Key | Meaning |
 | --- | --- |
-| `id`, `type` | Job ID and `task` or `review` |
+| `id`, `type` | Job ID and `task`, `review`, or a parent job: `fanout`, `best-of`, `queue` |
 | `title` | `--title`, else `<recipe> recipe` for a recipe job, else `null` |
-| `parentJobId` | The job this one follows up (`followup` or `--resume-job`) |
+| `parentJobId` | The job this one follows up (`followup` or `--resume-job`), retries (`--escalate`) or belongs to (`fanout`, `best-of`, `queue`) |
 | `status` | `pending`, `queued`, `running`, `waiting-input`, `completed`, `failed`, `cancelled` |
 | `phase` | Last progress phase, such as `starting`, `investigating`, `waiting-input`, `finalizing` |
 | `agent`, `model` | Agent and `provider/model#variant` used (requested model until OpenCode answers) |

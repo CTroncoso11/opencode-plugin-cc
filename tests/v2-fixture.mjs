@@ -94,7 +94,7 @@ export async function serveV2(t, {
     }
     if (path === `/api/session/${sessionID}/prompt`) {
       if (!body.text || body.parts || body.agent || body.model) return json({ error: "invalid prompt" }, 400);
-      const rejection = await onPrompt(body.text);
+      const rejection = await onPrompt(body.text, { directory: req.headers["x-opencode-directory"] });
       if (rejection?.error) return json({ error: rejection.error }, rejection.status ?? 500);
       admitted = true;
       prompts++;

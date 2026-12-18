@@ -308,23 +308,6 @@ async function worktreeExists(workspace, worktree) {
 }
 
 /**
- * Remove a job worktree. The OpenCode server holds the folder open while it
- * knows it, so it is asked to let go first; a running server is not required.
- * @param {string} workspace
- * @param {import("./worktree.mjs").JobWorktree} worktree
- * @returns {Promise<{ leftover: string|null }>}
- */
-async function removeWorktree(workspace, worktree) {
-  try {
-    const client = await connect({ start: false, cwd: workspace });
-    await client.releaseDirectory(worktree.path);
-  } catch {
-    // No server, or an older one: the folder may just stay locked a while.
-  }
-  return discardJobWorktree(workspace, worktree);
-}
-
-/**
  * @param {object} job
  * @returns {string}
  */
@@ -361,7 +344,7 @@ export async function applyIsolatedJob(workspace, job, { keep = false } = {}) {
   if (!result.applied) return { ...result, kept: true, leftover: null };
   markIsolation(workspace, worktree.path, { state: "applied", files: result.files, tree: diff.tree });
   await pinSnapshots(workspace, job.id, { base: worktree.base, tree: diff.tree });
-  const { leftover } = keep ? { leftover: null } : await removeWorktree(workspace, worktree);
+  const { leftover } = keep ? { leftover: null } : await discardJobWorktree(workspace, worktree);
   return { ...result, kept: keep, leftover };
 }
 
@@ -378,10 +361,10 @@ export async function discardIsolatedJob(workspace, job) {
   const state = isolationState(job);
   if (state !== "pending") {
     if (!(await worktreeExists(workspace, worktree))) throw usageError(`Job ${job.id}'s worktree was already ${state}.`);
-    return { files: [], ...await removeWorktree(workspace, worktree), state };
+    return { files: [], ...await discardJobWorktree(workspace, worktree), state };
   }
   const files = await worktreeFiles(workspace, job);
-  const { leftover } = await removeWorktree(workspace, worktree);
+  const { leftover } = await discardJobWorktree(workspace, worktree);
   await unpinSnapshots(workspace, markIsolation(workspace, worktree.path, { state: "discarded", files }));
   return { files, leftover, state };
 }
@@ -422,7 +405,7 @@ export async function undoJob(workspace, job, { dryRun = false } = {}) {
     const result = await applyPatch(workspace, await savedPatch(workspace, job.worktree.base, job.isolation.tree), { reverse: true, checkOnly: dryRun });
     if (!result.applied) return { action: "revert", ...result };
     const ids = markIsolation(workspace, job.worktree.path, { state: "undone" });
-    const { leftover } = await worktreeExists(workspace, job.worktree) ? await removeWorktree(workspace, job.worktree) : { leftover: null };
+    const { leftover } = await worktreeExists(workspace, job.worktree) ? await discardJobWorktree(workspace, job.worktree) : { leftover: null };
     await unpinSnapshots(workspace, ids);
     return { action: "revert", ...result, leftover };
   }

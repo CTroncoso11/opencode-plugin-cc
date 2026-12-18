@@ -17,14 +17,9 @@ import { dailyBudget } from "./lib/limits.mjs";
 import { appendAudit } from "./lib/audit.mjs";
 import { sessionUsage } from "./lib/cost.mjs";
 import { gateSkipDecision, recordGateStop, resolveGateModel } from "./lib/review-gate.mjs";
+import { readHookInput } from "./lib/hook-input.mjs";
 
 const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT || path.resolve(import.meta.dirname, "..");
-
-function readHookInput() {
-  const raw = fs.readFileSync(0, "utf8").trim();
-  if (!raw) return {};
-  return JSON.parse(raw);
-}
 
 function runningTaskNote(state, sessionId) {
   const active = (state.jobs ?? []).filter((job) => isActiveJob(job) && (!sessionId || job.sessionId === sessionId));

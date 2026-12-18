@@ -6,18 +6,13 @@
 //   Stop: when a finished job was not reviewed yet, keep Claude working once.
 // Each job is announced once. A hook never fails the session.
 
-import fs from "node:fs";
 import process from "node:process";
+import { readHookInput } from "./lib/hook-input.mjs";
 
 const event = process.argv[2];
 const COMPANION_CALL = /(?:opencode[^\s"'`]*|CLAUDE_PLUGIN_ROOT\}?)[\\/]scripts[\\/]run\.sh\b|opencode-companion\.mjs/;
 const MSYS_DRIVE = /^\/([a-zA-Z])(?:\/|$)/;
 const CWD_ARGUMENT = /(?:--cwd|--workspace)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|`([^`]+)`|(\S+))|^\s*cwd:\s*(.+?)\s*$/gm;
-
-function readHookInput() {
-  const raw = fs.readFileSync(0, "utf8").trim();
-  return raw ? JSON.parse(raw) : {};
-}
 
 /**
  * The tool call ran the companion or one of its subagents.

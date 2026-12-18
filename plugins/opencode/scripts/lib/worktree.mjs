@@ -7,6 +7,7 @@ import { runCommand } from "./process.mjs";
 import { snapshotWorktree, diffSnapshots, literalPathspec } from "./git.mjs";
 import { resolveRev } from "./git-state.mjs";
 import { stateRoot } from "./state.mjs";
+import { connect } from "./opencode-server.mjs";
 
 /**
  * @typedef {{ path: string, branch: string, base: string }} JobWorktree
@@ -135,6 +136,21 @@ export async function applyPatch(repo, { files, patch }, { reverse = false, chec
 }
 
 /**
+ * Ask a running OpenCode server to let go of a directory it worked in; on
+ * Windows the server keeps it open, so it cannot be deleted.
+ * @param {string} repo
+ * @param {string} directory
+ */
+async function releaseDirectory(repo, directory) {
+  try {
+    const client = await connect({ start: false, cwd: repo });
+    await client.releaseDirectory(directory);
+  } catch {
+    // No server, or it never opened the directory.
+  }
+}
+
+/**
  * Remove the job's worktree and its branch. Missing pieces are ignored. A
  * folder another process still holds open is left behind, and returned.
  * @param {string} repo
@@ -142,6 +158,7 @@ export async function applyPatch(repo, { files, patch }, { reverse = false, chec
  * @returns {Promise<{ leftover: string|null }>}
  */
 export async function discardJobWorktree(repo, worktree) {
+  if (fs.existsSync(worktree.path)) await releaseDirectory(repo, worktree.path);
   await runCommand("git", ["worktree", "remove", "--force", worktree.path], { cwd: repo });
   let leftover = null;
   try {

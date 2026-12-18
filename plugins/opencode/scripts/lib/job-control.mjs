@@ -184,6 +184,16 @@ export function findJob(workspace, id) {
 }
 
 /**
+ * The active jobs a parent job started.
+ * @param {string} workspace
+ * @param {string} parentId
+ * @returns {object[]}
+ */
+export function activeChildJobs(workspace, parentId) {
+  return (loadState(workspace).jobs ?? []).filter((j) => j.parentJobId === parentId && isActiveJob(j));
+}
+
+/**
  * Find a single job by ID or prefix match.
  * @param {object[]} jobs
  * @param {string} ref
@@ -272,7 +282,9 @@ export function formatDuration(ms) {
 
 /**
  * The newest task job that has an OpenCode session, limited to the current
- * Claude session when its ID is known.
+ * Claude session when its ID is known. Jobs a parent job started (fanout
+ * tasks, best-of candidates, queue items) are left out: they may have run in
+ * a worktree that no longer exists.
  * @param {object[]} jobs
  * @param {string|undefined} claudeSessionId
  * @param {(job: object) => boolean} [accept] - extra filter, e.g. on status
@@ -280,7 +292,7 @@ export function formatDuration(ms) {
  */
 export function latestTaskSession(jobs, claudeSessionId, accept = () => true) {
   const candidates = (jobs ?? []).filter((j) =>
-    j.type === "task" && j.opencodeSessionId &&
+    j.type === "task" && j.opencodeSessionId && !j.parentJobId &&
     (!claudeSessionId || j.sessionId === claudeSessionId) && accept(j));
   return sortJobsNewestFirst(candidates)[0] ?? null;
 }

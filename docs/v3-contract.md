@@ -394,6 +394,46 @@ may notify, audit or record the failure) sets `result.ok = false` and
 `result.error` instead of throwing. The later hooks see the failure, and
 `runTask` fails the job with `result.error` after the last hook.
 
+## Parent jobs and background processes
+
+Shared helpers for jobs that start other jobs (fanout, best-of, queue, and any
+later flow):
+
+- `lib/task-launch.mjs`: `launchTask(workspace, job, { background, wait })`
+  starts a recorded task (foreground escalation chain, detached worker, or
+  worker plus a blocking wait); `startTaskWorker(workspace, jobId)` starts the
+  detached `task-worker` of a task job; `spawnJobProcess(workspace, jobId,
+  subcommand)` runs `<subcommand> --job-id <id> --cwd <workspace>` outside the
+  caller's process tree, marks the job queued and resolves to its pid.
+- `lib/job-wait.mjs`: `jobPoller(workspace)` reads a job and reconciles a dead
+  worker (heals a finished session; fails a job whose worker died before it had
+  a session); `runJobs(workspace, ids, { start, concurrency, onSettled, shouldStop })`
+  starts pending jobs (`start` may be async) and waits for all of them, without
+  letting a slow `onSettled` hold up the others; `awaitJobReport(workspace, id,
+  { startedAt, deadline })` waits for a job (following escalation retries) and
+  prints its report or a "still running" JSON line (exit 2), as
+  `wait-and-result` and `run` do; `parseMaxWait(value, fallback, limit?)`.
+- `lib/verify.mjs`: `runVerifyCommand(cmd, { cwd, signal, timeoutMs })` runs a
+  command line through `sh -c` and kills its whole process tree on timeout;
+  fanout and best-of use it for `--setup`.
+- `lib/job-cancel.mjs`: `cancelJob(workspace, job, reason?)` marks the job
+  cancelled, interrupts the session, records its usage, end snapshot and audit
+  line, stops the worker's process tree, follows a late escalation retry and
+  cancels the active jobs whose `parentJobId` is this job, recursively; `cancelChildJobs(workspace, parentId)` cancels only
+  the children (for a parent that already stopped).
+- `lib/job-control.mjs`: `activeChildJobs(workspace, parentId)`;
+  `latestTaskSession` (used by `--resume-last`) skips jobs with a `parentJobId`.
+- `lib/parallel.mjs`: child creation in worktrees (each child's own
+  `--verify` hook checks it), diff inspection, conflict-safe sequential apply, and the parent snapshot
+  `job.parallel = { kind, base, children: [...] }` that the
+  `flows-parallel` report section (order 260) renders, overlaid with the
+  current child job records (`liveEntries`). Parent coordinators always run
+  detached (`spawnJobProcess`); a foreground command only waits for them, at
+  most 570 s by default.
+- `discardJobWorktree` asks a running OpenCode server to release the worktree
+  directory (`debug.location.evict`) before removing it; on Windows the server
+  otherwise keeps it locked.
+
 ## Job record fields
 
 `createJobRecord` starts every new job with these fields

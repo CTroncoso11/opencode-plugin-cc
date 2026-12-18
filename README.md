@@ -174,6 +174,7 @@ If the plugin is installed but disabled, enable it from the **Installed** tab (o
 | `/opencode:setup` | Check installation/service/providers and toggle the review gate |
 | `/opencode:models` | Models with price, context size and variants, and the profiles and commands that use them |
 | `/opencode:config` | Show or change settings: default model, profiles, per-command models, escalation, limits |
+| `/opencode:fanout` | Split work into parallel tasks, each in its own git worktree; check conflicts and apply them one after another |
 
 Model references use `provider/model`, `provider/model#variant` or the name of a
 profile saved with `companion config --set profiles.<name>=<provider/model>`. The
@@ -583,7 +584,8 @@ updates use a lock and atomic file replacement, so parallel `task`, `status`,
 `wait-and-result` and hook calls never lose each other's updates, and active
 jobs are never pruned from the job list. In one shared folder, the "files
 changed" of a writer also counts files that another writer changed at the same
-time; use one worktree per writer.
+time; use one worktree per writer, or `fanout`, which gives each task its own
+worktree (see [Fanout, best-of and the queue](#fanout-best-of-and-the-queue)).
 
 ## Companion CLI
 
@@ -711,6 +713,83 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
 | 3 | Usage error (unknown option, bad `--cwd`, unreadable prompt file, unknown model, a prompt that looks like it has secrets) |
 | 4 | Job not found, or the ID prefix is ambiguous |
 | 5 | Job waits for input (`run`, `wait-and-result` or `result` on a `waiting-input` job); reply with `answer` |
+
+### Fanout, best-of and the queue
+
+These subcommands run several task jobs under one parent job (type `fanout`,
+`best-of` or `queue`). Each child is a normal task job with `parentJobId` set,
+run by its own background worker; every task flag (`--model`, `--agent`,
+`--verify`, ...) applies to each child. `status`, `result`, `wait-and-result`
+and `cancel` work on parents and children; cancelling a parent cancels its
+active children (also when the parent itself already stopped). The parent's
+report has a table of its children: status, changed files and lines, verify
+result, cost, and what happened to the changes. The table reads the child
+jobs when the report prints, so it stays true after a cancel. Child jobs are
+never picked by `task --resume-last`.
+
+```bash
+# Parallel tasks, each in a git worktree from HEAD (--base <ref> to change it)
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" fanout --cwd /repo --tasks-file /tmp/tasks.json [--apply] [--concurrency 3] [--setup "npm ci"] [--background]
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" fanout diff <fanout-id> [n]
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" fanout apply <fanout-id> [n ...]
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" fanout discard <fanout-id> [n ...]
+
+# One task on 2-5 models or profiles, compared side by side
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" best-of --cwd /repo --models fast,deepseek/deepseek-v4-pro --prompt-file /tmp/prompt.md --setup "npm ci" --verify "npm test"
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" best-of pick <best-of-id> <n>     # apply one, remove every candidate worktree
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" best-of discard <best-of-id>
+
+# Tasks that run one after another in the workspace
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" queue add --cwd /repo --title "Fix lint" --prompt-file /tmp/prompt.md
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" queue list --cwd /repo [--json]
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" queue run --cwd /repo [--wait] [--stop-on-failure]
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" queue remove <item-id> --cwd /repo
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" queue clear --cwd /repo [--all]
+```
+
+- A fanout tasks file is a JSON list of prompts or of `{ prompt, title?, model?,
+  agent? }` objects, or plain text with one task per block and a line `---`
+  between blocks (a file named `*.json` must be JSON). `--task <text>`
+  (repeatable) and `--prompt-file <path>` add a task from the command line.
+- A worktree has only committed files: no uncommitted changes, and no ignored
+  files such as `node_modules`, `.env` or build output. `--setup "<cmd>"` runs
+  in each worktree before its task starts (for example `npm ci`); a failed
+  setup fails that task. Fanout and best-of need a repository with at least
+  one commit.
+- `fanout` and `best-of` start a detached coordinator, so stopping the command
+  never stops the children. In the foreground they wait at most 570 s
+  (`--max-wait <s>`, up to 600), under the 10-minute Bash limit; if the job
+  still runs then, they exit 2 and print a JSON line with the
+  `wait-and-result` command to continue with. `queue run --wait` does the same.
+- `diff`, `apply`, `discard` and `pick` exit 2 while the parent or any of its
+  children still runs. `cancel <parent>` keeps the worktrees and prints the
+  `discard` command that removes them.
+- `fanout --apply` applies the completed tasks in order after all are done. Each
+  patch is checked against the working tree as the earlier tasks left it; a task
+  with a conflict writes nothing and keeps its worktree, and a task whose
+  `--verify` command failed has failed, so it is not applied. The report names the files that more
+  than one task changed. Applying never touches the index.
+- `best-of` reports changed files and lines, verify result, cost, tokens and
+  duration for each candidate. Nothing is applied until you pick one. Two
+  candidates that resolve to the same model (a profile and the model it
+  names) are an error.
+- `--verify "<cmd>"` (and `--verify-retries <n>`) works in each child as in
+  `task`: it runs in the child's worktree after the child completes and sees
+  only what `--setup` prepared. `--setup` runs through `sh -c` like a verify
+  command and is stopped (with every process it started) after 15 minutes.
+- `queue run` starts a detached runner by default; only one runner works on a
+  workspace's queue, and it also takes tasks added while it runs. Queued tasks
+  run in the workspace itself, not in worktrees.
+
+To run the queue on a schedule, let an OpenCode automation start it. For example,
+create one (`client.experimental.automation.create`) with a `cron` trigger and a
+shell action:
+
+```json
+{ "name": "opencode-companion queue", "directory": "/repo",
+  "trigger": { "type": "cron", "cron": "0 2 * * *" },
+  "action": { "type": "shell", "command": "node /path/to/plugins/opencode/scripts/opencode-companion.mjs queue run --cwd /repo" } }
+```
 
 ### Settings
 
