@@ -18,6 +18,7 @@
     "src/session-lifecycle-hook.ts",
     "src/cross-review-hook.ts",
     "src/lib/orphan-launcher.ts",
+    "src/script-runner.ts",
     "src/lib/render.ts",
     "src/lib/job-hooks/*.ts",
     "src/lib/report-sections/*.ts"

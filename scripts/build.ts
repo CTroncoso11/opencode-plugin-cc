@@ -3,9 +3,10 @@
 // only when it runs. dist/ carries every dependency, so it needs no node_modules;
 // dist/THIRD_PARTY_LICENSES.txt holds the licenses of the bundled packages.
 
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
+import ts from "typescript";
 import { LICENSES_FILE, writeThirdPartyLicenses } from "./third-party.mjs";
 
 const PLUGIN = path.resolve(import.meta.dir, "../plugins/opencode");
@@ -18,7 +19,12 @@ export const ENTRY_POINTS = [
   "session-lifecycle-hook",
   "cross-review-hook",
   "lib/orphan-launcher",
+  "api",
+  "script-runner",
 ] as const;
+
+const API_SOURCE = path.join(PLUGIN, "src", "api.ts");
+export const API_DECLARATIONS = "api.d.ts";
 
 
 /** The @opencode/client version the bundle carries, for the server version check. */
@@ -67,6 +73,35 @@ for (const output of result.outputs.filter((artifact) => artifact.kind === "entr
   }
   console.log(`${path.relative(process.cwd(), output.path)}  ${(output.size / 1024).toFixed(1)} KiB`);
 }
+/**
+ * Declarations of a node and its children that a self-contained, typed API must
+ * not have: `any`, and imports (Effect or any other module).
+ */
+function declarationProblems(node: ts.Node, file: ts.SourceFile): string[] {
+  const own = node.kind === ts.SyntaxKind.AnyKeyword
+    ? ["any"]
+    : ts.isImportDeclaration(node) || ts.isImportTypeNode(node) || ts.isImportEqualsDeclaration(node) || ts.isExportDeclaration(node) && node.moduleSpecifier
+      ? [`import: ${node.getText(file)}`]
+      : [];
+  return [...own, ...node.getChildren(file).flatMap((child) => declarationProblems(child, file))];
+}
+
+/** dist/api.d.ts from src/api.ts: plain TypeScript types, no imports. */
+function writeApiDeclarations(): string[] {
+  const { outputText, diagnostics = [] } = ts.transpileDeclaration(readFileSync(API_SOURCE, "utf8"), { fileName: API_SOURCE, reportDiagnostics: true });
+  const problems = diagnostics.map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+  const declarations = ts.createSourceFile(API_DECLARATIONS, outputText, ts.ScriptTarget.Latest, true);
+  problems.push(...declarationProblems(declarations, declarations));
+  writeFileSync(path.join(OUT_DIR, API_DECLARATIONS), outputText);
+  return problems;
+}
+
+const apiProblems = writeApiDeclarations();
+if (apiProblems.length > 0) {
+  console.error(`dist/${API_DECLARATIONS} must be self-contained and typed:\n- ${apiProblems.join("\n- ")}`);
+  failed = true;
+}
+console.log(path.relative(process.cwd(), path.join(OUT_DIR, API_DECLARATIONS)));
 const unlicensed = writeThirdPartyLicenses(OUT_DIR);
 if (unlicensed.length > 0) {
   console.error(`No license text for ${unlicensed.join(", ")}. Add it to scripts/licenses/<host>-<owner>-<repo>.txt.`);
