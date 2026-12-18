@@ -12,7 +12,7 @@ export const COMMANDS: ReadonlyArray<CoreCommand> = [
   "setup", "review", "task", "task-worker", "task-resume-candidate", "status", "result", "wait-and-result", "cancel",
   "heal", "doctor", "config",
   // v3 commands (alphabetical)
-  "answer", "apply", "approve", "best-of", "cost", "discard", "fanout", "followup", "models", "prune", "queue", "run",
+  "answer", "apply", "approve", "best-of", "cost", "discard", "fanout", "followup", "models", "policy", "prune", "queue", "run",
   "statusline", "sync-rules", "undo",
 ];
 
