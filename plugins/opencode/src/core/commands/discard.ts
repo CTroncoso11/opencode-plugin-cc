@@ -12,6 +12,7 @@ const KEPT: ReadonlyMap<string, string> = new Map([
   ["applied", "its changes stay applied in the workspace"],
   ["undone", "its applied changes were already undone"],
   ["discarded", "its changes were already discarded"],
+  ["published", "its changes were published in a pull request"],
 ]);
 
 export const discard = (argv: ReadonlyArray<string>) =>

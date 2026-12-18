@@ -203,7 +203,7 @@ export interface WorktreeState {
   readonly path: string;
   readonly branch: string;
   readonly base: string;
-  /** pending (changes not applied yet), applied, discarded or undone. */
+  /** pending (changes not applied yet), applied, discarded, undone or published (a pull request was opened). */
   readonly state: string;
 }
 

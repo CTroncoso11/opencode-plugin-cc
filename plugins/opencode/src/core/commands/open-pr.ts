@@ -3,10 +3,14 @@ import { EXIT } from "../../lib/errors.ts";
 import { commandInput } from "../cli.ts";
 import { PullRequest, pullRequestBody, repoPath, RepoInfo } from "../domain/github.ts";
 import { OpenPrOptions } from "../domain/integrations.ts";
+import { publishProblems } from "../domain/publish-check.ts";
 import { commandFailed, UsageError } from "../errors.ts";
 import { positiveInteger } from "../github.ts";
+import { markIsolation } from "../isolation.ts";
+import { currentJob } from "./status.ts";
 import { getJson, GitHub, GitHubLive, requestJson } from "../services/GitHub.ts";
 import { Process, ProcessLive } from "../services/Process.ts";
+import { Settings, SettingsLive } from "../services/Settings.ts";
 import { agentResult, layer as agentResultLayer } from "./agent-result.ts";
 
 /** What `open-pr --json` prints. */
@@ -33,6 +37,23 @@ const pending = (directory: string, files: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     yield* git(directory, ["add", "--", ...files]);
     return (yield* git(directory, ["status", "--porcelain", "--", ...files])).trim() !== "";
+  });
+
+const guardCommit = (
+  directory: string,
+  workspace: string,
+  base: string,
+  allow: { readonly protectedPaths: boolean; readonly secrets: boolean },
+) =>
+  Effect.gen(function* () {
+    const { protectedPaths } = yield* (yield* Settings).get(workspace);
+    const range = `${base}..HEAD`;
+    const files = (yield* git(directory, ["diff", "--name-only", range])).split("\n").map((file) => file.trim()).filter(Boolean);
+    const patch = yield* git(directory, ["diff", range]);
+    const problems = publishProblems({ files, patch, protectedPaths, allowProtected: allow.protectedPaths, allowSecrets: allow.secrets, workspace });
+    if (problems.length > 0) {
+      return yield* new UsageError({ message: `Nothing was pushed: ${problems.join("; ")}. The commit stays in the worktree; fix it there and run open-pr again.` });
+    }
   });
 
 const firstLine = (text: string): string => text.trim().split("\n")[0]?.trim() ?? "";
@@ -72,8 +93,13 @@ export const openPr = (argv: ReadonlyArray<string>) =>
       ? Effect.gen(function* () {
         if (yield* pending(worktree.path, result.files)) yield* git(worktree.path, ["commit", "-m", title]);
         if (options["no-push"] === true) return null;
+        const located = yield* currentJob(result.jobId, result.workspace);
+        const allowProtected = options["allow-protected"] === true || (located.found && located.job.editRules?.allowProtected === true);
+        yield* guardCommit(worktree.path, result.workspace, worktree.base, { protectedPaths: allowProtected, secrets: options["allow-secrets"] === true });
         yield* git(worktree.path, ["push", "-u", "origin", worktree.branch]);
-        return yield* requestJson(PullRequest, "POST", `${repoPath(repo)}/pulls`, { title, head: worktree.branch, base, body, draft: opened.draft });
+        const created = yield* requestJson(PullRequest, "POST", `${repoPath(repo)}/pulls`, { title, head: worktree.branch, base, body, draft: opened.draft });
+        yield* markIsolation(result.workspace, worktree.path, { state: "published", pullRequest: created.html_url });
+        return created;
       })
       : Effect.succeed(null);
     const pull = yield* publish;
@@ -85,4 +111,4 @@ export const openPr = (argv: ReadonlyArray<string>) =>
     return EXIT.OK;
   });
 
-export const layer = Layer.mergeAll(agentResultLayer, GitHubLive.pipe(Layer.provide(ProcessLive)), ProcessLive);
+export const layer = Layer.mergeAll(agentResultLayer, SettingsLive, GitHubLive.pipe(Layer.provide(ProcessLive)), ProcessLive);

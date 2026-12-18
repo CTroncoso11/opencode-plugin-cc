@@ -27,6 +27,7 @@ const settleTimeout = (): number => Number(process.env["OPENCODE_SETTLE_TIMEOUT_
 
 
 const finishListeners = new Set<JobFinishedListener>();
+const waitingListeners = new Set<JobFinishedListener>();
 
 /**
  * Call `listener(job, workspace)` with the stored record each time a tracked
@@ -38,10 +39,16 @@ export function onJobFinished(listener: JobFinishedListener): () => boolean {
   return () => finishListeners.delete(listener);
 }
 
-export async function announceFinished(workspace: string, jobId: string): Promise<void> {
+/** Like `onJobFinished`, for the moment a job starts to wait for an answer or a checkpoint. */
+export function onJobWaiting(listener: JobFinishedListener): () => boolean {
+  waitingListeners.add(listener);
+  return () => waitingListeners.delete(listener);
+}
+
+async function announce(listeners: ReadonlySet<JobFinishedListener>, workspace: string, jobId: string): Promise<void> {
   const job = findJob(workspace, jobId);
   if (!job) return;
-  for (const listener of finishListeners) {
+  for (const listener of listeners) {
     try {
       await listener(job, workspace);
     } catch {
@@ -49,6 +56,10 @@ export async function announceFinished(workspace: string, jobId: string): Promis
     }
   }
 }
+
+export const announceFinished = (workspace: string, jobId: string): Promise<void> => announce(finishListeners, workspace, jobId);
+
+export const announceWaiting = (workspace: string, jobId: string): Promise<void> => announce(waitingListeners, workspace, jobId);
 
 /** Create a new job record. */
 export function createJobRecord(workspace: string, type: string, meta: JsonRecord = {}): JobData {

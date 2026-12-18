@@ -81,6 +81,7 @@ export const NotificationSettings = Schema.Struct({
   discord: Schema.optional(Schema.String),
   slack: Schema.optional(Schema.String),
   events: Schema.optional(Schema.Array(NotificationEvent)),
+  minSeconds: Schema.optional(Count),
 });
 export const APPROVAL_ACTIONS = ["allow", "ask", "deny"] as const;
 export const ApprovalRule = Schema.Struct({ path: Schema.String, action: Schema.Literals(APPROVAL_ACTIONS) });
@@ -218,7 +219,7 @@ export const CONFIG_DEFAULTS: Config = Object.freeze<Config>({
   stall: { idleMs: 300_000, repeatLimit: 5, action: "warn" },
   checkpoints: { intervalSteps: 0 },
   worktreePool: { size: 0 },
-  notifications: { events: ["completed", "failed", "stopped"] },
+  notifications: { events: ["completed", "failed", "stopped"], minSeconds: 30 },
   approvalRules: [],
   team: {},
   batch: { enabled: false, maxTasks: 10 },

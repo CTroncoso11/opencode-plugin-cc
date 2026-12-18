@@ -39,7 +39,7 @@ export const AgentResult = Schema.Struct({
   tokens: Schema.NullOr(TokenTotals),
   elapsedMs: Schema.NullOr(Schema.Number),
   verify: Schema.NullOr(VerifyView),
-  /** The isolated worktree of the job and what happened to it (pending, applied, discarded, undone). */
+  /** The isolated worktree of the job and what happened to it (pending, applied, discarded, undone, published). */
   worktree: Schema.NullOr(Schema.Struct({ ...WorktreeInfo.fields, state: Schema.NullOr(Schema.String) })),
   /** Questions and permission requests the job waits on. */
   waiting: Schema.Array(InboxItem),

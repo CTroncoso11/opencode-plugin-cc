@@ -39,7 +39,7 @@ const mapJobs = (state: StateData, update: (job: JobData) => JobData | null): St
   ({ ...state, jobs: (state.jobs ?? []).map((job) => update(job) ?? job) });
 
 /** Record a new isolation state on every job that shares the worktree; the ids of those jobs. */
-const markIsolation = (workspace: string, worktreePath: string, fields: Partial<IsolationInfo>) =>
+export const markIsolation = (workspace: string, worktreePath: string, fields: Partial<IsolationInfo>) =>
   Effect.gen(function* () {
     const now = yield* nowIso;
     return yield* (yield* StateStore).modify(workspace, (state) => {

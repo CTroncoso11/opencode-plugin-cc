@@ -4,7 +4,7 @@ import { Schema } from "effect";
 export const WorktreeInfo = Schema.Struct({ path: Schema.String, branch: Schema.String, base: Schema.String });
 export type WorktreeInfo = typeof WorktreeInfo.Type;
 
-export const IsolationState = Schema.Literals(["pending", "applied", "discarded", "undone"]);
+export const IsolationState = Schema.Literals(["pending", "applied", "discarded", "undone", "published"]);
 export type IsolationState = typeof IsolationState.Type;
 
 /** Where an isolated job's changes are (`job.isolation`). */
@@ -14,6 +14,7 @@ export const IsolationInfo = Schema.Struct({
   stat: Schema.NullOr(Schema.String),
   tree: Schema.NullOr(Schema.String),
   patchFile: Schema.NullOr(Schema.String),
+  pullRequest: Schema.optional(Schema.NullOr(Schema.String)),
   at: Schema.String,
 });
 export type IsolationInfo = typeof IsolationInfo.Type;

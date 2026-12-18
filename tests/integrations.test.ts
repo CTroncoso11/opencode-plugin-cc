@@ -18,10 +18,12 @@ import {
   clock, cronExpression, installation, launcherScript, msysPath, parseTime, PRESETS, taskArguments, windowsShell,
 } from "../plugins/opencode/src/core/domain/schedule.ts";
 import { exitCodeOf, UsageError, type CompanionFailure } from "../plugins/opencode/src/core/errors.ts";
+import { SettingsLive } from "../plugins/opencode/src/core/services/Settings.ts";
 import { GitHub, makeGitHub, type HttpMethod } from "../plugins/opencode/src/core/services/GitHub.ts";
 import { Process, type CommandResult } from "../plugins/opencode/src/core/services/Process.ts";
 import { Workspace } from "../plugins/opencode/src/core/services/Workspace.ts";
 import { EXIT } from "../plugins/opencode/src/lib/errors.ts";
+import { findJob } from "../plugins/opencode/src/lib/job-control.ts";
 import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
 
 const WORKSPACE = "/work/repo";
@@ -354,6 +356,8 @@ test("agent statuses map from job statuses", () => {
   assert.equal(agentStatusOf("weird"), "unknown");
 });
 
+const prLayer = Layer.mergeAll(agentResultLayer, SettingsLive);
+
 const PR_JOB_FIELDS = {
   status: "completed", result: "Solved it.", title: "Fix the crash", model: "p/m",
   filesChanged: { files: ["a.ts"], stat: " 1 file changed" },
@@ -369,12 +373,12 @@ test("open-pr commits the worktree, pushes the branch and opens the pull request
     "/repos/acme/app/pulls": { number: 21, html_url: "https://gh/pull/21" },
   });
   const git = fakeProcess((call) => ok(call.args[2] === "status" ? " M a.ts\n" : ""));
-  const layer = Layer.mergeAll(agentResultLayer, api.layer, git.layer);
+  const layer = Layer.mergeAll(prLayer, api.layer, git.layer);
   const out = succeeded(await runCommand(openPr([job.id, "--issue", "5", "--json", "--cwd", workspace]).pipe(Effect.provide(layer))));
   const printed = out.stdout.join("\n");
   assert.equal(jsonField(printed, "url"), "https://gh/pull/21");
   assert.equal(jsonField(printed, "base"), "main");
-  assert.deepEqual(git.calls.map((call) => call.args.slice(2, 4)), [["add", "--"], ["status", "--porcelain"], ["commit", "-m"], ["push", "-u"]]);
+  assert.deepEqual(git.calls.map((call) => call.args.slice(2, 4)), [["add", "--"], ["status", "--porcelain"], ["commit", "-m"], ["diff", "--name-only"], ["diff", "abc..HEAD"], ["push", "-u"]]);
   assert.deepEqual(git.calls[0]?.args.slice(4), ["a.ts"]);
   assert.ok(git.calls.every((call) => call.args[1] === "/wt"));
   const post = api.requests.find((request) => request.method === "POST");
@@ -392,22 +396,22 @@ test("open-pr resumes after a failed push without a second commit, and --no-push
     return ok(call.args[2] === "status" ? " M a.ts\n" : "");
   });
   const broken = dirty(true);
-  const first = await runCommand(openPr([job.id, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(agentResultLayer, fakeApi(routes).layer, broken.layer))));
+  const first = await runCommand(openPr([job.id, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(prLayer, fakeApi(routes).layer, broken.layer))));
   assert.notEqual(failureCode(first), EXIT.OK);
-
-  const clean = fakeProcess(() => ok(""));
-  const api = fakeApi(routes);
-  succeeded(await runCommand(openPr([job.id, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(agentResultLayer, api.layer, clean.layer)))));
-  assert.equal(clean.calls.some((call) => call.args[2] === "commit"), false);
-  assert.equal(clean.calls.some((call) => call.args[2] === "push"), true);
-  assert.equal(api.requests.some((request) => request.method === "POST"), true);
 
   const local = dirty(false);
   const offline = fakeApi(routes);
-  const out = succeeded(await runCommand(openPr([job.id, "--no-push", "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(agentResultLayer, offline.layer, local.layer)))));
+  const out = succeeded(await runCommand(openPr([job.id, "--no-push", "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(prLayer, offline.layer, local.layer)))));
   assert.equal(local.calls.some((call) => call.args[2] === "push"), false);
   assert.equal(offline.requests.some((request) => request.method === "POST"), false);
   assert.match(out.stdout.join("\n"), /no pull request opened/);
+
+  const clean = fakeProcess(() => ok(""));
+  const api = fakeApi(routes);
+  succeeded(await runCommand(openPr([job.id, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(prLayer, api.layer, clean.layer)))));
+  assert.equal(clean.calls.some((call) => call.args[2] === "commit"), false);
+  assert.equal(clean.calls.some((call) => call.args[2] === "push"), true);
+  assert.equal(api.requests.some((request) => request.method === "POST"), true);
 });
 
 test("open-pr --dry-run changes nothing, and it refuses a job that is not a completed pending worktree", async (t) => {
@@ -415,7 +419,7 @@ test("open-pr --dry-run changes nothing, and it refuses a job that is not a comp
   const job = createJobRecord(workspace, "task", PR_JOB_FIELDS);
   const api = fakeApi({ "/repos/acme/app": { default_branch: "main" } });
   const git = fakeProcess(() => ok(""));
-  const layer = Layer.mergeAll(agentResultLayer, api.layer, git.layer);
+  const layer = Layer.mergeAll(prLayer, api.layer, git.layer);
   const dry = succeeded(await runCommand(openPr([job.id, "--dry-run", "--cwd", workspace]).pipe(Effect.provide(layer))));
   assert.match(dry.stdout.join("\n"), /Dry run: would open a pull request from opencode\/job-1 to main/);
   assert.equal(git.calls.length, 0);
@@ -426,4 +430,47 @@ test("open-pr --dry-run changes nothing, and it refuses a job that is not a comp
   const applied = createJobRecord(workspace, "task", { ...PR_JOB_FIELDS, isolation: { ...PR_JOB_FIELDS.isolation, state: "applied" } });
   assert.equal(failureCode(await runCommand(openPr([applied.id, "--cwd", workspace]).pipe(Effect.provide(layer)))), EXIT.USAGE);
   assert.equal(failureCode(await runCommand(openPr(["--cwd", workspace]).pipe(Effect.provide(layer)))), EXIT.USAGE);
+});
+
+const prRoutes = { "/repos/acme/app": { default_branch: "main" }, "/repos/acme/app/pulls": { number: 23, html_url: "https://gh/pull/23" } };
+
+const SECRET_PATCH = "diff --git a/a.ts b/a.ts\n+++ b/a.ts\n+const key = \"AKIAIOSFODNN7EXAMPLQ\";\n+const token = \"ghp_abcdefghijklmnopqrstuvwxyz0123456789\";\n";
+
+const gitWith = (files: string, patch: string) => fakeProcess((call) => {
+  if (call.args[2] === "status") return ok(" M a.ts\n");
+  if (call.args[2] === "diff") return ok(call.args[3] === "--name-only" ? files : patch);
+  return ok("");
+});
+
+test("open-pr marks the worktree published and records the pull request", async (t) => {
+  const workspace = finishedWorkspace(t);
+  const job = createJobRecord(workspace, "task", PR_JOB_FIELDS);
+  succeeded(await runCommand(openPr([job.id, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(prLayer, fakeApi(prRoutes).layer, fakeProcess(() => ok("")).layer)))));
+  const isolation = findJob(workspace, job.id)?.["isolation"];
+  assert.equal(field(isolation, "state"), "published");
+  assert.equal(field(isolation, "pullRequest"), "https://gh/pull/23");
+  assert.equal(failureCode(await runCommand(openPr([job.id, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(prLayer, fakeApi(prRoutes).layer, fakeProcess(() => ok("")).layer))))), EXIT.USAGE);
+});
+
+test("open-pr does not push a commit that adds secrets or touches protected paths, unless allowed", async (t) => {
+  const workspace = finishedWorkspace(t);
+  const job = createJobRecord(workspace, "task", PR_JOB_FIELDS);
+  const run = (args: ReadonlyArray<string>, git: ReturnType<typeof gitWith>, api = fakeApi(prRoutes)) =>
+    runCommand(openPr([job.id, ...args, "--cwd", workspace]).pipe(Effect.provide(Layer.mergeAll(prLayer, api.layer, git.layer))));
+
+  const secret = gitWith("a.ts\n", SECRET_PATCH);
+  const blockedSecret = await run([], secret);
+  assert.equal(failureCode(blockedSecret), EXIT.USAGE);
+  assert.equal(secret.calls.some((call) => call.args[2] === "push"), false);
+
+  const guarded = gitWith("a.ts\n.env\npackage-lock.json\n", "");
+  const api = fakeApi(prRoutes);
+  assert.equal(failureCode(await run([], guarded, api)), EXIT.USAGE);
+  assert.equal(guarded.calls.some((call) => call.args[2] === "push"), false);
+  assert.equal(api.requests.some((request) => request.method === "POST"), false);
+  assert.equal(field(findJob(workspace, job.id)?.["isolation"], "state"), "pending");
+
+  const allowed = gitWith("a.ts\n.env\n", SECRET_PATCH);
+  succeeded(await run(["--allow-secrets", "--allow-protected"], allowed));
+  assert.equal(allowed.calls.some((call) => call.args[2] === "push"), true);
 });

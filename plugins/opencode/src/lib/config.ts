@@ -85,7 +85,7 @@ export const CONFIG_SCHEMA = {
     stall: { type: "object", keys: { idleMs: count, repeatLimit: count, action: { type: "enum", values: ["warn", "abort"] } } },
     checkpoints: { type: "object", keys: { intervalSteps: count } },
     worktreePool: { type: "object", keys: { size: count } },
-    notifications: { type: "object", keys: { ntfy: url, discord: url, slack: url, events: { type: "array", of: { type: "enum", values: NOTIFICATION_EVENTS } } } },
+    notifications: { type: "object", keys: { ntfy: url, discord: url, slack: url, events: { type: "array", of: { type: "enum", values: NOTIFICATION_EVENTS } }, minSeconds: count } },
     approvalRules: { type: "array", of: { type: "object", required: ["path", "action"], keys: { path: text, action: { type: "enum", values: APPROVAL_ACTIONS } } } },
     team: { type: "object", keys: { configFile: text } },
     batch: { type: "object", keys: { enabled: bool, maxTasks: count } },
