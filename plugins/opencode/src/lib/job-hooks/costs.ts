@@ -26,6 +26,7 @@ registerReportSection({
 
 registerJobHook({
   id: "costs",
+  late: true,
 
   async onBeforePrompt(ctx) {
     const { estimate } = getConfig(ctx.workspace);
@@ -33,7 +34,7 @@ registerJobHook({
     try {
       const { estimateWarnings } = await import("../../core/costs/run-estimate.ts");
       const warnings = await estimateWarnings({
-        workspace: ctx.workspace, prompt: ctx.prompt, files: ctx.files, model: ctx.job.model ?? undefined,
+        workspace: ctx.workspace, prompt: ctx.prompt, files: ctx.files, model: ctx.options.model ?? ctx.job.model ?? undefined,
       });
       for (const warning of warnings) ctx.log(`[estimate] ${warning}`);
       if (warnings.length > 0) ctx.update({ estimateWarnings: [...warnings] });

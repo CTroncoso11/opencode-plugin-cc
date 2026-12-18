@@ -47,11 +47,14 @@ const insideWorkspace = (workspace: string, target: string): boolean => {
 };
 
 /** A file of the workspace as text: a batch sends it to a provider, so nothing outside the workspace is read. */
+/** The real path, so a symlink in the workspace cannot point the batch at a file outside it. */
+const realOrSelf = (file: string): string => (fs.existsSync(file) ? fs.realpathSync(file) : file);
+
 const readText = (workspace: string, file: string) =>
   Effect.try({
     try: () => {
-      const target = path.resolve(workspace, file);
-      if (!insideWorkspace(workspace, target)) return undefined;
+      const target = realOrSelf(path.resolve(workspace, file));
+      if (!insideWorkspace(realOrSelf(workspace), target)) return undefined;
       return fs.readFileSync(target, "utf8").replace(/^\uFEFF/, "");
     },
     catch: () => new UsageError({ message: `Cannot read ${file}.` }),

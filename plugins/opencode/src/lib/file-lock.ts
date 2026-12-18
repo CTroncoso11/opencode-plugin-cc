@@ -106,6 +106,32 @@ export function releaseLock(lockPath: string): void {
   fs.rmSync(lockPath, { force: true });
 }
 
+/** Release the lock only while this process still holds it, so a holder that was judged stale never removes its successor's lock. */
+export function releaseOwnLock(lockPath: string): void {
+  if (inspectLock(lockPath)?.pid === process.pid) releaseLock(lockPath);
+}
+
+export const LOCK_HEARTBEAT_MS = 5_000;
+
+/**
+ * Keep a lock held for longer than STALE_ANY_HOLDER_MS fresh: its mtime is
+ * renewed every `everyMs`, so waiters and the stale-lock sweep leave it alone
+ * while the holder works. Returns the function that stops the renewal.
+ */
+export function keepLockFresh(lockPath: string, everyMs = LOCK_HEARTBEAT_MS): () => void {
+  const timer = setInterval(() => {
+    if (inspectLock(lockPath)?.pid !== process.pid) return;
+    const now = new Date();
+    try {
+      fs.utimesSync(lockPath, now, now);
+    } catch {
+      // The lock is gone; nothing to keep fresh.
+    }
+  }, everyMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 export function lockTimeoutMessage(lockPath: string, holder: LockHolder | null): string {
   return `Timed out waiting for the lock ${lockPath} (held by pid ${holder?.pid ?? "unknown"}).`;
 }

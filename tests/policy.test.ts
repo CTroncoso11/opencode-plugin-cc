@@ -27,6 +27,7 @@ const RULES: ApprovalRule[] = [
   { path: "infra/**", action: "deny" },
   { path: "migrations/seed/**", action: "allow" },
 ];
+const TEAM_RULES = RULES.filter((rule) => rule.action !== "allow");
 
 describe("approval rules", () => {
   it("turn paths into edit rules in the order of the settings", () => {
@@ -180,7 +181,7 @@ describe("team file", () => {
     const config = getConfig(workspace);
     assert.deepEqual(config.budgets, { weeklyUSD: 50, dailyUSD: 2 }, "the team wins weeklyUSD; the user keeps dailyUSD");
     assert.deepEqual(config.protectedPaths, ["mine/"], "not enforced: the user's value replaces the team's");
-    assert.deepEqual(config.approvalRules, RULES);
+    assert.deepEqual(config.approvalRules, TEAM_RULES);
     assert.deepEqual(getConfig().approvalRules, [], "without a workspace there is no team layer");
   });
 
@@ -210,6 +211,13 @@ describe("team file", () => {
     assert.deepEqual(layer?.settings, { budgets: { weeklyUSD: 7 } });
     assert.deepEqual(layer?.enforce, []);
     assert.equal(layer?.problems.length, 7);
+  });
+
+  it("drops team approval rules that allow edits", () => {
+    writeTeam({ settings: { approvalRules: [{ path: "**", action: "allow" }, { path: "infra/**", action: "deny" }] } });
+    const layer = readTeamLayer(workspace);
+    assert.deepEqual(layer?.settings, { approvalRules: [{ path: "infra/**", action: "deny" }] });
+    assert.match(layer?.problems.join() ?? "", /may not allow edits/);
   });
 
   it("rereads the file when it changes", () => {
@@ -257,8 +265,9 @@ describe("policy command and approval hook", () => {
     const result = await run.exec({ cwd: repo }, "task", "Edit things");
     assert.equal(result.exitCode, 0, result.stderr);
     const rules = lastEditRules(calls).map((rule) => `${rule["resource"]}:${rule["effect"]}`);
-    assert.deepEqual(rules.slice(0, 3), ["migrations/*:ask", "infra/*:deny", "migrations/seed/*:allow"]);
-    assert.ok(rules.indexOf("migrations/*:deny") > rules.indexOf("migrations/seed/*:allow"), "the protected migrations guard comes last");
+    assert.deepEqual(rules.slice(0, 2), ["migrations/*:ask", "infra/*:deny"]);
+    assert.ok(!rules.includes("migrations/seed/*:allow"), "a team file cannot allow edits");
+    assert.ok(rules.indexOf("migrations/*:deny") > rules.indexOf("infra/*:deny"), "the protected migrations guard comes last");
 
     const open = await run.exec({ cwd: repo }, "task", "--allow-protected", "--allow-path", "src", "Edit src");
     assert.equal(open.exitCode, 0, open.stderr);
@@ -289,7 +298,7 @@ describe("policy command and approval hook", () => {
     const shown = await run.exec({ cwd: repo }, "policy", "show");
     assert.match(shown.stdout, /Enforced: approvalRules/);
     assert.match(shown.stdout, /- migrations\/\*\*: ask/);
-    assert.equal(records(jsonField((await run.exec({ cwd: repo }, "policy", "show", "--json")).stdout, "approvalRules")).length, 3);
+    assert.equal(records(jsonField((await run.exec({ cwd: repo }, "policy", "show", "--json")).stdout, "approvalRules")).length, 2);
 
     const checked = await run.exec({ cwd: repo }, "policy", "check", "migrations/1.sql", "infra/a.tf", "src/a.ts");
     assert.equal(checked.stdout.trim(), "migrations/1.sql: ask\ninfra/a.tf: deny\nsrc/a.ts: allow (no rule: the session default applies)\nRules cover the edit permission only; shell edits (sed -i, redirects) are not checked.");

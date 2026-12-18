@@ -18,7 +18,7 @@ export interface ScopedChild {
 /** Child processes and executables on PATH. */
 export class Process extends Context.Service<Process, {
   readonly which: (name: string) => Effect.Effect<Option.Option<string>>;
-  /** Run a command to completion; a spawn failure is a non-zero exit code. */
+  /** Run a command to completion; a spawn failure is a non-zero exit code. Interrupting it kills the child's process tree. */
   readonly run: (command: string, args: ReadonlyArray<string>, options?: RunOptions) => Effect.Effect<CommandResult>;
   readonly isAlive: (pid: number) => Effect.Effect<boolean>;
   /** Whether the process runs the given script (its command line names it). */
@@ -56,7 +56,7 @@ const startScoped = (command: string, args: ReadonlyArray<string>, options: RunO
 
 export const ProcessLive = Layer.succeed(Process, {
   which: (name) => Effect.sync(() => Option.fromNullishOr(resolveExecutable(name))),
-  run: (command, args, options) => Effect.promise(() => runCommand(command, [...args], options)),
+  run: (command, args, options) => Effect.promise((signal) => runCommand(command, [...args], { ...options, signal })),
   isAlive: (pid) => Effect.sync(() => isProcessAlive(pid)),
   runsScript: (pid, script) => Effect.sync(() => isScriptProcess(pid, script)),
   killTree: (pid) => Effect.sync(() => killCompanionTree(pid)),

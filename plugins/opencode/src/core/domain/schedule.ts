@@ -1,3 +1,4 @@
+import path from "node:path";
 import { Option } from "effect";
 
 export const SCHEDULERS = ["cron", "systemd", "schtasks", "claude"] as const;
@@ -89,8 +90,10 @@ export interface LauncherInput {
   readonly model?: string | undefined;
   readonly maxCost?: string | undefined;
   readonly verify?: string | undefined;
-  /** The PATH to run with: cron and schtasks start with a minimal one that lacks node and opencode. */
+  /** The PATH to run with, in sh form: cron and schtasks start with a minimal one that lacks node and opencode. */
   readonly path?: string | undefined;
+  /** The sh that runs run.sh; on Windows Git's own /usr/bin/sh, as the Windows PATH may not name it. */
+  readonly shell?: string | undefined;
 }
 
 export const SCHEDULED_TAG = "scheduled";
@@ -108,8 +111,27 @@ export function taskArguments(input: LauncherInput): ReadonlyArray<string> {
 
 /** The launcher script: schedulers have short command limits (schtasks 261 characters), so they run this file. */
 export function launcherScript(input: LauncherInput): string {
-  const path = input.path ? [`PATH=${quote(input.path)}`, "export PATH"] : [];
-  return ["#!/bin/sh", ...path, `exec sh ${quote(input.runScript)} ${taskArguments(input).map(quote).join(" ")}`, ""].join("\n");
+  const pathLines = input.path ? [`PATH=${quote(input.path)}:"$PATH"`, "export PATH"] : [];
+  const shell = input.shell ?? "sh";
+  return ["#!/bin/sh", ...pathLines, `exec ${shell === "sh" ? shell : quote(shell)} ${quote(input.runScript)} ${taskArguments(input).map(quote).join(" ")}`, ""].join("\n");
+}
+
+/** A Windows PATH (`C:\a;D:\b c`) in the colon form Git's sh reads (`/c/a:/d/b c`). */
+export const msysPath = (windowsPath: string): string =>
+  windowsPath.split(";").filter((entry) => entry.trim() !== "").map((entry) =>
+    entry.replace(/\\/g, "/").replace(/^([A-Za-z]):(?=\/|$)/, (_, drive: string) => `/${drive.toLowerCase()}`).replace(/(.)\/$/, "$1")).join(":");
+
+/**
+ * The full path of Git's sh.exe for schtasks, which starts the task with the system PATH: sh.exe on
+ * the Windows PATH, else the one beside git.exe (Git\cmd or Git\bin). Plain `sh.exe` when neither is found.
+ */
+export function windowsShell(windowsPath: string, exists: (file: string) => boolean): string {
+  const dirs = windowsPath.split(";").filter((entry) => entry.trim() !== "");
+  const candidates = dirs.flatMap((dir) => [
+    path.win32.join(dir, "sh.exe"),
+    ...(exists(path.win32.join(dir, "git.exe")) ? [path.win32.join(dir, "..", "bin", "sh.exe"), path.win32.join(dir, "..", "usr", "bin", "sh.exe")] : []),
+  ]);
+  return candidates.find(exists) ?? "sh.exe";
 }
 
 const CRON_DAY: Readonly<Record<Day, number>> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
@@ -136,6 +158,8 @@ export interface InstallInput {
   readonly day: Day | null;
   readonly title: string;
   readonly prompt: string;
+  /** The sh.exe schtasks starts (see windowsShell); `sh.exe` when absent. */
+  readonly windowsShell?: string | undefined;
 }
 
 const unitName = (name: string): string => `opencode-${name}`;
@@ -153,7 +177,7 @@ export function installation(scheduler: Scheduler, input: InstallInput): Install
       return {
         scheduler,
         install: [
-          `schtasks /Create /TN "${unitName(name)}" /SC ${day === null ? "DAILY" : `WEEKLY /D ${WINDOWS_DAY[day]}`} /ST ${clock(time)} /TR "sh.exe \\"${launcher}\\""`,
+          `schtasks /Create /TN "${unitName(name)}" /SC ${day === null ? "DAILY" : `WEEKLY /D ${WINDOWS_DAY[day]}`} /ST ${clock(time)} /TR "\\"${input.windowsShell ?? "sh.exe"}\\" \\"${launcher}\\""`,
         ],
         uninstall: [`schtasks /Delete /TN "${unitName(name)}" /F`],
       };

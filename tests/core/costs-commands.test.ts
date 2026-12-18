@@ -458,6 +458,16 @@ test("batch files outside the workspace are refused, list says why a refresh fai
     assert.match(String(Reflect.get(refused.value, "message")), /outside the workspace/);
     const parent = await runAt(NOW, Effect.flip(batchCommand(["submit", "--kind", "summary", "--file", "../x.md", "--cwd", dir])), makeCostWorld(base).layer);
     assert.match(String(Reflect.get(parent.value, "message")), /outside the workspace/);
+    let linked = true;
+    try {
+      fs.symlinkSync(outside, path.join(dir, "linked.md"), "file");
+    } catch {
+      linked = false;
+    }
+    if (linked) {
+      const viaLink = await runAt(NOW, Effect.flip(batchCommand(["submit", "--kind", "summary", "--file", "linked.md", "--cwd", dir])), makeCostWorld(base).layer);
+      assert.match(String(Reflect.get(viaLink.value, "message")), /outside the workspace/);
+    }
 
     const orphan = await runAt(NOW, Effect.flip(batchCommand(["submit", "--kind", "summary", "--file", "notes.md", "--cwd", dir])), makeCostWorld({
       ...base,

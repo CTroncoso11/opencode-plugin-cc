@@ -43,10 +43,22 @@ export function scriptCall(command: string, scripts: Scripts): ScriptCall | null
   return body === undefined ? null : { manager, name, body };
 }
 
-/** Quote a path for sh and cmd.exe alike; plain paths stay bare. */
-export const quotePath = (file: string): string => (/^[\w./:@+-]+$/.test(file) ? file : `"${file.replace(/"/g, '\\"')}"`);
+const BARE_PATH = /^[\w./:@+-]+$/;
+const QUOTABLE_PATH = /^[\p{L}\p{N}_./:@+\-, =~#[\]{}]+$/u;
 
-const joinFiles = (files: ReadonlyArray<string>): string => files.map(quotePath).join(" ");
+/**
+ * Quote a path for sh and cmd.exe alike; plain paths stay bare. Null for a path with characters a
+ * double-quoted shell word still expands (`$`, backtick, `%`, `!`, quotes, backslash, ...).
+ */
+export const quotePath = (file: string): string | null => {
+  if (BARE_PATH.test(file)) return file;
+  return QUOTABLE_PATH.test(file) ? `"${file}"` : null;
+};
+
+const joinFiles = (files: ReadonlyArray<string>): string | null => {
+  const quoted = files.map(quotePath);
+  return quoted.every((file): file is string => file !== null) ? quoted.join(" ") : null;
+};
 
 const PATH_ARG = /^(?:["']?[^-\s][^\s]*[/*][^\s]*|[^-\s][^\s]*\.(?:[cm]?[jt]sx?))["']?$/;
 
@@ -60,30 +72,32 @@ const preScript = (call: ScriptCall, scripts: Scripts): string =>
 
 /** The verify command limited to `tests`; null when the command's runner cannot take test files. */
 export function withTestFiles(command: string, scripts: Scripts, tests: ReadonlyArray<string>): string | null {
-  if (tests.length === 0) return null;
+  const files = tests.length === 0 ? null : joinFiles(tests);
+  if (files === null) return null;
   const call = scriptCall(command, scripts);
   const runner = runnerOf(call ? call.body : command);
   if (runner === null) return null;
   if (runner === "node") {
     const base = withoutTestPaths(call ? call.body : command);
-    return `${call ? preScript(call, scripts) : ""}${base} ${joinFiles(tests)}`;
+    return `${call ? preScript(call, scripts) : ""}${base} ${files}`;
   }
-  return call ? `${command} -- ${joinFiles(tests)}` : `${command} ${joinFiles(tests)}`;
+  return call ? `${command} -- ${files}` : `${command} ${files}`;
 }
 
 const EXEC: Readonly<Record<PackageManager, string>> = { npm: "npx", pnpm: "pnpm exec", yarn: "yarn", bun: "bunx" };
 
 /** The runner's own related-tests option for the changed files (jest, vitest); null for other runners. */
 export function relatedOption(command: string, scripts: Scripts, changed: ReadonlyArray<string>): string | null {
-  if (changed.length === 0) return null;
+  const files = changed.length === 0 ? null : joinFiles(changed);
+  if (files === null) return null;
   const call = scriptCall(command, scripts);
   const runner = runnerOf(call ? call.body : command);
-  if (runner === "jest") return call ? `${command} -- --findRelatedTests ${joinFiles(changed)}` : `${command} --findRelatedTests ${joinFiles(changed)}`;
+  if (runner === "jest") return call ? `${command} -- --findRelatedTests ${files}` : `${command} --findRelatedTests ${files}`;
   if (runner !== "vitest") return null;
-  if (call) return `${preScript(call, scripts)}${EXEC[call.manager]} vitest related --run ${joinFiles(changed)}`;
+  if (call) return `${preScript(call, scripts)}${EXEC[call.manager]} vitest related --run ${files}`;
   const direct = /^(.*\bvitest)(?:\s+run)?(?:\s+(-.*))?\s*$/.exec(command);
   if (!direct) return null;
-  return `${direct[1]} related --run ${joinFiles(changed)}${direct[2] ? ` ${direct[2]}` : ""}`;
+  return `${direct[1]} related --run ${files}${direct[2] ? ` ${direct[2]}` : ""}`;
 }
 
 export const RELATED_REASONS = ["codegraph", "runner", "full"] as const;

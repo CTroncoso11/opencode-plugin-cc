@@ -6,11 +6,12 @@ import { test, type TestContext } from "node:test";
 import { Effect, Exit, Fiber, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import {
-  LOCK_ACQUIRE_TIMEOUT_MS, lockRetryDelayMs, lockTimeoutMessage, releaseLock, tryAcquireLock, withFileLock,
+  isStaleLock, keepLockFresh, LOCK_ACQUIRE_TIMEOUT_MS, lockRetryDelayMs, lockTimeoutMessage, releaseLock, releaseOwnLock, tryAcquireLock, withFileLock,
 } from "../../../plugins/opencode/src/lib/file-lock.ts";
 import { lockFile } from "../../../plugins/opencode/src/core/services/FileLock.ts";
 import { LockTimeoutError } from "../../../plugins/opencode/src/core/errors.ts";
 import { tempDir } from "./harness.ts";
+import { waitFor } from "../../support.ts";
 
 async function deadPid(): Promise<number> {
   const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
@@ -220,4 +221,26 @@ test("a stale lock is broken by lockFile after one retry", async (t) => {
     yield* Fiber.join(fiber);
     assert.equal(fs.readFileSync(lock, "utf8"), String(process.pid));
   }));
+});
+
+test("a long holder keeps its lock fresh, so it never looks stale", async (t) => {
+  const lock = lockIn(t);
+  assert.equal(tryAcquireLock(lock).kind, "acquired");
+  age(lock, 60_000);
+  assert.equal(isStaleLock(lock), true);
+  const stop = keepLockFresh(lock, 10);
+  t.after(stop);
+  await waitFor("the renewed lock", () => !isStaleLock(lock));
+  releaseLock(lock);
+});
+
+test("a holder releases only its own lock", (t) => {
+  const lock = lockIn(t);
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, String(process.pid + 1));
+  releaseOwnLock(lock);
+  assert.ok(fs.existsSync(lock));
+  fs.writeFileSync(lock, String(process.pid));
+  releaseOwnLock(lock);
+  assert.equal(fs.existsSync(lock), false);
 });

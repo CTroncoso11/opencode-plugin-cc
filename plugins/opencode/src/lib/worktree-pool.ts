@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { getConfig } from "./config.ts";
-import { lockRetryDelayMs, releaseLock, tryAcquireLock } from "./file-lock.ts";
+import { keepLockFresh, LOCK_ACQUIRE_TIMEOUT_MS, lockRetryDelayMs, releaseOwnLock, tryAcquireLock } from "./file-lock.ts";
 import { entryArgs } from "./plugin-paths.ts";
 import { runCommand, spawnOrphan } from "./process.ts";
 import { stateRoot } from "./state.ts";
@@ -124,6 +124,34 @@ export function poolStatus(repo: string): PoolStatus {
   return { size: poolSize(repo), ready: slots(ready).length, filling: slots(filling).length };
 }
 
+const CLAIM_TRIES = 40;
+
+/** Take `lock`, trying `tries` times with a short random wait between tries. */
+async function waitForLock(lock: string, tries: number): Promise<boolean> {
+  for (let attempt = 0; attempt < tries; attempt += 1) {
+    if (tryAcquireLock(lock).kind === "acquired") return true;
+    await delay(lockRetryDelayMs());
+  }
+  return false;
+}
+
+/** Run `fn` under `lock` (kept fresh while it runs); null when the lock is not free after `tries`. */
+async function underLock<T>(lock: string, tries: number, fn: () => Promise<T>): Promise<T | null> {
+  if (!await waitForLock(lock, tries)) return null;
+  const stopRenewal = keepLockFresh(lock);
+  try {
+    return await fn();
+  } finally {
+    stopRenewal();
+    releaseOwnLock(lock);
+  }
+}
+
+/** `git worktree prune` under the claim lock: a claim's move briefly leaves an admin entry whose gitdir points nowhere. */
+const pruneWorktrees = async (repo: string): Promise<void> => {
+  await underLock(poolPaths(repo).lock, CLAIM_TRIES, () => git(repo, ["worktree", "prune"]));
+};
+
 /**
  * Create ready slots at HEAD until the pool holds `size`. One filler at a
  * time; a second call returns at once. Slots a killed filler left half made
@@ -132,36 +160,42 @@ export function poolStatus(repo: string): PoolStatus {
 export async function fillPool(repo: string, size = poolSize(repo)): Promise<number> {
   const paths = poolPaths(repo);
   fs.mkdirSync(paths.root, { recursive: true });
-  if (tryAcquireLock(paths.fillLock).kind !== "acquired") return 0;
+  return await underLock(paths.fillLock, 1, () => fillSlots(repo, paths, size)) ?? 0;
+}
+
+async function fillSlots(repo: string, paths: PoolPaths, size: number): Promise<number> {
   let created = 0;
-  try {
-    for (const slot of slots(paths.filling)) await removeSlot(repo, slot);
-    await git(repo, ["worktree", "prune"]);
-    while (slots(paths.ready).length < size) {
-      const slot = path.join(paths.filling, crypto.randomUUID().slice(0, 8));
-      fs.mkdirSync(paths.filling, { recursive: true });
-      if (!await git(repo, ["worktree", "add", "--quiet", "--detach", slot, "HEAD"])) break;
-      await linkSharedModules(repo, slot);
-      fs.mkdirSync(paths.ready, { recursive: true });
-      if (!await moveWorktree(repo, slot, path.join(paths.ready, path.basename(slot)))) {
-        await removeSlot(repo, slot);
-        break;
-      }
-      created += 1;
+  for (const slot of slots(paths.filling)) await removeSlot(repo, slot);
+  await pruneWorktrees(repo);
+  while (slots(paths.ready).length < size) {
+    const slot = path.join(paths.filling, crypto.randomUUID().slice(0, 8));
+    fs.mkdirSync(paths.filling, { recursive: true });
+    if (!await git(repo, ["worktree", "add", "--quiet", "--detach", slot, "HEAD"])) break;
+    await linkSharedModules(repo, slot);
+    fs.mkdirSync(paths.ready, { recursive: true });
+    if (!await moveWorktree(repo, slot, path.join(paths.ready, path.basename(slot)))) {
+      await removeSlot(repo, slot);
+      break;
     }
-  } finally {
-    releaseLock(paths.fillLock);
+    created += 1;
   }
   return created;
 }
 
-/** Remove every slot; how many were removed. */
+const LOCK_WAIT_TRIES = Math.ceil(LOCK_ACQUIRE_TIMEOUT_MS / 15);
+
+/** Remove every slot, after a running fill and claim finish; how many were removed. */
 export async function clearPool(repo: string): Promise<number> {
-  const { ready, filling } = poolPaths(repo);
-  const all = [...slots(ready), ...slots(filling)];
-  for (const slot of all) await removeSlot(repo, slot);
-  await git(repo, ["worktree", "prune"]);
-  return all.length;
+  const paths = poolPaths(repo);
+  const removed = await underLock(paths.fillLock, LOCK_WAIT_TRIES, () =>
+    underLock(paths.lock, LOCK_WAIT_TRIES, async () => {
+      const all = [...slots(paths.ready), ...slots(paths.filling)];
+      for (const slot of all) await removeSlot(repo, slot);
+      await git(repo, ["worktree", "prune"]);
+      return all.length;
+    }));
+  if (removed === null) throw new Error(`The worktree pool of ${repo} is busy (a fill or a claim holds its lock); try again.`);
+  return removed;
 }
 
 const toGitPath = (file: string): string => path.resolve(file).split(path.sep).join("/");
@@ -199,31 +233,18 @@ export async function moveWorktree(repo: string, from: string, to: string): Prom
   }
 }
 
-const CLAIM_TRIES = 40;
-
-/** The claim lock, waited for briefly: a claim holds it only while it moves one slot. */
-async function claimLock(lock: string): Promise<boolean> {
-  for (let attempt = 0; attempt < CLAIM_TRIES; attempt += 1) {
-    if (tryAcquireLock(lock).kind === "acquired") return true;
-    await delay(lockRetryDelayMs());
-  }
-  return false;
-}
-
-/** Take one ready slot and move it to `target`, under the claim lock; null when there is none. */
+/** Take one ready slot and move it to `target`, under the claim lock (waited for briefly: a claim moves one slot); null when there is none. */
 async function takeSlot(repo: string, target: string): Promise<string | null> {
   const paths = poolPaths(repo);
-  if (slots(paths.ready).length === 0 || !await claimLock(paths.lock)) return null;
-  try {
+  if (slots(paths.ready).length === 0) return null;
+  return underLock(paths.lock, CLAIM_TRIES, async () => {
     for (const slot of slots(paths.ready)) {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       if (await moveWorktree(repo, slot, target)) return target;
       await removeSlot(repo, slot);
     }
     return null;
-  } finally {
-    releaseLock(paths.lock);
-  }
+  });
 }
 
 /** Start `pool fill` in the background, unless OPENCODE_COMPANION_POOL_REFILL=0. */

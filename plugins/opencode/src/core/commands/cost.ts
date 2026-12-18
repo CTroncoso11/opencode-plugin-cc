@@ -3,6 +3,7 @@ import { auditLogPath, totalCostUSD } from "../../lib/audit.ts";
 import { formatCount, formatUSD, summarizeAudit, type SpendSummary } from "../../lib/cost.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { dayRanges, localDate } from "../../lib/local-day.ts";
+import { requireCapability } from "../capabilities.ts";
 import { commandInput } from "../cli.ts";
 import { codegraphQueries } from "../codegraph-advice.ts";
 import type { AuditFilter } from "../domain/audit.ts";
@@ -51,7 +52,10 @@ interface ServerReport {
   readonly serverError: string | null;
 }
 
-/** The server's statistics for the range; with `all`, of every project, else of the workspace's projects. */
+/**
+ * The server's statistics for the range; with `all`, of every project, else of the workspace's projects.
+ * A failure on a server older than these APIs names the version to update to.
+ */
 const serverReport = (workspace: string, all: boolean, fromMs: number, toMs: number): Effect.Effect<ServerReport, never, OpenCode> =>
   Effect.gen(function* () {
     const client = yield* (yield* OpenCode).client(workspace, { start: false });
@@ -62,10 +66,13 @@ const serverReport = (workspace: string, all: boolean, fromMs: number, toMs: num
       : yield* serverSpend(client, { days: dayRanges(fromMs, toMs), projects, timezone });
     if (!all) return spend;
     return { ...spend, byWorkspace: yield* serverSpendByProject(client, { from: fromMs, to: toMs, timezone }) };
-  }).pipe(Effect.match({
-    onFailure: (error) => ({ server: null, serverError: messageOf(error.cause ?? error) }),
-    onSuccess: (server) => ({ server, serverError: null }),
-  }));
+  }).pipe(
+    Effect.catch((error) => Effect.andThen(requireCapability("sessionStats", "projects"), Effect.fail(error))),
+    Effect.match({
+      onFailure: (error) => ({ server: null, serverError: messageOf(error._tag === "OpenCodeError" ? error.cause ?? error : error) }),
+      onSuccess: (server) => ({ server, serverError: null }),
+    }),
+  );
 
 interface Group {
   readonly key: string;

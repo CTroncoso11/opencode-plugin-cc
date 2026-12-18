@@ -49,6 +49,12 @@ test("cost --json sums the workspace's audit log over the range, today's spend e
   assert.deepEqual(field(json, "budget"), { dailyUSD: 2, perJobUSD: 0.5, spentTodayUSD: 1.5 });
 });
 
+test("cost says which OpenCode version the server spend needs on an older server", async () => {
+  const { layer } = makeWorld({ audit, serverVersion: () => Effect.succeed(Option.some("2.5.0")) });
+  const out = await run(costAt(["--json"]), layer);
+  assert.match(String(field(parsed(out.stdout), "serverError")), /needs OpenCode >= 2\.6\.0 \(the server is 2\.5\.0\); update it: opencode upgrade/);
+});
+
 test("cost --all reports every workspace and says when the server is not available", async () => {
   const { layer } = makeWorld({ audit });
   const out = await run(costAt(["--all", "--days", "7"]), layer);

@@ -15,7 +15,7 @@ describe("live E2E: policy", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS * 2 }, () =
       enforce: ["approvalRules"],
     }));
     assert.match(expectCode(await sb.run(["policy", "show"]), 0), /Enforced: approvalRules/);
-    assert.match(expectCode(await sb.run(["policy", "check", "migrations/001.sql", "src/a.ts"]), 0), /migrations\/001\.sql: ask\nsrc\/a\.ts: allow \(no rule\)/);
+    assert.match(expectCode(await sb.run(["policy", "check", "migrations/001.sql", "src/a.ts"]), 0), /migrations\/001\.sql: ask\nsrc\/a\.ts: allow \(no rule: the session default applies\)/);
 
     expectCode(await sb.run(["task", "--wait", "--model", MODEL, "Reply with OK"]), 0);
     const out = path.join(sb.repo, "audit-export.json");

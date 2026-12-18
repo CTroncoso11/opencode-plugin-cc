@@ -74,6 +74,13 @@ describe("job hooks", () => {
     assert.equal(listJobHooks("onAfterRun").length, 0);
   });
 
+  it("runs late hooks after the others, each group in registration order", () => {
+    registerJobHook({ id: "estimate", late: true, onBeforePrompt() {} });
+    registerJobHook({ id: "routing", onBeforePrompt() {} });
+    registerJobHook({ id: "shaping", onBeforePrompt() {} });
+    assert.deepEqual(listJobHooks("onBeforePrompt").map((hook) => hook.id), ["routing", "shaping", "estimate"]);
+  });
+
   it("one registry holds the hooks of JavaScript packs and of TypeScript packs", async () => {
     const legacy = await import("../plugins/opencode/src/lib/job-hooks.ts");
     legacy.registerJobHook({ id: "from-js", onAfterRun() {} });

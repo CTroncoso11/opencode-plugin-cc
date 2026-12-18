@@ -12,7 +12,7 @@ import {
   cachedWorkspace, idleWatch, parseRequest, runWarmRequest, serveWarm, WarmBusyError, type WarmStop, type WorkspaceCache,
 } from "../../../plugins/opencode/src/core/warm.ts";
 import {
-  DAEMON_START_BACKOFF_MS, daemonStartMarker, startWarmDaemonBackoff, connectWarm, exchange, parseReply, pingWarm, stopWarm, warmEnabled, warmOrCold, warmSocketPath, warmVersion, type WarmReply, type WarmRequest,
+  DAEMON_START_BACKOFF_MS, daemonStartMarker, startWarmDaemonBackoff, connectWarm, exchange, parseReply, pingWarm, privateSocketDir, stopWarm, warmEnabled, warmOrCold, warmSocketPath, warmVersion, type WarmReply, type WarmRequest,
 } from "../../../plugins/opencode/src/lib/warm-client.ts";
 import { createTmpDir } from "../../helpers.mjs";
 import { jsonField, useDataDir, waitFor } from "../../support.ts";
@@ -51,10 +51,21 @@ test("the warm path is opt-in and only for read-only commands", () => {
   assert.equal(warmEnabled("task", { OPENCODE_COMPANION_WARM: "1" }), false);
   assert.match(warmSocketPath("C:/data", "win32"), /^\\\\\.\\pipe\\opencode-companion-[0-9a-f]{16}$/);
   assert.equal(warmSocketPath("/data", "linux"), path.join("/data", "companion.sock"));
-  assert.match(warmSocketPath(`/${"x".repeat(120)}`, "linux"), /opencode-companion-[0-9a-f]{16}\.sock$/);
   assert.match(warmVersion(), /^\d+\.\d+\.\d+.*\+\d+$/);
   assert.equal(idleTimeout({ OPENCODE_COMPANION_WARM_IDLE_MS: "250" }).toString(), Duration.millis(250).toString());
   assert.equal(Duration.toMillis(idleTimeout({ OPENCODE_COMPANION_WARM_IDLE_MS: "soon" })), 600_000);
+});
+
+test("a socket path too long for the data folder goes to a folder only this user can use", { skip: process.platform === "win32" }, (t) => {
+  const long = `/${"x".repeat(120)}`;
+  const runtime = fs.mkdtempSync(path.join(os.tmpdir(), "warm-runtime-"));
+  t.after(() => fs.rmSync(runtime, { recursive: true, force: true }));
+  fs.chmodSync(runtime, 0o700);
+  assert.match(warmSocketPath(long, "linux", { XDG_RUNTIME_DIR: runtime }), new RegExp(`^${runtime}/opencode-companion-[0-9a-f]{16}\\.sock$`));
+  fs.chmodSync(runtime, 0o777);
+  assert.equal(privateSocketDir({ XDG_RUNTIME_DIR: runtime }), null);
+  assert.equal(warmSocketPath(long, "linux", { XDG_RUNTIME_DIR: runtime }), path.join(long, "companion.sock"));
+  assert.match(warmSocketPath(long, "linux", {}), /opencode-companion-\d+\/opencode-companion-[0-9a-f]{16}\.sock$/);
 });
 
 test("requests and replies decode strictly; anything else is a fallback", () => {

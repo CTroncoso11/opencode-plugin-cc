@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { Effect, Exit, Fiber, Option, Scope } from "effect";
@@ -77,6 +78,16 @@ describe("scoped child processes", { skip: !NODE && "node is not installed" }, (
       yield* Effect.promise(() => eventually(() => pid > 0));
       yield* Fiber.interrupt(fiber);
     }));
+    await eventually(() => !isProcessAlive(pid));
+  });
+
+  it("kills a run's child when the fiber that waits for it is interrupted", async (t) => {
+    const pidFile = path.join(trickyDir(t, "core-run"), "pid");
+    const script = `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => undefined, 1000);`;
+    const fiber = Effect.runFork(Effect.flatMap(Process, (p) => p.run(process.execPath, ["-e", script], { env: NO_COVERAGE })).pipe(Effect.provide(ProcessLive)));
+    await eventually(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8") !== "");
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    await Effect.runPromise(Fiber.interrupt(fiber));
     await eventually(() => !isProcessAlive(pid));
   });
 

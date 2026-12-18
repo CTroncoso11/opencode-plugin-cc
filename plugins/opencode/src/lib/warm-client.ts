@@ -30,12 +30,37 @@ export const DAEMON_START_BACKOFF_MS = 60_000;
 export const warmEnabled = (name: string, env: NodeJS.ProcessEnv = process.env): boolean =>
   env[WARM_ENV] === "1" && WARM_COMMANDS.includes(name);
 
+/**
+ * A folder only this user can use, for a socket whose path in the data folder is too long: the
+ * user's XDG_RUNTIME_DIR, or a 0700 folder in the shared temp folder that this user owns. Null when
+ * neither can be had; another user could listen first on a socket in a folder anyone can write.
+ */
+export function privateSocketDir(env: NodeJS.ProcessEnv = process.env): string | null {
+  const uid = process.getuid?.();
+  if (uid === undefined) return null;
+  const runtime = env["XDG_RUNTIME_DIR"];
+  const dir = runtime && path.isAbsolute(runtime) ? runtime : path.join(os.tmpdir(), `opencode-companion-${uid}`);
+  try {
+    if (dir !== runtime) fs.mkdirSync(dir, { mode: 0o700 });
+  } catch {
+    // It exists already; the checks below decide whether it can be used.
+  }
+  try {
+    const stat = fs.lstatSync(dir);
+    return stat.isDirectory() && stat.uid === uid && (stat.mode & 0o077) === 0 ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The socket of the warm process of a data folder: a named pipe on Windows, a Unix socket elsewhere. */
-export function warmSocketPath(root: string = dataRoot(), platform: string = process.platform): string {
+export function warmSocketPath(root: string = dataRoot(), platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): string {
   const hash = crypto.createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 16);
   if (platform === "win32") return `\\\\.\\pipe\\opencode-companion-${hash}`;
   const inData = path.join(root, "companion.sock");
-  return inData.length <= MAX_SOCKET_PATH ? inData : path.join(os.tmpdir(), `opencode-companion-${hash}.sock`);
+  if (inData.length <= MAX_SOCKET_PATH) return inData;
+  const dir = privateSocketDir(env);
+  return dir === null ? inData : path.join(dir, `opencode-companion-${hash}.sock`);
 }
 
 let version: string | undefined;

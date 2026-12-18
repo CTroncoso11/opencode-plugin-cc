@@ -43,13 +43,18 @@ Do not add it to OpenCode's `plugins` configuration.
   `fanout`, `best-of` and `queue`.
 - **CI**: tests on Node 22 and 24, and a weekly check against the latest
   OpenCode client.
-- **More**: cost estimates, budgets and batch, cheap-first and adaptive
-  routing, shorter prompts and reused results, stall and checkpoint control
-  with step history, a warm status line and a worktree pool, YAML flows and
-  TDD, team policy with a signed audit, GitHub issues and CI fixes, and
-  schedules. See [Costs, routing, control and team features](#costs-routing-control-and-team-features).
 
-See [CHANGELOG.md](CHANGELOG.md) for every new flag and subcommand.
+[CHANGELOG.md](CHANGELOG.md) lists every flag and subcommand of the released
+versions.
+
+## Not released yet
+
+Cost estimates, budgets and batch, cheap-first and adaptive routing, shorter
+prompts and reused results, stall and checkpoint control with step history, a
+warm status line and a worktree pool, YAML flows and TDD, team policy with a
+signed audit, GitHub issues and CI fixes, and schedules. See
+[Costs, routing, control and team features](#costs-routing-control-and-team-features).
+The next release adds them to the changelog.
 
 ## Requirements
 
@@ -666,8 +671,9 @@ Every setting below already has a default; set it with
 - `.opencode/team.json` (or `team.configFile`) sets team defaults under
   `settings` and pins keys with `enforce`. It may set only `budgets`, `limits`,
   `protectedPaths`, `reportMode`, `estimate`, `verify`, `stall`, `checkpoints`
-  and `approvalRules`; model, provider and notification keys are ignored.
-  `policy show` lists what applies.
+  and `approvalRules`; model, provider and notification keys are ignored. Its
+  `approvalRules` may only `ask` or `deny`: an `allow` rule from a cloned
+  repository is ignored. `policy show` lists what applies.
 - `policy export [--since d] [--until d] [--all] [--key f]` writes a
   hash-chained, Ed25519-signed audit bundle; `policy verify <file>
   [--public-key f]` checks it offline.

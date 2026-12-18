@@ -82,13 +82,25 @@ export function readTeamLayer(workspace: string, configFile?: string): TeamLayer
 
 const layerCache = new Map<string, { readonly stamp: string; readonly layer: TeamLayer }>();
 
+// A team rule may only tighten edits: an `allow` rule would come after the
+// session's protectedPaths and default edit rules and win over them.
+function withoutAllowRules(value: unknown, problems: string[]): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.filter((rule: unknown) => {
+    const allows = isRecord(rule) && rule.action === "allow";
+    if (allows) problems.push(`settings.approvalRules: a team file may not allow edits (${String(rule.path)}: allow is ignored)`);
+    return !allows;
+  });
+}
+
 function buildLayer(file: string, text: string): TeamLayer {
   const parsed = parseTeamFile(text);
   if (typeof parsed === "string") return { file, settings: {}, enforce: [], problems: [`${file} ${parsed}`] };
   const problems: string[] = [];
   const settings: JsonRecord = {};
   for (const [key, value] of Object.entries(parsed.settings)) {
-    if (TEAM_SETTING_KEYS.includes(key)) settings[key] = value;
+    if (key === "approvalRules") settings[key] = withoutAllowRules(value, problems);
+    else if (TEAM_SETTING_KEYS.includes(key)) settings[key] = value;
     else problems.push(`settings.${key} is not a setting a team file may set (allowed: ${TEAM_SETTING_KEYS.join(", ")})`);
   }
   const enforce = parsed.enforce.filter((entry) => {

@@ -7,7 +7,8 @@
 import { OpenCode as OpenCodeClient } from "@opencode/client";
 import { connectClientMcp, type ClientMcpTool, type ClientMcpToolResult } from "@opencode/client/mcp";
 import { Effect, Option, type Scope } from "effect";
-import { discoverServer, endpointHeaders } from "../lib/opencode-server.ts";
+import { capabilityGap } from "../lib/capabilities.ts";
+import { discoverServer, endpointHeaders, serverVersion } from "../lib/opencode-server.ts";
 import "./codegraph-advice.ts";
 import { codegraphMap, codeMentions, type CodegraphMode, type CodegraphRecord } from "./domain/prompt-pack.ts";
 import { Codegraph, CODEGRAPH_LOOKUPS, type CodegraphLookup } from "./services/Codegraph.ts";
@@ -84,11 +85,11 @@ export const codegraphTools = (index: string) =>
     return [explore, ...lookups];
   });
 
-/** Serve the codegraph tools to the server while the scope is open; false when the server cannot be reached. */
+/** Serve the codegraph tools to the server while the scope is open; false when the server cannot be reached or is too old for client MCP. */
 const serveTools = (index: string, directory: string) =>
   Effect.gen(function* () {
     const endpoint = yield* Effect.promise(() => discoverServer().catch(() => undefined));
-    if (!endpoint) return false;
+    if (!endpoint || capabilityGap("clientMcp", yield* Effect.promise(() => serverVersion())) !== null) return false;
     const tools = yield* codegraphTools(index);
     yield* Effect.acquireRelease(
       Effect.sync(() => connectClientMcp({ url: endpoint.url, name: CODEGRAPH_MCP_NAME, directory, headers: endpointHeaders(endpoint), tools })),

@@ -15,7 +15,7 @@ import { schedule } from "../plugins/opencode/src/core/commands/schedule.ts";
 import { AGENT_RESULT_KEYS, agentStatusOf } from "../plugins/opencode/src/core/domain/agent-result.ts";
 import { ciPrompt, issuePrompt, parseRemote, parseRepoName, pullRequestBody } from "../plugins/opencode/src/core/domain/github.ts";
 import {
-  clock, cronExpression, installation, launcherScript, parseTime, PRESETS, taskArguments,
+  clock, cronExpression, installation, launcherScript, msysPath, parseTime, PRESETS, taskArguments, windowsShell,
 } from "../plugins/opencode/src/core/domain/schedule.ts";
 import { exitCodeOf, UsageError, type CompanionFailure } from "../plugins/opencode/src/core/errors.ts";
 import { GitHub, makeGitHub, type HttpMethod } from "../plugins/opencode/src/core/services/GitHub.ts";
@@ -252,14 +252,20 @@ test("schedule helpers: times, cron and the task call of the launcher", () => {
   const input = { runScript: "/p/run.sh", workspace: "/w", promptFile: "/s/x.md", name: "deps-update", title: "T", verify: "npm test", model: "p/m" };
   assert.deepEqual(taskArguments(input).slice(0, 4), ["task", "--background", "--isolate", "--unattended"]);
   assert.match(launcherScript(input), /^#!\/bin\/sh\nexec sh '\/p\/run\.sh' 'task' .*'--verify' 'npm test' '--verify-retries' '2'\n$/);
-  assert.match(launcherScript({ ...input, path: "/usr/bin:/n" }), /^#!\/bin\/sh\nPATH='\/usr\/bin:\/n'\nexport PATH\nexec sh /);
+  assert.match(launcherScript({ ...input, path: "/usr/bin:/n" }), /^#!\/bin\/sh\nPATH='\/usr\/bin:\/n':"\$PATH"\nexport PATH\nexec sh /);
+  assert.match(launcherScript({ ...input, shell: "/usr/bin/sh" }), /\nexec '\/usr\/bin\/sh' '\/p\/run\.sh' /);
+  assert.equal(msysPath("C:\\Program Files\\nodejs\\;d:\\tools;;C:"), "/c/Program Files/nodejs:/d/tools:/c");
+  const files = new Set(["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\sh.exe"]);
+  assert.equal(windowsShell("C:\\Windows;C:\\Program Files\\Git\\cmd", (file) => files.has(file)), "C:\\Program Files\\Git\\bin\\sh.exe");
+  assert.equal(windowsShell("C:\\Windows", () => false), "sh.exe");
   assert.match(launcherScript({ ...input, verify: "it's" }), /'it'\\''s'/);
 });
 
 test("every scheduler gets an install and an uninstall recipe", () => {
   const input = { name: "flaky-hunt", launcher: "/s/flaky-hunt.sh", workspace: "/w", time: { hour: 3, minute: 0 }, day: "mon" as const, title: "T", prompt: "p" };
   assert.match(installation("cron", input).install.join("\n"), /^Add this line.*\n0 3 \* \* 1 sh '\/s\/flaky-hunt\.sh'$/s);
-  assert.match(installation("schtasks", input).install[0] ?? "", /\/SC WEEKLY \/D MON \/ST 03:00 \/TR "sh\.exe \\"\/s\/flaky-hunt\.sh\\""$/);
+  assert.match(installation("schtasks", input).install[0] ?? "", /\/SC WEEKLY \/D MON \/ST 03:00 \/TR "\\"sh\.exe\\" \\"\/s\/flaky-hunt\.sh\\""$/);
+  assert.match(installation("schtasks", { ...input, windowsShell: "C:\\Git\\bin\\sh.exe" }).install[0] ?? "", /\/TR "\\"C:\\Git\\bin\\sh\.exe\\" /);
   assert.match(installation("systemd", input).install.join("\n"), /OnCalendar=Mon \*-\*-\* 03:00:00/);
   assert.match(installation("systemd", { ...input, day: null }).install.join("\n"), /OnCalendar=\*-\*-\* 03:00:00/);
   assert.match(installation("claude", input).install.join("\n"), /0 3 \* \* 1/);

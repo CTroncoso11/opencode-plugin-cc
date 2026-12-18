@@ -25,7 +25,7 @@ export class JobAbortError extends Error {
 
 /**
  * Register a hook, or replace the hook with the same id. Hooks run in
- * registration order and are awaited. A hook that throws fails the job. An
+ * registration order, `late` hooks after the others, and are awaited. A hook that throws fails the job. An
  * onAfterRun hook may instead set result.ok = false and result.error: the
  * later hooks still run, and the job fails after the last one.
  */
@@ -43,7 +43,7 @@ export function unregisterJobHook(id: string): boolean {
 
 /** Every hook, or only the hooks that handle `event`. */
 export function listJobHooks(event?: JobHookEvent): JobHook[] {
-  const all = [...hooks.values()];
+  const all = [...hooks.values()].sort((a, b) => Number(a.late === true) - Number(b.late === true));
   return event ? all.filter((hook) => typeof hook[event] === "function") : all;
 }
 

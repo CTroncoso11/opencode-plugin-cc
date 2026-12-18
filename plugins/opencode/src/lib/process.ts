@@ -30,6 +30,8 @@ export interface RunOptions {
   readonly cwd?: string | undefined;
   readonly env?: Env | undefined;
   readonly input?: string | undefined;
+  /** Aborting it kills the child's process tree; the result then holds what it wrote so far. */
+  readonly signal?: AbortSignal | undefined;
 }
 
 export interface DetachedOptions {
@@ -192,8 +194,15 @@ export function runCommand(cmd: string, args: string[], opts: RunOptions = {}): 
     let stderr = "";
     proc.stdout?.on("data", (d: Buffer | string) => (stdout += String(d)));
     proc.stderr?.on("data", (d: Buffer | string) => (stderr += String(d)));
-    proc.on("close", (exitCode) => resolve({ stdout, stderr, exitCode: exitCode ?? 1 }));
-    proc.on("error", (err) => resolve({ stdout, stderr: stderr + String(err), exitCode: 1 }));
+    const abort = () => killProcessTree(proc.pid);
+    opts.signal?.addEventListener("abort", abort, { once: true });
+    const settle = (result: CommandResult) => {
+      opts.signal?.removeEventListener("abort", abort);
+      resolve(result);
+    };
+    proc.on("close", (exitCode) => settle({ stdout, stderr, exitCode: exitCode ?? 1 }));
+    proc.on("error", (err) => settle({ stdout, stderr: stderr + String(err), exitCode: 1 }));
+    if (opts.signal?.aborted) abort();
     if (opts.input !== undefined) proc.stdin?.end(opts.input);
   });
 }

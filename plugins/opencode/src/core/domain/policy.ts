@@ -8,7 +8,7 @@ export const TeamFile = Schema.Struct({
 });
 export type TeamFile = typeof TeamFile.Type;
 
-export const AUDIT_BUNDLE_VERSION = 1;
+export const AUDIT_BUNDLE_VERSION = 2;
 
 /** One audit line in the chain: `hash` covers `seq`, `prev` and the entry. */
 export const ChainedEntry = Schema.Struct({

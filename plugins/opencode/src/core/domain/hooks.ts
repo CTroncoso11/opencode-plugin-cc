@@ -57,6 +57,8 @@ export interface RunResult {
 /** A hook runs in registration order and is awaited; a hook that throws fails the job. */
 export interface JobHook {
   readonly id: string;
+  /** Run after every other hook of the event, for hooks that read the final model and prompt (the cost estimate). */
+  readonly late?: boolean;
   readonly onBeforePrompt?: (ctx: JobContext) => unknown;
   readonly onProgress?: (ctx: JobContext, snapshot: ProgressSnapshot) => unknown;
   readonly onAfterRun?: (ctx: JobContext, result: RunResult) => unknown;

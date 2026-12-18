@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AUDIT_BUNDLE_VERSION, type AuditBundle, type ChainedEntry, type VerifyReport } from "../core/domain/policy.ts";
+import { errorCode } from "./errors.ts";
 import { isRecord, type JsonRecord } from "./json.ts";
 import { dataRoot } from "./state.ts";
 
@@ -38,16 +39,15 @@ export function chainEntries(entries: ReadonlyArray<JsonRecord>): ChainedEntry[]
   });
 }
 
-export interface SignedHead {
+export interface SignedHead extends BundleMeta {
   readonly count: number;
   readonly head: string;
-  readonly createdAt: string;
   readonly keyId: string;
 }
 
-/** The text the signature covers; the same four values anyone can read in the bundle. */
-export const signedPayload = ({ count, head, createdAt, keyId }: SignedHead): string =>
-  [PAYLOAD_TAG, count, head, createdAt, keyId].join("\n");
+/** The text the signature covers: every bundle field except the entries (the head covers them), the key and the signature. */
+export const signedPayload = ({ count, head, createdAt, keyId, workspace, since, until }: SignedHead): string =>
+  [PAYLOAD_TAG, count, head, createdAt, keyId, JSON.stringify(workspace), JSON.stringify(since), JSON.stringify(until)].join("\n");
 
 export interface SigningKey {
   readonly privatePem: string;
@@ -66,7 +66,12 @@ function keyFrom(privatePem: string): SigningKey {
 
 export const defaultKeyFile = (): string => path.join(dataRoot(), SIGNING_KEY_FILE);
 
-/** The signing key in `file` (the plugin's own key by default); a missing default key is made once and kept private to the user. */
+/**
+ * The signing key in `file` (the plugin's own key by default). A missing default key is made once:
+ * written to a private temp file and linked into place, so two first exports agree on one key and
+ * nobody reads a half-written file. The file mode keeps it private on POSIX; on Windows the data
+ * folder's ACL (the user's profile) does.
+ */
 export function loadSigningKey(file?: string): SigningKey {
   const target = file ?? defaultKeyFile();
   if (fs.existsSync(target)) return keyFrom(fs.readFileSync(target, "utf8"));
@@ -74,7 +79,16 @@ export function loadSigningKey(file?: string): SigningKey {
   const { privateKey } = crypto.generateKeyPairSync("ed25519");
   const privatePem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, privatePem, { mode: 0o600 });
+  const temp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(temp, privatePem, { mode: 0o600, flag: "wx" });
+  try {
+    fs.linkSync(temp, target);
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error;
+    return keyFrom(fs.readFileSync(target, "utf8"));
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
   return keyFrom(privatePem);
 }
 
@@ -88,7 +102,7 @@ export interface BundleMeta {
 export function signBundle(entries: ReadonlyArray<JsonRecord>, meta: BundleMeta, key: SigningKey): AuditBundle {
   const chain = chainEntries(entries);
   const head = chain.at(-1)?.hash ?? GENESIS_HASH;
-  const signed: SignedHead = { count: chain.length, head, createdAt: meta.createdAt, keyId: key.keyId };
+  const signed: SignedHead = { ...meta, count: chain.length, head, keyId: key.keyId };
   const signature = crypto.sign(null, Buffer.from(signedPayload(signed)), crypto.createPrivateKey(key.privatePem)).toString("base64");
   return {
     version: AUDIT_BUNDLE_VERSION, ...meta, count: chain.length, head, keyId: key.keyId,
@@ -115,7 +129,10 @@ function signatureProblems(bundle: AuditBundle, pinnedPem: string | undefined): 
     if (pinnedPem !== undefined && keyIdOf(pinnedPem) !== embeddedId) {
       return [`signed by key ${embeddedId}, not by the key you gave (${keyIdOf(pinnedPem)})`];
     }
-    const signed: SignedHead = { count: bundle.count, head: bundle.head, createdAt: bundle.createdAt, keyId: bundle.keyId };
+    const signed: SignedHead = {
+      count: bundle.count, head: bundle.head, createdAt: bundle.createdAt, keyId: bundle.keyId,
+      workspace: bundle.workspace, since: bundle.since, until: bundle.until,
+    };
     const valid = crypto.verify(null, Buffer.from(signedPayload(signed)), crypto.createPublicKey(bundle.publicKey), Buffer.from(bundle.signature, "base64"));
     return valid ? [] : ["the signature is not valid"];
   } catch {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { pool } from "../../../plugins/opencode/src/core/commands/pool.ts";
 import { WorktreePoolLive } from "../../../plugins/opencode/src/core/services/WorktreePool.ts";
 import { WorkspaceOnGit } from "../../../plugins/opencode/src/core/services/Workspace.ts";
@@ -14,7 +15,7 @@ import {
 } from "../../../plugins/opencode/src/lib/worktree-pool.ts";
 import { Layer } from "effect";
 import { createGitRepo, createTmpDir } from "../../helpers.mjs";
-import { useDataDir } from "../../support.ts";
+import { useDataDir, waitFor } from "../../support.ts";
 import { capture as run } from "./platform-support.ts";
 
 const git = async (cwd: string, ...args: string[]): Promise<string> => (await runCommand("git", args, { cwd })).stdout.trim();
@@ -119,6 +120,24 @@ test("a second filler returns at once while another holds the fill lock", async 
   assert.equal(tryAcquireLock(fillLock).kind, "acquired");
   assert.equal(await fillPool(repo), 0);
   releaseLock(fillLock);
+});
+
+test("clear waits for a running claim before it removes slots", async (t) => {
+  const repo = await pooledRepo(t, { size: 1 });
+  await fillPool(repo);
+  const { lock } = poolPaths(repo);
+  assert.equal(tryAcquireLock(lock).kind, "acquired");
+  let cleared = false;
+  const clearing = clearPool(repo).then((count) => {
+    cleared = true;
+    return count;
+  });
+  await waitFor("clear to take the fill lock", () => fs.existsSync(poolPaths(repo).fillLock));
+  await delay(200);
+  assert.equal(cleared, false);
+  assert.equal(poolStatus(repo).ready, 1);
+  releaseLock(lock);
+  assert.equal(await clearing, 1);
 });
 
 test("the pool command fills, reports and clears", async (t) => {

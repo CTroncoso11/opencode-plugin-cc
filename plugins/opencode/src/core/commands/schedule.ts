@@ -7,7 +7,7 @@ import { stateRoot } from "../../lib/state.ts";
 import { commandInput } from "../cli.ts";
 import { ScheduleOptions } from "../domain/integrations.ts";
 import {
-  clock, defaultScheduler, installation, isDay, isScheduler, launcherScript, parseTime, PRESETS, SCHEDULERS, type Day, type Installation,
+  clock, defaultScheduler, installation, isDay, isScheduler, launcherScript, msysPath, parseTime, windowsShell, PRESETS, SCHEDULERS, type Day, type Installation,
 } from "../domain/schedule.ts";
 import { attempt, UsageError } from "../errors.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
@@ -61,8 +61,12 @@ export const schedule = (argv: ReadonlyArray<string>) =>
     const promptFile = forwardSlashes(path.join(folder, `${name}.md`));
     const launcher = forwardSlashes(path.join(folder, `${name}.sh`));
     const runScript = forwardSlashes(path.join(pluginRoot(), "scripts", "run.sh"));
+    const windows = process.platform === "win32";
+    const searchPath = process.env["PATH"];
     const input = {
-      runScript, workspace: forwardSlashes(workspace), promptFile, name, title: preset.title, model: options.model, maxCost: options["max-cost"], verify: options.verify, path: process.env["PATH"],
+      runScript, workspace: forwardSlashes(workspace), promptFile, name, title: preset.title, model: options.model, maxCost: options["max-cost"], verify: options.verify,
+      path: searchPath !== undefined && windows ? msysPath(searchPath) : searchPath,
+      shell: windows ? "/usr/bin/sh" : undefined,
     };
     yield* attempt(() => {
       fs.mkdirSync(folder, { recursive: true });
@@ -72,7 +76,10 @@ export const schedule = (argv: ReadonlyArray<string>) =>
     const when = `${day === null ? "every day" : `every ${day}`} at ${clock(time)}`;
     const output: ScheduleOutput = {
       name, preset: presetName, when, promptFile, launcher,
-      ...installation(scheduler, { name, launcher, workspace, time, day, title: preset.title, prompt: preset.prompt }),
+      ...installation(scheduler, {
+        name, launcher, workspace, time, day, title: preset.title, prompt: preset.prompt,
+        windowsShell: windows ? windowsShell(searchPath ?? "", fs.existsSync) : undefined,
+      }),
     };
     yield* Console.log(options.json ? JSON.stringify(output, null, 2) : [
       `## ${preset.title}: ${when} (${scheduler})`, "",
