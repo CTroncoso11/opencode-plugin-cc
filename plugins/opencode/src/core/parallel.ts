@@ -322,7 +322,9 @@ export interface ChildRun {
 /**
  * Run the children of a parent job and keep its snapshot current: each
  * child's entry is saved as soon as it settles. With `setup`, the command
- * runs in each child's worktree before the child starts. The refreshed entries.
+ * runs in each child's worktree before the child starts. Empty worktrees are
+ * removed at the end, unless the parent was cancelled: cancel keeps every
+ * worktree for `discard`. The refreshed entries.
  */
 export const runChildren = (workspace: string, parentId: string, { concurrency, setup, log }: ChildRun) =>
   Effect.gen(function* () {
@@ -343,7 +345,7 @@ export const runChildren = (workspace: string, parentId: string, { concurrency, 
         }),
     });
     const refreshed = yield* refreshEntries(workspace, findJob(workspace, parentId));
-    const cleaned = yield* removeEmptyWorktrees(workspace, refreshed);
+    const cleaned = (yield* isCancelled(workspace, parentId)) ? refreshed : yield* removeEmptyWorktrees(workspace, refreshed);
     yield* saveEntries(workspace, parentId, cleaned);
     return cleaned;
   });

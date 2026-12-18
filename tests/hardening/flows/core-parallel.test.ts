@@ -291,6 +291,18 @@ describe("runChildren", () => {
     assert.match(noted?.error ?? "", /Its empty worktree was not removed: cannot discard/);
   });
 
+  it("keeps the empty worktrees when the parent was cancelled", async (t) => {
+    const workspace = useWorkspace(t);
+    const first = child(t, workspace, 1, { files: [] });
+    const second = child(t, workspace, 2, { files: [] });
+    const parent = parentWith(workspace, "fanout", [first, second], { status: "cancelled" });
+    const { calls, layer } = world({ diff: { files: [] } });
+    const { exit } = await exec(runChildren(workspace, parent.id, { concurrency: undefined, setup: null, log: silentLog() }), layer);
+    assert.ok(Exit.isSuccess(exit));
+    assert.deepEqual(exit.value.map((e) => e.worktree), [first.worktree, second.worktree]);
+    assert.deepEqual(calls.discarded, []);
+  });
+
   it("keeps a worktree whose diff fails: a failed diff is not an empty one", async (t) => {
     const workspace = useWorkspace(t);
     const unreadable = child(t, workspace, 1, { files: [] });
