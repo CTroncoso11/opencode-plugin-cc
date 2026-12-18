@@ -187,6 +187,26 @@ export const CORE_COMMANDS = {
     const { update, layer } = await import("./commands/update.ts");
     return runCommand("update", update(argv), layer);
   },
+  "agent-result": async (argv) => {
+    const { agentResultCommand, layer } = await import("./commands/agent-result.ts");
+    return runCommand("agent-result", agentResultCommand(argv), layer);
+  },
+  issue: async (argv) => {
+    const { issue, layer } = await import("./commands/issue.ts");
+    return runCommand("issue", issue(argv), layer);
+  },
+  "fix-ci": async (argv) => {
+    const { fixCi, layer } = await import("./commands/fix-ci.ts");
+    return runCommand("fix-ci", fixCi(argv), layer);
+  },
+  "open-pr": async (argv) => {
+    const { openPr, layer } = await import("./commands/open-pr.ts");
+    return runCommand("open-pr", openPr(argv), layer);
+  },
+  schedule: async (argv) => {
+    const { schedule, layer } = await import("./commands/schedule.ts");
+    return runCommand("schedule", schedule(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof CORE_COMMANDS;
