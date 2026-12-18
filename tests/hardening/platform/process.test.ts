@@ -7,6 +7,7 @@ import {
   processCommandLine, resolveExecutable, runCommand, spawnDetached, spawnOrphan,
 } from "../../../plugins/opencode/src/lib/process.ts";
 import { availableRuntimes, eventually, FIXTURES, IS_WINDOWS, NO_COVERAGE, parseObject, runScript, SRC_ROOT, startScript, trickyDir } from "./helpers.ts";
+import { childExit } from "../../helpers.mjs";
 
 const PRINT_CODE_POINTS = "process.stdout.write(JSON.stringify(process.argv.slice(2).map((a) => [...a].map((c) => c.codePointAt(0)))))";
 const codePoints = (text: string): Array<number | undefined> => [...text].map((c) => c.codePointAt(0));
@@ -318,7 +319,7 @@ describe("spawnDetached", () => {
     const logFile = path.join(dir, "log ü.txt");
     fs.writeFileSync(logFile, "before\n");
     const child = spawnDetached(process.execPath, ["-e", "console.log('日本'); console.error('err')"], { logFile, cwd: dir });
-    await new Promise((resolve) => child.once("exit", resolve));
+    await childExit(child);
     const text = fs.readFileSync(logFile, "utf8");
     assert.match(text, /^before\n/);
     assert.match(text, /日本/);
@@ -328,7 +329,7 @@ describe("spawnDetached", () => {
   it("spawns with no log file, ignoring output", async () => {
     const child = spawnDetached(process.execPath, ["-e", "console.log('x')"]);
     assert.ok(child.pid);
-    await new Promise((resolve) => child.once("exit", resolve));
+    await childExit(child);
   });
 
   it("closes the log file when the spawn fails", async (t) => {

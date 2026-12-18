@@ -11,6 +11,7 @@ import {
 import { ProcessLive, Process } from "../../../plugins/opencode/src/core/services/Process.ts";
 import { CommandFailedError } from "../../../plugins/opencode/src/core/errors.ts";
 import { tempDir, withEnv } from "./harness.ts";
+import { childExit } from "../../helpers.mjs";
 
 const NODE = process.execPath;
 const SLEEP_MS = 30_000;
@@ -186,7 +187,7 @@ test("killProcessTree swallows a missing process group and an already dead proce
   const child = spawnDetached(NODE, ["-e", ""]);
   const pid = child.pid;
   assert.ok(pid);
-  await new Promise((resolve) => child.once("exit", resolve));
+  await childExit(child);
   assert.doesNotThrow(() => killProcessTree(pid));
   assert.doesNotThrow(() => killProcessTree(pid, "SIGKILL"));
   const plain = spawn(NODE, sleeper, { stdio: "ignore" });

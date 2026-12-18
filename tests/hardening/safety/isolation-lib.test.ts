@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { makeRepo, write } from "./repo-fixture.ts";
+import { makeRepo, useTempData, write } from "./repo-fixture.ts";
+import { createNonRepoDir } from "../../helpers.mjs";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import {
   captureIsolation, hasPendingWorktree, isolationFiles, isolationPatchPath, isolationState, isolationTree, jobWorktree, recordJobEnd,
@@ -61,10 +62,8 @@ describe("taskIsolation", () => {
   });
 
   it("rejects --isolate outside a git repository", async (t) => {
-    const { repo } = await makeRepo(t);
-    const outside = path.join(path.parse(repo).root, "hard-safety-not-a-repo");
-    fs.mkdirSync(outside, { recursive: true });
-    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    useTempData(t);
+    const outside = createNonRepoDir(t, "hard-safety-not-a-repo");
     await assert.rejects(taskIsolation(outside, { mode: "worktree" }), (error: unknown) =>
       error instanceof CompanionError && error.exitCode === EXIT.USAGE && /needs a git repository/.test(error.message));
   });

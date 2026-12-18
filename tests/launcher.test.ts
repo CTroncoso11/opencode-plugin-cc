@@ -32,6 +32,12 @@ describe("run.sh launcher", { skip: !SH && "sh is not on PATH" }, () => {
     fs.mkdirSync(fakeBin);
     const hasBun = (entry: string) => ["bun", "bun.exe", "bun.cmd"].some((name) => fs.existsSync(path.join(entry, name)));
     pathWithoutBun = (process.env["PATH"] ?? "").split(path.delimiter).filter((entry) => entry && !hasBun(entry)).join(path.delimiter);
+    if (!resolveExecutable("node", { env: { PATH: pathWithoutBun } })) {
+      const nodeOnly = path.join(dir, "node-bin");
+      fs.mkdirSync(nodeOnly);
+      fs.symlinkSync(process.execPath, path.join(nodeOnly, "node"));
+      pathWithoutBun = `${nodeOnly}${path.delimiter}${pathWithoutBun}`;
+    }
   });
   after(() => cleanupTmpDir(dir));
 

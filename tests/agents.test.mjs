@@ -37,12 +37,12 @@ function readAgent(name) {
   return { fields, body: match[2] };
 }
 
-/** The fenced block of `lang` that follows `heading` in the forwarding skill. */
+/** The fenced block of `lang` that follows `heading` in the forwarding skill, with LF line ends as the Bash tool gets it. */
 function skillBlock(heading, lang) {
-  const text = fs.readFileSync(FORWARDING, "utf8");
+  const text = fs.readFileSync(FORWARDING, "utf8").replaceAll("\r\n", "\n");
   const start = text.indexOf(heading);
   assert.ok(start >= 0, `skill has "${heading}"`);
-  const block = text.slice(start).match(new RegExp("```" + lang + "\\r?\\n([\\s\\S]*?)```"));
+  const block = text.slice(start).match(new RegExp("```" + lang + "\\n([\\s\\S]*?)```"));
   assert.ok(block, `skill has a ${lang} block after "${heading}"`);
   return block[1].replaceAll("${CLAUDE_PLUGIN_ROOT}", PLUGIN.replace(/\\/g, "/"));
 }
@@ -106,6 +106,7 @@ describe("forwarding skill commands", { skip: !SH && "sh is not on PATH" }, () =
       OPENCODE_PROMPT_TIMEOUT_MS: "5000",
       OPENCODE_PLUGIN_MODEL: "",
       TMPDIR: tmp,
+      NODE_COMPILE_CACHE: path.join(data, "compile-cache"),
     };
     const task = [
       `Quotes "double" and 'single', $HOME, \`backticks\`, $(not run)`,

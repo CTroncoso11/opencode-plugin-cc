@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { makeRepo, read, write } from "./repo-fixture.ts";
+import { createNonRepoDir } from "../../helpers.mjs";
 import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
 import {
   applyJobWorktree, applyPatch, createJobWorktree, deleteRefs, diffJobWorktree, discardJobWorktree, ignoredFiles, jobWorktreePath,
@@ -314,9 +315,7 @@ describe("snapshot pins", () => {
 
   it("returns nothing outside a repository, and deleteRefs ignores an empty list", async (t) => {
     const { repo } = await makeRepo(t);
-    const outside = path.join(path.parse(repo).root, "definitely-not-a-repo-xyz");
-    fs.mkdirSync(outside, { recursive: true });
-    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const outside = createNonRepoDir(t, "definitely-not-a-repo");
     assert.equal((await pinnedRefs(outside, "refs/opencode/x")).size, 0);
     await deleteRefs(repo, []);
   });
@@ -414,8 +413,9 @@ describe("unusual changes in a job worktree", () => {
     assert.deepEqual(diff.files, ["run.sh"]);
     assert.match(diff.patch, /new mode 100755/);
     assert.equal((await applyPatch(repo, diff)).applied, true);
-    assert.match(await git("ls-files", "--stage", "run.sh"), /^100755/);
+    assert.match(await git("diff", "--summary", "run.sh"), /mode change 100644 => 100755 run\.sh/);
     assert.equal((await applyPatch(repo, diff, { reverse: true })).applied, true);
+    assert.equal(await git("diff", "--summary", "run.sh"), "");
   });
 
   it("shows a rename as a delete and an add, and applies and reverses both", async (t) => {

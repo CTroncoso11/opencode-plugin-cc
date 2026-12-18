@@ -5,7 +5,7 @@ import path from "node:path";
 import {
   runCommand, resolveExecutable, buildSpawnCommand, escapeCmdArgument, spawnDetached, isProcessAlive, treeWithout,
 } from "../plugins/opencode/src/lib/process.ts";
-import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { childExit, createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 
 const IS_WINDOWS = process.platform === "win32";
 const TRICKY_ARGS = [
@@ -47,7 +47,7 @@ describe("process", () => {
     after(() => cleanupTmpDir(dir));
     const logFile = path.join(dir, "out.log");
     const child = spawnDetached(process.execPath, ["-e", PRINT_ARGV, ...TRICKY_ARGS], { logFile });
-    await new Promise((resolve) => child.on("exit", resolve));
+    await childExit(child);
     assert.deepEqual(JSON.parse(fs.readFileSync(logFile, "utf8")), TRICKY_ARGS);
     assert.equal(isProcessAlive(child.pid), false);
     assert.equal(isProcessAlive(process.pid), true);

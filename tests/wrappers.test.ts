@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { describe, it } from "node:test";
 import { Effect, Fiber, Layer } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
-import { createGitRepo } from "./helpers.mjs";
+import { createGitRepo, createNonRepoDir } from "./helpers.mjs";
 import { makeRepo } from "./hardening/safety/repo-fixture.ts";
 import { jsonField, usageError } from "./support.ts";
 import { cli, serveV2 } from "./v2-fixture.mjs";
@@ -116,16 +116,13 @@ describe("workspace of a command that starts a job", () => {
   });
 
   it("is an error outside git without --cwd", async (t) => {
-    const { repo } = await makeRepo(t);
-    const outside = fs.mkdtempSync(path.join(path.parse(repo).root, "wrappers-no-repo-"));
-    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const outside = createNonRepoDir(t, "wrappers-no-repo");
     await assert.rejects(inFolder(outside, () => resolveJobWorkspace()), usageError(/No --cwd was given and .* is not inside a git repository/));
   });
 
   it("uses --cwd as given, also outside git", async (t) => {
     const { repo } = await makeRepo(t);
-    const outside = fs.mkdtempSync(path.join(path.parse(repo).root, "wrappers-folder-"));
-    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const outside = createNonRepoDir(t, "wrappers-folder");
     assert.equal(await resolveJobWorkspace(outside), path.resolve(outside));
     assert.equal(fs.realpathSync(await resolveJobWorkspace(path.join(repo, "."))), repo);
   });
@@ -243,8 +240,7 @@ describe("wrapper flags through the CLI", () => {
   it("task --approve does not need a git repository or --cwd", async (t) => {
     const { baseUrl } = await serveV2(t);
     const run = cli(t, baseUrl);
-    const outside = fs.mkdtempSync(path.join(path.parse(await createGitRepo(t)).root, "wrappers-approve-"));
-    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const outside = createNonRepoDir(t, "wrappers-approve");
     const result = await run.exec({ cwd: outside }, "task", "--approve", "--resume-job", "task-missing");
     assert.doesNotMatch(result.stderr, /No --cwd was given/);
     assert.match(result.stderr, /task-missing/);

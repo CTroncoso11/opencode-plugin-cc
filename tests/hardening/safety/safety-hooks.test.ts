@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import { makeRepo, write } from "./repo-fixture.ts";
+import { createNonRepoDir } from "../../helpers.mjs";
 import { commandSchema, type ParsedOptions } from "../../../plugins/opencode/src/lib/args.ts";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import { createJobContext, listJobHooks, type JobContext } from "../../../plugins/opencode/src/lib/job-hooks.ts";
@@ -213,8 +214,7 @@ describe("onBeforePrompt", () => {
     await hook.before(ctx);
     assert.equal((await git("for-each-ref", "refs/opencode/")).includes("forgotten"), false);
 
-    const outside = fs.mkdtempSync(path.join(path.parse(repo).root, "hard-safety-nogit-"));
-    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const outside = createNonRepoDir(t, "hard-safety-nogit");
     const second = contextFor(outside, { id: "j9" }, fakeServer(), { flags: { "allow-protected": true } });
     await assert.doesNotReject(async () => hook.before(second.ctx));
   });
