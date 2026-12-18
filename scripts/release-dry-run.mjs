@@ -46,7 +46,7 @@ console.log(JSON.stringify({ jobs: jobs.length, missing, args: process.argv.slic
 /** How a plugin MCP server must start: through the launcher, so it runs dist/ with the runtime run.sh picks. */
 const MCP_LAUNCHER = "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh";
 /** The tools the plugin's MCP server lists. */
-const MCP_TOOLS = ["task", "wait", "status", "result", "cancel", "changes", "review", "cost"];
+const MCP_TOOLS = ["task", "wait", "status", "result", "cancel", "apply", "discard", "review", "cost"];
 const OUT_MARKER = ".opencode-release-dry-run";
 const BUILTINS = new Set(builtinModules);
 
