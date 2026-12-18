@@ -25,7 +25,13 @@ function formatBytes(bytes: number): string {
 
 const describe = (report: PruneReport): string => {
   const verb = report.dryRun ? "Would remove" : "Removed";
-  return `${verb} ${report.removedJobs.length} job(s) and ${report.removedFiles} file(s) (${formatBytes(report.freedBytes)}) in ${report.workspace}; ${report.keptJobs} job(s) kept.`;
+  const resources = [
+    ...(report.auditRemoved ? [`${report.auditRemoved} audit line(s)`] : []),
+    ...(report.orphanWorktrees?.length ? [`${report.orphanWorktrees.length} orphan worktree(s)`] : []),
+    ...(report.staleLocks ? [`${report.staleLocks} stale lock(s)`] : []),
+  ];
+  const extra = resources.length > 0 ? ` Also ${report.dryRun ? "would remove" : "removed"} ${resources.join(", ")}.` : "";
+  return `${verb} ${report.removedJobs.length} job(s) and ${report.removedFiles} file(s) (${formatBytes(report.freedBytes)}) in ${report.workspace}; ${report.keptJobs} job(s) kept.${extra}`;
 };
 
 /** Prune one workspace with its configured retention and the overrides. */

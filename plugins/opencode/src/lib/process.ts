@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { errorCode } from "./errors.ts";
 import { entryArgs } from "./plugin-paths.ts";
+import { windowsCommandLine, windowsProcessRows, type ProcessRow } from "./win-processes.ts";
 
 const IS_WINDOWS = process.platform === "win32";
 const NATIVE_EXTENSIONS: ReadonlyArray<string> = [".exe", ".com"];
@@ -284,9 +285,8 @@ export function processCommandLine(pid: number): string | null {
       return null;
     }
   }
-  const query = IS_WINDOWS
-    ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`], { encoding: "utf8", windowsHide: true, timeout: 15_000 })
-    : spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 5_000 });
+  if (IS_WINDOWS) return windowsCommandLine(pid);
+  const query = spawnSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8", timeout: 5_000 });
   return query.status === 0 ? query.stdout.trim() || null : null;
 }
 
@@ -321,12 +321,7 @@ export function killProcessTree(pid: number | null | undefined, signal: NodeJS.S
   }
 }
 
-/** One row of the Windows process table: `created` orders a child after its parent, so a reused parent pid is not followed. */
-export interface ProcessRow {
-  readonly pid: number;
-  readonly parent: number;
-  readonly created: number;
-}
+export type { ProcessRow };
 
 /**
  * `pid` and the processes it started, without `keep` and what `keep`
@@ -364,17 +359,6 @@ function openCodeServicePid(): number | null {
   } catch {
     return null;
   }
-}
-
-const PROCESS_TABLE = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)\" }";
-
-function windowsProcessRows(): ProcessRow[] {
-  const query = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", PROCESS_TABLE], { encoding: "utf8", windowsHide: true, timeout: 15_000 });
-  if (query.status !== 0) return [];
-  return query.stdout.split(/\r?\n/).flatMap((line) => {
-    const [pid, parent, created] = line.trim().split(/\s+/).map(Number);
-    return pid && parent !== undefined && Number.isFinite(parent) && created !== undefined && Number.isFinite(created) ? [{ pid, parent, created }] : [];
-  });
 }
 
 /**

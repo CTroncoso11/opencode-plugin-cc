@@ -482,3 +482,6 @@ promise-based modules (`isolation`, `parallel`) and several commands through
 | `src/api.ts` | The code mode API is promise-based for scripts. |
 | `priceWith` in `src/core/services/Pricing.ts` | Its callers (`sessionUsage` in `src/lib/cost.ts`) are promise-based; it runs the `Pricing` program and loads it with a dynamic `import()`. |
 | `src/lib/step-hooks.ts`, `src/lib/tokens.ts`, `src/lib/capabilities.ts`, `src/lib/job-labels.ts` | Packs in `src/lib/job-hooks/` and the hooks use them; they must not load the Effect chunk (cold start). |
+| `src/lib/warm-client.ts` | The warm status line client runs before the core loads; loading Effect would cost what the warm path saves. |
+| `src/lib/worktree-pool.ts` | `createJobWorktree` (promise-based, shared by `src/lib/isolation.ts` and the `Worktree` service) takes pooled slots; the `WorktreePool` service wraps it for `pool`. |
+| `src/lib/win-processes.ts`, `src/lib/log-rotation.ts` | Called by `src/lib/process.ts` and the job log writers, which the hooks and workers load without Effect. |

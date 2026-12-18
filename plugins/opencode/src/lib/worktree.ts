@@ -12,6 +12,7 @@ import { resolveRev } from "./git-state.ts";
 import { connect } from "./opencode-server.ts";
 import { runCommand, type RunOptions } from "./process.ts";
 import { stateRoot } from "./state.ts";
+import { claimPooledWorktree, unlinkSharedModules } from "./worktree-pool.ts";
 
 export type { WorktreeInfo as JobWorktree };
 
@@ -37,6 +38,7 @@ export async function createJobWorktree(repo: string, jobId: string, base = "HEA
   if (!commit) throw new Error(`Cannot create a worktree: "${base}" is not a commit in ${repo}.`);
   const worktreePath = jobWorktreePath(repo, jobId);
   const branch = `opencode/${jobId}`;
+  if (await claimPooledWorktree(repo, worktreePath, branch, commit)) return { path: worktreePath, branch, base: commit };
   fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
   await git(repo, ["worktree", "add", "--quiet", "-b", branch, worktreePath, commit]);
   return { path: worktreePath, branch, base: commit };
@@ -173,6 +175,7 @@ async function releaseDirectory(repo: string, directory: string): Promise<void> 
  */
 export async function discardJobWorktree(repo: string, worktree: WorktreeInfo): Promise<DiscardResult> {
   if (fs.existsSync(worktree.path)) await releaseDirectory(repo, worktree.path);
+  unlinkSharedModules(worktree.path);
   await runCommand("git", ["worktree", "remove", "--force", worktree.path], { cwd: repo });
   let leftover: string | null = null;
   try {
