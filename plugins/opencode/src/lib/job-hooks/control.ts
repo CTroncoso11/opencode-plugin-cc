@@ -130,8 +130,16 @@ async function onCheckpoint(ctx: JobContext, run: Run, step: number, at: number)
 }
 
 async function recordStep(ctx: JobContext, run: Run, ended: TimelineStep): Promise<void> {
-  const snapshot = run.writes ? await snapshotWorktree(ctx.directory).catch(() => null) : null;
-  if (snapshot) await pinSnapshots(ctx.workspace, ctx.job.id, { [`step-${ended.step}`]: snapshot }).catch(() => undefined);
+  const snapshot = run.writes
+    ? await snapshotWorktree(ctx.directory).catch((error) => {
+      ctx.log(`[history] No snapshot of step ${ended.step}: ${messageOf(error)}`);
+      return null;
+    })
+    : null;
+  if (snapshot) {
+    await pinSnapshots(ctx.workspace, ctx.job.id, { [`step-${ended.step}`]: snapshot })
+      .catch((error) => ctx.log(`[history] Snapshot of step ${ended.step} is not pinned and may be pruned: ${messageOf(error)}`));
+  }
   run.timeline.push({ ...ended, snapshot });
   save(ctx, { timeline: run.timeline });
 }
@@ -165,9 +173,9 @@ registerStepHook({
     }
     const run = runs.get(ctx.job.id);
     if (!run) return;
-    await gateEvent(ctx, run, event);
+    await gateEvent(ctx, run, event).catch((error) => ctx.log(`[pause] ${messageOf(error)}`));
     if (event._tag === "RunEnded") {
-      await lift(ctx, run, event.at, event.ok);
+      await lift(ctx, run, event.at, event.ok).catch((error) => ctx.log(`[pause] ${messageOf(error)}`));
       endRun(ctx, run, event.durationMs, event.at);
       runs.delete(ctx.job.id);
       return;
@@ -176,8 +184,8 @@ registerStepHook({
     run.state = seen.state;
     if (seen.ended) await recordStep(ctx, run, seen.ended);
     if (seen.files) recordFiles(ctx, run, seen.files);
-    if (seen.stall) await onStall(ctx, run, seen.stall, event.at);
-    if (seen.checkpoint !== null) await onCheckpoint(ctx, run, seen.checkpoint, event.at);
+    if (seen.stall) await onStall(ctx, run, seen.stall, event.at).catch((error) => ctx.log(`[stall] ${messageOf(error)}`));
+    if (seen.checkpoint !== null) await onCheckpoint(ctx, run, seen.checkpoint, event.at).catch((error) => ctx.log(`[checkpoint] ${messageOf(error)}`));
   },
 });
 

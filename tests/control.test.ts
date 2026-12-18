@@ -151,6 +151,25 @@ test("the timeline keeps each step's snapshot, tools and files; history shows th
   assert.equal(parsed.steps.length, 2);
 });
 
+test("a rollback that would overwrite later edits changes nothing and fails", async (t) => {
+  const { ctx, repo } = await setup(t, { git: true });
+  await send(ctx, [StepEvent.RunStarted({ ...base(ctx), at: 1000 })]);
+  fs.writeFileSync(path.join(repo, "a.txt"), "one\n");
+  await send(ctx, [...stepEvents(ctx, 1, 1000), StepEvent.FilesChanged({ ...base(ctx), step: 1, at: 2000, files: ["a.txt"] })]);
+  fs.writeFileSync(path.join(repo, "a.txt"), "two\n");
+  await send(ctx, [
+    ...stepEvents(ctx, 2, 3000, "stop"), StepEvent.FilesChanged({ ...base(ctx), step: 2, at: 4000, files: ["a.txt"] }),
+    StepEvent.RunEnded({ ...base(ctx), at: 4100, ok: true, durationMs: 3100 }),
+  ]);
+  lib.upsertJob(repo, { id: ctx.job.id, status: "completed", completedAt: new Date().toISOString() });
+  fs.writeFileSync(path.join(repo, "a.txt"), "edited later\n");
+  const result = await captured(lib.history([ctx.job.id, "--rollback", "1", "--cwd", repo]).pipe(Effect.provide(lib.layer)));
+  assert.equal(result.value, 1);
+  assert.match(result.out, /Nothing was rolled back/);
+  assert.equal(fs.readFileSync(path.join(repo, "a.txt"), "utf8"), "edited later\n");
+  assert.equal(controlOf(stored(ctx)).rolledBackTo, undefined);
+});
+
 test("history needs a job and says when a job has no timeline", async (t) => {
   const { ctx, repo } = await setup(t);
   const missing = await Effect.runPromiseExit(lib.history(["--cwd", repo]).pipe(Effect.provide(lib.layer)));

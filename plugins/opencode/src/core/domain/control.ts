@@ -198,6 +198,11 @@ export function snapshotBefore(timeline: ReadonlyArray<TimelineStep>, step: numb
   return timeline.findLast((entry) => entry.step < step && entry.snapshot !== null)?.snapshot ?? first;
 }
 
+/** The working tree after step `step`; step 0 is the state before the run. */
+export function snapshotAfter(timeline: ReadonlyArray<TimelineStep>, step: number, first: string | null): string | null {
+  return step === 0 ? first : timeline.find((entry) => entry.step === step)?.snapshot ?? null;
+}
+
 /** The files the steps after one of `a` and `b` and up to the other changed. */
 export function filesBetween(timeline: ReadonlyArray<TimelineStep>, a: number, b: number): string[] {
   const [low, high] = a < b ? [a, b] : [b, a];

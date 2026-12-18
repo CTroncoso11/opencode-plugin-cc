@@ -7,7 +7,7 @@ import { EXIT } from "../../lib/errors.ts";
 import { formatDuration } from "../../lib/jobs.ts";
 import { stringField } from "../../lib/json.ts";
 import { commandInput } from "../cli.ts";
-import { controlOf, filesBetween, snapshotBefore, type TimelineStep } from "../domain/control.ts";
+import { controlOf, filesBetween, snapshotAfter, snapshotBefore, type TimelineStep } from "../domain/control.ts";
 import { HistoryOptions } from "../domain/flags.ts";
 import type { JobRecord } from "../domain/job.ts";
 import type { SnapshotPatch } from "../domain/worktree.ts";
@@ -62,8 +62,7 @@ const rollback = (ref: string, cwdWorkspace: string, raw: string, dryRun: boolea
     if (!last) return yield* usage(`Job ${job.id} has no step timeline; only a task run with this plugin version records one.`);
     const step = yield* parseStep(raw, last.step);
     const control = controlOf(job);
-    const snapshotAt = (at: number): string | null =>
-      at === 0 ? job.worktreeBefore ?? null : timeline.find((entry) => entry.step === at)?.snapshot ?? null;
+    const snapshotAt = (at: number): string | null => snapshotAfter(timeline, at, job.worktreeBefore ?? null);
     const fromStep = control.rolledBackTo ?? last.step;
     const target = snapshotAt(step);
     const current = control.rolledBackTo === undefined
