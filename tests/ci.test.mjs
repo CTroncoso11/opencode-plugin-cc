@@ -128,5 +128,6 @@ test("the CI workflow runs weekly and on PRs with a pinned and a latest client o
   assert.match(workflow, /continue-on-error: \$\{\{ matrix\.client == 'latest' && \(github\.event_name == 'push' \|\| github\.event_name == 'pull_request'\) \}\}/);
   assert.match(workflow, /npm install --no-save [^\n]*--workspace plugins\/opencode "@opencode\/client@\$version"/);
   assert.match(workflow, /node \.github\/scripts\/opencode-client\.mjs check --channel \$\{\{ matrix\.client \}\}/);
-  assert.match(workflow, /- run: npm test/);
+  assert.match(workflow, /- run: set -o pipefail; npm test 2>&1 \| tee test.log/);
+  assert.match(workflow, /run: node scripts\/test-annotations.mjs test.log/);
 });
