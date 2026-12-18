@@ -326,10 +326,12 @@ describe("setup and doctor", () => {
     assert.match(bundledClientVersion() ?? "", /^\d+\.\d+\.\d+/);
     assert.deepEqual(parseVersion("v2.6.3"), [2, 6, 3]);
     assert.equal(versionWarning("2.6.9", "2.6.3"), null);
-    assert.equal(versionWarning("2.5.0", "2.6.3"), null);
+    assert.match(versionWarning("2.5.0", "2.6.3") ?? "", /older than the bundled @opencode\/client 2\.6\.3\. .*update OpenCode: opencode upgrade/);
+    assert.match(versionWarning("1.9.0", "2.6.3") ?? "", /older than/);
     assert.match(versionWarning("2.7.0", "2.6.3") ?? "", /newer than the bundled @opencode\/client 2\.6\.3/);
     assert.match(versionWarning("3.0.0", "2.6.3") ?? "", /newer major release .* cannot use it\. .*OpenCode 2\.x server/);
-    assert.equal(versionWarning("3.0.0", "3.1.0"), null);
+    assert.match(versionWarning("3.0.0", "3.1.0") ?? "", /older than/);
+    assert.equal(versionWarning("3.1.0", "3.1.4"), null);
     assert.equal(versionWarning(null, "2.6.3"), null);
   });
 

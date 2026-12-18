@@ -13,7 +13,8 @@ import { getClaudeSessionId } from "./claude-session.ts";
 import { messageOf } from "./errors.ts";
 import { appendLine, ensureDir, writeJson } from "./fs.ts";
 import { findJob, type StoredJob } from "./job-control.ts";
-import type { JsonRecord } from "./json.ts";
+import { jobLabels } from "./job-labels.ts";
+import { isRecord, type JsonRecord } from "./json.ts";
 import { formatModel, type CompanionClient, type SessionMessage } from "./opencode-server.ts";
 import {
   generateJobId, jobDataPath, jobLogPath, JOB_FIELD_DEFAULTS, updateState, upsertJob, upsertJobWhen, type JobData, type StateData,
@@ -50,6 +51,7 @@ export async function announceFinished(workspace: string, jobId: string): Promis
 
 /** Create a new job record. */
 export function createJobRecord(workspace: string, type: string, meta: JsonRecord = {}): JobData {
+  const request = meta["request"];
   const job: JobData = {
     id: generateJobId(type),
     type,
@@ -57,6 +59,7 @@ export function createJobRecord(workspace: string, type: string, meta: JsonRecor
     sessionId: getClaudeSessionId(),
     workspace,
     ...structuredClone(JOB_FIELD_DEFAULTS),
+    ...jobLabels(isRecord(request) ? request["flags"] : undefined),
     ...meta,
   };
   upsertJob(workspace, job);
@@ -211,7 +214,7 @@ export async function recordOutcome(workspace: string, jobId: string, outcome: R
   const window = Array.isArray(messages) ? { messages } : {};
   const filesChanged: unknown = await jobChanges({ directory, before: before ?? null, client, sessionId, sinceMs, ...window }).catch(() => null);
   const agent = responseField(response, "agent");
-  const usage: unknown = await sessionUsage(client, sessionId, sinceMs, model, Array.isArray(messages) ? messages : null);
+  const usage: unknown = await sessionUsage(client, sessionId, sinceMs, model, Array.isArray(messages) ? messages : null, directory);
   const resolvedAgent = typeof agent === "string" ? agent : request.agentName ?? null;
   const known = (value: unknown): boolean => value !== null && value !== undefined;
   upsertJob(workspace, {

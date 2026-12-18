@@ -222,12 +222,16 @@ describe("version check", () => {
   for (const [server, client] of [
     ["2.6.3", "2.6.3"],
     ["2.6.9", "2.6.3"],
-    ["2.5.9", "2.6.3"],
-    ["1.9.0", "2.6.3"],
     ["2.6.0", "2.6.3"],
   ] as const) {
     it(`does not warn for server ${server} with client ${client}`, () => {
       assert.equal(versionWarning(server, client), null);
+    });
+  }
+
+  for (const server of ["2.5.9", "1.9.0"]) {
+    it(`warns that server ${server} is older than client 2.6.3 and names the update command`, () => {
+      assert.match(versionWarning(server, "2.6.3") ?? "", new RegExp(`OpenCode server ${server.replaceAll(".", "\\.")} is older than .*update OpenCode: opencode upgrade`));
     });
   }
 

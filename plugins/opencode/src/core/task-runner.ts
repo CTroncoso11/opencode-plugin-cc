@@ -26,6 +26,7 @@ import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
 import { Git, GitLive } from "./services/Git.ts";
 import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
+import { withStepEvents } from "./step-events.ts";
 import { nowIso } from "./time.ts";
 
 const INTERRUPTED = "The task run was interrupted.";
@@ -172,7 +173,7 @@ const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.D
       onProgress: watched ? (snapshot) => runJobHooks("onProgress", ctx, snapshot) : undefined,
     });
     const budgeted = withBudgetWatch(yield* watchInput(ctx, client, sinceMs), prompt);
-    return yield* budgeted.pipe(Effect.raceFirst(Deferred.await(aborted)));
+    return yield* withStepEvents(ctx, client, budgeted.pipe(Effect.raceFirst(Deferred.await(aborted))));
   }).pipe(Effect.mapError(classify));
 
 /** The body of a task job: connect, snapshot, session, hooks, prompt, outcome. */

@@ -91,6 +91,8 @@ export const JobFieldsSchema = {
   status: Text,
   phase: Text,
   title: Text,
+  name: Text,
+  tags: Schema.optional(Schema.Array(Schema.String)),
   agent: Text,
   model: Text,
   workspace: Text,

@@ -6,7 +6,7 @@ import { Clock, Effect, Exit, Layer } from "effect";
 import type * as Api from "../api.ts";
 import { readJobReport, reportExitCode, requireJob } from "../lib/cli.ts";
 import { EXIT } from "../lib/errors.ts";
-import { parseLimit, parseStatusFilter } from "../lib/job-filters.ts";
+import { parseJobFilters, parseLimit } from "../lib/job-filters.ts";
 import { enrichJob, findJob, type StoredJob } from "../lib/job-control.ts";
 import { isActiveJob, jobReferenceMiss } from "../lib/jobs.ts";
 import { liveEntries } from "../lib/parallel.ts";
@@ -53,6 +53,7 @@ const KIND_BY_TAG = {
   WorktreeConflictError: "conflict",
   VerifyFailedError: "verify",
   PermissionNeededError: "permission",
+  CapabilityMissingError: "capability",
   Interrupted: "interrupted",
   Defect: "internal",
 } as const satisfies Record<ReturnType<typeof failureInfo>["tag"], Api.ErrorKind>;
@@ -95,14 +96,17 @@ const CHILD_TASK_FLAGS = {
   allowSecrets: "allow-secrets", unattended: "unattended", noQuestions: "no-questions", notify: "notify",
 } as const satisfies Record<keyof ChildTaskFlags, string>;
 
+const LABEL_FLAGS = { name: "name", tags: "tag" } as const;
+
 const TASK_FLAGS = {
-  ...CHILD_TASK_FLAGS, title: "title", isolate: "isolate", resumeJob: "resume-job", resumeLast: "resume-last", fresh: "fresh",
+  ...CHILD_TASK_FLAGS, title: "title", isolate: "isolate", resumeJob: "resume-job", resumeLast: "resume-last", fresh: "fresh", ...LABEL_FLAGS,
 } as const satisfies Record<keyof Omit<Api.TaskOptions, keyof Api.CallOptions>, string>;
 
 const PARENT_FLAGS = { ...CHILD_TASK_FLAGS, base: "base", setup: "setup", title: "title" } as const;
 
 const REVIEW_FLAGS = {
   scope: "scope", base: "base", focus: "focus", adversarial: "adversarial", model: "model", noCache: "no-cache", title: "title", notify: "notify",
+  ...LABEL_FLAGS,
 } as const satisfies Record<keyof Omit<Api.ReviewOptions, keyof Api.CallOptions | "full" | "onJob">, string>;
 
 /** --escalate alone, or --escalate=<profiles> with the list joined by commas. */
@@ -156,6 +160,8 @@ function summaryOf(view: JobView, stored: StoredJob | null): Api.JobSummary {
     id: view.id,
     type: view.type,
     title: view.title,
+    name: view.name,
+    tags: view.tags,
     status: view.status,
     phase: view.phase,
     done: !isActiveJob(view),
@@ -267,7 +273,7 @@ export const listJobs = (options: Api.ListOptions): Promise<Outcome<ReadonlyArra
   call(Effect.gen(function* () {
     const workspace = yield* workspaceOf(options);
     const { filters, limit } = yield* legacy(() => ({
-      filters: { status: parseStatusFilter(options.status), title: options.title },
+      filters: parseJobFilters({ status: options.status, title: options.title, name: options.name, tag: options.tags }),
       limit: parseLimit(options.limit === undefined ? undefined : String(options.limit)),
     }));
     const { snapshot } = yield* listedJobs({ workspace, all: options.all === true, filters, limit });

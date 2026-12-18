@@ -1,6 +1,6 @@
 import { Clock, Console, Effect, Layer, Option } from "effect";
 import { EXIT } from "../../lib/errors.ts";
-import { filterJobs, parseLimit, parseStatusFilter, type JobFilters } from "../../lib/job-filters.ts";
+import { filterJobs, isFiltering, parseJobFilters, parseLimit, type JobFilters } from "../../lib/job-filters.ts";
 import { hasRunningBackgroundJobs, mergeBackgroundJobs } from "../../lib/progress-text.ts";
 import { renderStatus } from "../../lib/render.ts";
 import { commandInput } from "../cli.ts";
@@ -209,7 +209,7 @@ const workspaceJobs = (request: ListRequest, json: boolean) =>
     const { workspace, all, filters } = request;
     const { owners, snapshot } = yield* listJobs(request);
     if (!json) {
-      const filtering = filters.status || filters.title;
+      const filtering = isFiltering(filters);
       yield* Console.log(renderStatus(snapshot, {
         showWorkspace: owners.length > 1,
         emptyMessage: filtering ? "No OpenCode jobs match the filters." : all ? "No OpenCode jobs found." : undefined,
@@ -227,7 +227,7 @@ export const status = (argv: ReadonlyArray<string>) =>
     const [ref] = positional;
     if (ref) return yield* singleJob(ref, workspace, json);
     const { filters, limit } = yield* Effect.try({
-      try: () => ({ filters: { status: parseStatusFilter(options.status), title: options.title }, limit: parseLimit(options.limit) }),
+      try: () => ({ filters: parseJobFilters(options), limit: parseLimit(options.limit) }),
       catch: fromLegacy,
     });
     return yield* workspaceJobs({ workspace, all: options.all === true, filters, limit }, json);

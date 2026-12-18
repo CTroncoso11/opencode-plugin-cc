@@ -6,7 +6,7 @@ import { Schema } from "effect";
 export const ModelCost = Schema.Struct({
   input: Schema.optional(Schema.Number),
   output: Schema.optional(Schema.Number),
-  cache: Schema.optional(Schema.Struct({ read: Schema.optional(Schema.Number) })),
+  cache: Schema.optional(Schema.Struct({ read: Schema.optional(Schema.Number), write: Schema.optional(Schema.Number) })),
   tier: Schema.optional(Schema.Unknown),
 });
 export type ModelCost = typeof ModelCost.Type;
@@ -15,6 +15,7 @@ export type ModelCost = typeof ModelCost.Type;
 export const ModelEntryFields = {
   id: Schema.String,
   providerID: Schema.String,
+  modelID: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
   enabled: Schema.optional(Schema.Boolean),
   type: Schema.optional(Schema.String),

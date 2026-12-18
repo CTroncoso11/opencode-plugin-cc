@@ -8,6 +8,7 @@ import { field, jsonField } from "./support.ts";
 import type { cli as Cli, serveV2 as ServeV2, V2Options } from "./v2-fixture.mjs";
 import type { StatsQuery } from "../plugins/opencode/src/core/spend.ts";
 import { decodeJobs } from "../plugins/opencode/src/core/domain/job.ts";
+import * as pricing from "../plugins/opencode/src/core/domain/pricing.ts";
 import type { ReportJob } from "../plugins/opencode/src/core/domain/report.ts";
 import type { Usage } from "../plugins/opencode/src/core/domain/usage.ts";
 
@@ -177,12 +178,11 @@ describe("cost helpers", () => {
     assert.equal(lib.formatUSD(0.05), "$0.05");
     assert.equal(lib.formatUSD(2.5), "$2.50");
     const models = [{ providerID: "p", id: "m", cost: [{ tier: { type: "context", size: 200000 }, input: 9, output: 9, cache: { read: 9, write: 0 } }, { input: 1, output: 2, cache: { read: 0.1, write: 0 } }] }];
-    const price = lib.modelPrice(models, "p/m#high");
+    const table = pricing.buildPriceTable(pricing.pricesFromModels(models), [], 0, false);
+    const price = pricing.lookupPrice(table, "p/m#high");
     assert.equal(price?.input, 1);
-    assert.equal(lib.modelPrice(models, "p/other"), null);
-    const usage = { tokens: { cacheRead: 1_000_000 } };
-    assert.ok(Math.abs((lib.cacheSavingsUSD(usage, price) ?? 0) - 0.9) < 1e-9);
-    assert.equal(lib.cacheSavingsUSD(usage, null), null);
+    assert.equal(pricing.lookupPrice(table, "p/other"), null);
+    assert.ok(price && Math.abs(pricing.cacheSavings(price, 1_000_000) - 0.9) < 1e-9);
   });
 
   it("splits a range into local days", () => {

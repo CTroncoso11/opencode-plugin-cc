@@ -44,6 +44,7 @@ const HINTS = {
   conflict: "The changes conflict with the workspace: resolve them, or discard the job.",
   verify: "The verify command failed: call result with full: true for its output.",
   permission: "The job needs a permission: answer it with /opencode:answer.",
+  capability: "The OpenCode server is too old for this call: update OpenCode (opencode upgrade); /opencode:setup shows the versions.",
   interrupted: "The call was cancelled; a started job keeps running: call wait with its id.",
   internal: "Unexpected failure: run /opencode:setup, or report it with the message.",
 } as const satisfies Record<ErrorKind, string>;
@@ -168,7 +169,10 @@ const optionalText = (description: string) => Schema.optionalKey(Schema.String.a
 const flag = (description: string) => Schema.optionalKey(Schema.Boolean.annotate({ description }));
 const seconds = (description: string) => Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description }));
 const cwd = optionalText("Repository folder (default: the project)");
-const jobId = Schema.String.annotate({ description: "Job id or unique prefix" });
+const JOB_REFERENCE = "Job id, unique prefix, last, @failed, @running, @latest-<type> or @<name>";
+const jobId = Schema.String.annotate({ description: JOB_REFERENCE });
+const jobName = optionalText("Job name for @<name> references");
+const tags = (description: string) => Schema.optionalKey(Schema.Array(Schema.String).annotate({ description }));
 const waitFor = (fallback: number) => seconds(`Seconds to wait for the end (default ${fallback}, at most ${MAX_WAIT})`);
 
 const resumeOptions = (resume: string | undefined): Pick<oc.TaskOptions, "resumeJob" | "resumeLast"> =>
@@ -196,6 +200,8 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
     model: optionalText("provider/model or a profile name"),
     agent: optionalText("OpenCode agent, such as build or plan (read-only)"),
     title: optionalText("Short name shown by status"),
+    name: jobName,
+    tags: tags("Labels that status can filter by"),
     isolate: flag("Work in a git worktree; then apply or discard it with changes"),
     verify: optionalText("Shell command that must pass at the end"),
     maxCost: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)).annotate({ description: "Budget in USD" })),
@@ -212,9 +218,11 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
   }, async ({ id, wait = MAX_WAIT, ...options }, { signal }) => resultShape(await oc.wait(id, { ...options, maxWait: bounded(wait), signal }))),
 
   tool("status", `A job's state, or without id the newest jobs (default ${LIST_LIMIT}).`, { readOnlyHint: true }, {
-    id: optionalText("Job id or unique prefix; omit to list jobs"),
+    id: optionalText(`${JOB_REFERENCE}; omit to list jobs`),
     cwd,
     all: flag("List every session's jobs in every workspace"),
+    name: optionalText("List only jobs with this name"),
+    tags: tags("List only jobs with all these tags"),
     limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ description: "Jobs to list" })),
   }, async ({ id, all, limit = LIST_LIMIT, ...options }, { signal }) => {
     if (id !== undefined) return summaryShape(await oc.status(id, { ...options, signal }));
@@ -227,13 +235,13 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
   }),
 
   tool("result", "A finished job's result: a summary, or the full report with full. Without id, the newest finished job.", { readOnlyHint: true }, {
-    id: optionalText("Job id or unique prefix"),
+    id: optionalText(JOB_REFERENCE),
     cwd,
     full: flag("Include the full Markdown report"),
   }, async ({ id, full = false, ...options }, { signal }) => resultShape(await oc.result(id, { ...options, full, signal }), full)),
 
   tool("cancel", "Cancel a job and the jobs it started; without id, the only active job.", { destructiveHint: true, idempotentHint: true }, {
-    id: optionalText("Job id or unique prefix"),
+    id: optionalText(JOB_REFERENCE),
     cwd,
   }, async ({ id, ...options }, { signal }) => {
     const cancelled = await oc.cancel(id, { ...options, signal });
@@ -268,6 +276,8 @@ const TOOLS: ReadonlyMap<string, Tool> = new Map([
     focus: optionalText("One concern to focus on"),
     adversarial: flag("A second model challenges the review"),
     model: optionalText("provider/model or a profile name"),
+    name: jobName,
+    tags: tags("Labels that status can filter by"),
     wait: waitFor(MAX_WAIT),
   }, async ({ wait = MAX_WAIT, ...options }, context) => review(options, bounded(wait), context)),
 

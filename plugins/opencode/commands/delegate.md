@@ -1,6 +1,6 @@
 ---
 description: Delegate investigation, implementation, or follow-up work directly to OpenCode
-argument-hint: "[--background|--wait] [--summary|--full] [--no-questions|--unattended] [--resume|--resume-job <task-id>|--fresh] [--model <provider/model|profile>] [--escalate[=<profiles>]] [--agent <build|plan>] [--title <text>] [--recipe <name>] [--file <path>]... [--notify] [--plan-first] [--verify \"<cmd>\" [--verify-retries <n>]] [--isolate] [--allow-path <glob>]... [--allow-protected] [--allow-secrets] [--max-cost <usd>] [--max-steps <n>] [--max-files <n>] [--max-lines <n>] [--timeout <duration>] [what OpenCode should investigate, solve, or continue]"
+argument-hint: "[--background|--wait] [--summary|--full] [--no-questions|--unattended] [--resume|--resume-job <task-id>|--fresh] [--model <provider/model|profile>] [--escalate[=<profiles>]] [--agent <build|plan>] [--title <text>] [--name <name>] [--tag <tag>]... [--recipe <name>] [--file <path>]... [--notify] [--plan-first] [--verify \"<cmd>\" [--verify-retries <n>]] [--isolate] [--allow-path <glob>]... [--allow-protected] [--allow-secrets] [--max-cost <usd>] [--max-steps <n>] [--max-files <n>] [--max-lines <n>] [--timeout <duration>] [what OpenCode should investigate, solve, or continue]"
 allowed-tools: Skill Read AskUserQuestion Bash
 ---
 

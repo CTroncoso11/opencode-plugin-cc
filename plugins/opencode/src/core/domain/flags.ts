@@ -14,10 +14,11 @@ const SESSION = {
   model: Value, agent: Value, "prompt-file": Value, "resume-job": Value, "max-wait": Value,
 } as const;
 const VERIFY = { verify: Value, "verify-retries": Value } as const;
+const LABELS = { name: Value, tag: List } as const;
 const PARENT = { base: Value, title: Value, verify: Value, setup: Value, "max-wait": Value, "job-id": Value, background: Flag } as const;
 
 export const SetupOptions = defineOptions({ json: Flag, "enable-review-gate": Flag, "disable-review-gate": Flag });
-export const StatusOptions = defineOptions({ json: Flag, all: Flag, status: Value, title: Value, limit: Value });
+export const StatusOptions = defineOptions({ json: Flag, all: Flag, status: Value, title: Value, limit: Value, ...LABELS });
 export const ResultOptions = defineOptions({ ...REPORT });
 export const WaitAndResultOptions = defineOptions({ json: Flag, ...REPORT, ...PROGRESS, "max-wait": Value });
 export const CancelOptions = defineOptions({});
@@ -29,14 +30,14 @@ export const ConfigOptions = defineOptions({
 export const TaskOptions = defineOptions({
   ...SESSION, ...REPORT, ...LIMITS, ...SAFETY, ...VERIFY,
   ...PROGRESS, "plan-first": Flag, approve: Flag, "no-questions": Flag, unattended: Flag, notify: Flag,
-  title: Value, recipe: Value, file: List, escalate: FlagOrValue,
+  title: Value, recipe: Value, file: List, escalate: FlagOrValue, ...LABELS,
 });
 export const RunOptions = TaskOptions;
 export const TaskWorkerOptions = defineOptions({ "job-id": Value });
 export const TaskResumeCandidateOptions = defineOptions({ json: Flag });
 export const ReviewOptions = defineOptions({
   wait: Flag, background: Flag, adversarial: Flag, "no-cache": Flag, notify: Flag, ...REPORT,
-  base: Value, scope: Value, model: Value, "prompt-file": Value, focus: Value, title: Value,
+  base: Value, scope: Value, model: Value, "prompt-file": Value, focus: Value, title: Value, ...LABELS,
 });
 export const AnswerOptions = defineOptions({ reject: Flag, json: Flag, item: Value, field: List });
 export const ApplyOptions = defineOptions({ keep: Flag, json: Flag });

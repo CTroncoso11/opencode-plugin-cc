@@ -1,5 +1,6 @@
 // Review targets, prompts, the adversarial model and the review cache.
 
+import { jobLabels } from "./job-labels.ts";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,8 +25,10 @@ export const REVIEW_SCOPES: ReadonlyArray<string> = ["auto", "working-tree", "br
 
 /** The base options of `review`; the packs add theirs with extendOptions. */
 export const REVIEW_SCHEMA: OptionSchema = {
-  valueOptions: ["base", "scope", "model", "prompt-file", "focus"],
+  valueOptions: ["base", "scope", "model", "prompt-file", "focus", "name"],
   booleanOptions: ["wait", "background", "adversarial", "no-cache"],
+  listOptions: ["tag"],
+  validators: [(options) => void jobLabels(options)],
 };
 
 const CACHE_LIMIT = 20;

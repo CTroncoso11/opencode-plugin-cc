@@ -89,6 +89,8 @@ Every `Job` has all of these keys; unknown values are `null`:
 | `verify` | Last `--verify` outcome: `{ cmd, state: "passed" \| "failed" \| "pending", passed, attempts, retries }` (`retries` = `attempts - 1`, at least 0) or `null`; the command output is in `result` |
 | `planApproval` | `--plan-first` state: `{ status, approvedBy?, approvedAt?, supersededBy? }` or `null` |
 | `budget` | Always present: `{ limits, warnings, stopReason, stopKind, spentUSD, remainingUSD }`; `limits` is `{ maxCostUSD?, maxSteps?, maxFiles?, maxLines?, timeoutMs? }` or `null`, `warnings` the limit warnings, `stopReason` the watchdog reason, `stopKind` `"budget" \| "size" \| "timeout"` or `null`, `spentUSD` the cost so far (`usage.costUSD`, else the live cost of a running job), `remainingUSD` the cost limit minus `spentUSD` (at least 0) or `null` without a cost limit |
+| `name` | The job's `--name` (`@<name>` finds its newest job) or `null` |
+| `tags` | The job's `--tag` labels; `[]` without tags |
 
 The prompt text is never part of the status output.
 

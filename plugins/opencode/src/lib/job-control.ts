@@ -2,7 +2,7 @@
 
 import { tailLines } from "./fs.ts";
 import {
-  enrichJob as enrichJobFromLog, formatDuration, isActiveJob, isFinishedJob, matchJobReference, PHASE_LOG_LINES,
+  enrichJob as enrichJobFromLog, findJobReference, formatDuration, isActiveJob, isFinishedJob, matchJobReference, PHASE_LOG_LINES,
   sortNewestFirst, statusLabel, watchdogStopKind, type Enrichment, type JobMatch,
 } from "./jobs.ts";
 import { isRecord } from "./json.ts";
@@ -106,7 +106,8 @@ export interface LocatedJobMatch extends JobMatch<StoredJob> {
 }
 
 /**
- * Find a job by ID or prefix: first in `workspace`, then in every other
+ * Find a job by reference (an ID, a prefix or a symbolic reference, see
+ * findJobReference): first in `workspace`, then in every other
  * workspace the companion has state for. A job started from another folder
  * is found without --cwd.
  */
@@ -116,8 +117,8 @@ export function locateJob(ref: string, workspace: string): LocatedJobMatch {
 
   const others = listWorkspaceStates()
     .filter((entry) => entry.workspace !== workspace)
-    .flatMap((entry) => entry.jobs.map((job) => ({ id: job.id, job: readJob(job), workspace: entry.workspace })));
-  const found = matchJobReference(others, ref);
+    .flatMap((entry) => entry.jobs.map((job) => ({ job: readJob(job), workspace: entry.workspace })));
+  const found = findJobReference(others, ref, (entry) => entry.job);
   return { job: found.job?.job ?? null, ambiguous: found.ambiguous, workspace: found.job?.workspace ?? workspace };
 }
 

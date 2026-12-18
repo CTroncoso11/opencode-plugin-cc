@@ -45,14 +45,66 @@ export function sortNewestFirst<J extends JobFields>(jobs: ReadonlyArray<J>): J[
   return [...jobs].sort((a, b) => (time(b.updatedAt) || 0) - (time(a.updatedAt) || 0));
 }
 
-/** Find one job by exact ID, else by a unique ID prefix. */
-export function matchJobReference<J extends { readonly id: string }>(jobs: ReadonlyArray<J>, ref: string | undefined): JobMatch<J> {
+/** The job fields a reference can name: ID, status, type and the `--name` label. */
+export interface ReferableJob extends JobFields {
+  readonly type?: string | null | undefined;
+  readonly name?: unknown;
+}
+
+/** References to the newest job of any kind. */
+export const LATEST_REFERENCES: ReadonlySet<string> = new Set(["last", "@last", "@latest"]);
+const STATUS_REFERENCES: Readonly<Record<string, (job: ReferableJob) => boolean>> = {
+  "@running": isActiveJob,
+  "@failed": (job) => job.status === "failed",
+  "@completed": (job) => job.status === "completed",
+  "@cancelled": (job) => job.status === "cancelled",
+};
+const TYPE_PREFIX = "@latest-";
+
+/** Words a `--name` cannot be, because `@<word>` already means something. */
+export function isReservedJobName(name: string): boolean {
+  const ref = `@${name}`;
+  return LATEST_REFERENCES.has(ref) || name === "last" || Object.hasOwn(STATUS_REFERENCES, ref) || ref.startsWith(TYPE_PREFIX);
+}
+
+/** The test a symbolic reference (last, @failed, @running, @latest-<type>, @<name>) applies; null for an ID. */
+function symbolicTest(ref: string): ((job: ReferableJob) => boolean) | null {
+  if (LATEST_REFERENCES.has(ref)) return () => true;
+  if (!ref.startsWith("@")) return null;
+  const byStatus = Object.hasOwn(STATUS_REFERENCES, ref) ? STATUS_REFERENCES[ref] : undefined;
+  if (byStatus) return byStatus;
+  if (ref.startsWith(TYPE_PREFIX)) {
+    const type = ref.slice(TYPE_PREFIX.length);
+    return (job) => job.type === type;
+  }
+  const name = ref.slice(1);
+  return (job) => job.name === name;
+}
+
+const startedAt = (job: JobFields): number => time(job.createdAt) || time(job.updatedAt) || 0;
+
+/**
+ * Find one job by reference: an exact ID, a symbolic reference (the newest
+ * match of last, @failed, @running, @completed, @cancelled, @latest-<type> or
+ * @<name>), else a unique ID prefix. `view` reads the job fields of an item.
+ */
+export function findJobReference<I>(items: ReadonlyArray<I>, ref: string | undefined, view: (item: I) => ReferableJob): JobMatch<I> {
   if (!ref) return { job: null, ambiguous: false };
-  const exact = jobs.find((job) => job.id === ref);
+  const exact = items.find((item) => view(item).id === ref);
   if (exact) return { job: exact, ambiguous: false };
-  const matches = jobs.filter((job) => job.id.startsWith(ref));
+  const test = symbolicTest(ref);
+  if (test) {
+    const newest = items.filter((item) => test(view(item))).sort((a, b) => startedAt(view(b)) - startedAt(view(a)))[0];
+    return { job: newest ?? null, ambiguous: false };
+  }
+  const matches = items.filter((item) => view(item).id.startsWith(ref));
   if (matches.length > 1) return { job: null, ambiguous: true };
   return { job: matches[0] ?? null, ambiguous: false };
+}
+
+/** findJobReference over job records. */
+export function matchJobReference<J extends ReferableJob>(jobs: ReadonlyArray<J>, ref: string | undefined): JobMatch<J> {
+  return findJobReference(jobs, ref, (job) => job);
 }
 
 /** Why a reference found no single job. */

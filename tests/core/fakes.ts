@@ -21,7 +21,7 @@ import { Inbox } from "../../plugins/opencode/src/core/services/Inbox.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
 import { JobHealer, type HealEntry } from "../../plugins/opencode/src/core/services/JobHealer.ts";
 import { JobPruner, type PruneReport, type PruneRequest } from "../../plugins/opencode/src/core/services/JobPruner.ts";
-import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
+import { OpenCode, type ServerEvent } from "../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
 import { Settings } from "../../plugins/opencode/src/core/services/Settings.ts";
@@ -60,6 +60,8 @@ export interface World {
   readonly usages?: ReadonlyArray<Usage | OpenCodeError>;
   /** The session's event stream; defaults to none. */
   readonly activity?: Stream.Stream<void, OpenCodeError>;
+  /** The session's raw server events (OpenCode.sessionEvents); defaults to none. */
+  readonly events?: Stream.Stream<ServerEvent, OpenCodeError>;
   /** Called by OpenCode.abortSession; fails to simulate a session that cannot be aborted. */
   readonly abortSession?: Effect.Effect<void, OpenCodeError>;
   /** What the session wrote so far. */
@@ -295,6 +297,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         return next instanceof OpenCodeError ? Effect.fail(next) : Effect.succeed(next);
       }),
       sessionActivity: () => world.activity ?? Stream.empty,
+      sessionEvents: () => world.events ?? Stream.empty,
       abortSession: (_client, sessionId) => Effect.suspend(() => {
         recorder.aborted.push(sessionId);
         return world.abortSession ?? Effect.void;

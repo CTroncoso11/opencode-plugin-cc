@@ -60,6 +60,13 @@ export class VerifyFailedError extends Data.TaggedError("VerifyFailedError")<{ r
 /** OpenCode needs a permission the run may not relay. */
 export class PermissionNeededError extends Data.TaggedError("PermissionNeededError")<{ readonly message: string }> {}
 
+/** The OpenCode server is too old for an API the command needs; the message says which version and how to update. */
+export class CapabilityMissingError extends Data.TaggedError("CapabilityMissingError")<{
+  readonly message: string;
+  readonly capability: string;
+  readonly minVersion: string;
+}> {}
+
 /** Every failure a companion command may end with. */
 export type CompanionFailure =
   | UsageError
@@ -76,7 +83,8 @@ export type CompanionFailure =
   | TimeoutExceededError
   | WorktreeConflictError
   | VerifyFailedError
-  | PermissionNeededError;
+  | PermissionNeededError
+  | CapabilityMissingError;
 
 /** A synchronous call whose throw becomes a CommandFailedError. */
 export const attempt = <A>(run: () => A): Effect.Effect<A, CompanionFailure> => Effect.try({ try: run, catch: commandFailed });
@@ -104,6 +112,7 @@ const EXIT_CODE_BY_TAG = {
   WorktreeConflictError: EXIT.FAILED,
   VerifyFailedError: EXIT.FAILED,
   PermissionNeededError: EXIT.FAILED,
+  CapabilityMissingError: EXIT.FAILED,
 } as const satisfies Record<CompanionFailure["_tag"], ExitCode>;
 
 export function exitCodeOf(failure: CompanionFailure): ExitCode {

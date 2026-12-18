@@ -250,7 +250,7 @@ branch and as a GitHub Release. See [docs/release.md](docs/release.md).
 | `/opencode:undo` | Revert a task's changes, or apply or discard an isolated task's worktree |
 | `/opencode:followup` | Send a new message to a finished task's OpenCode session (same agent, model and title) |
 | `/opencode:ship-task` | Claude plans, OpenCode builds in an isolated worktree with `--verify`, a different model reviews, then you apply or discard |
-| `/opencode:status` | Running/recent jobs for the current repository; `--all`, `--status`, `--title`, `--limit` |
+| `/opencode:status` | Running/recent jobs for the current repository; `--all`, `--status`, `--title`, `--name`, `--tag`, `--limit`; a job reference such as `last`, `@failed` or `@<name>` |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
 | `/opencode:answer` | Answer a question or permission request that a detached job (`run`, `--background`, fanout, best-of or queue children) waits on |
@@ -564,6 +564,7 @@ Fix the failing test in tests/calc.test.mjs. Run the test suite before you finis
 | `--interactive` | Relay OpenCode's questions and permission requests to the caller instead of running unattended |
 | `--summary` or `--full` | Short report with the full one in a file, or the full report even with `reportMode: "summary"` |
 | `--title <text>`, `--recipe <name>`, `--file <path>` (repeatable), `--notify` | Job title, a saved recipe, attachments from the target folder, a desktop notification at the end |
+| `--name <name>`, `--tag <tag>` (repeatable) | Job labels: `@<name>` names the newest job with the name; `status --tag` filters by tag |
 | `--plan-first` | Worker only. Plan with the plan agent; the report returns the plan for the caller to approve |
 | `--verify "<cmd>"`, `--verify-retries <n>` | Worker only. Run a command after OpenCode finishes, and send failures back up to n times |
 | `--max-cost`, `--max-steps`, `--max-files`, `--max-lines`, `--timeout` | Watchdog limits for the run (the investigator takes cost, steps and timeout) |
@@ -890,6 +891,13 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   read from the current folder, and a relative `--file` starts at `--cwd`.
 - `task --title <text>` names the job (also `review --title`). Status, the
   report and notifications show it; the prompt text never appears in status.
+- `task --name <name>` and `--tag <tag>` (repeatable, or comma-separated) label
+  the job (also `review`). Every command that takes a job, the code mode API
+  and the MCP tools accept a job reference: an ID, a unique ID prefix, `last`
+  (the newest job), `@failed`, `@running`, `@completed`, `@cancelled` (the
+  newest job in that state), `@latest-<type>` (the newest `task`, `review`,
+  `fanout`, ...) or `@<name>` (the newest job with that name). A name cannot be
+  one of these words.
 - `task --recipe <name>` wraps the prompt in a template and sets the recipe's
   default agent and model (explicit `--agent` / `--model` win). An agent the
   server does not know is a usage error (exit 3), from a recipe or `--agent`. Built-in:
@@ -907,7 +915,8 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   task and review. It is best effort: a missing notifier never fails a job.
 - `status --all` lists every Claude session's jobs in every workspace.
   `--status <status[,status]>` (a status, or `active` / `finished`),
-  `--title <text>` and `--limit <n>` filter the list.
+  `--title <text>`, `--name <name>`, `--tag <tag>` (repeatable; a job must
+  carry every tag) and `--limit <n>` filter the list.
 - `task --plan-first` returns a plan; `approve <task-id> [notes]` (or
   `task --resume-job <task-id> --approve [notes]`) builds it in the same session
   with the plan's flags; `--model`, `--verify` and `--verify-retries` override

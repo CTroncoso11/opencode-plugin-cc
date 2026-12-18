@@ -43,7 +43,15 @@ export function parseVersion(version: string | null | undefined): Version | null
   return match ? [Number(match[1]), Number(match[2]), Number(match[3] ?? 0)] : null;
 }
 
-/** A warning when the server is a newer minor or major release than the client. */
+/** The command that updates OpenCode. */
+export const UPDATE_COMMAND = "opencode upgrade";
+
+/** Negative when `a` is older than `b`, 0 when equal, positive when newer. */
+export function compareVersions(a: Version, b: Version): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+/** A warning when the server is a newer or an older minor or major release than the client. */
 export function versionWarning(serverVersion: string | null | undefined, clientVersion: string | null | undefined): string | null {
   const server = parseVersion(serverVersion);
   const client = parseVersion(clientVersion);
@@ -52,7 +60,11 @@ export function versionWarning(serverVersion: string | null | undefined, clientV
     return `OpenCode server ${serverVersion} is a newer major release than the bundled ${CLIENT_PACKAGE} ${clientVersion}; `
       + `the plugin cannot use it. Update the plugin, or run an OpenCode ${client[0]}.x server.`;
   }
-  if (server[0] < client[0] || server[1] <= client[1]) return null;
+  if (server[0] < client[0] || server[1] < client[1]) {
+    return `OpenCode server ${serverVersion} is older than the bundled ${CLIENT_PACKAGE} ${clientVersion}. `
+      + `Some features need a newer server; update OpenCode: ${UPDATE_COMMAND}`;
+  }
+  if (server[1] === client[1]) return null;
   return `OpenCode server ${serverVersion} is newer than the bundled ${CLIENT_PACKAGE} ${clientVersion}. `
     + "New server features may be missing or behave differently; update the plugin.";
 }

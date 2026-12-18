@@ -21,6 +21,7 @@ export type ErrorKind =
   | "conflict"
   | "verify"
   | "permission"
+  | "capability"
   | "interrupted"
   | "internal";
 
@@ -71,6 +72,10 @@ export interface TaskOptions extends CallOptions {
   readonly resumeJob?: string;
   readonly resumeLast?: boolean;
   readonly fresh?: boolean;
+  /** A label for `@<name>` references (status("@nightly")); the newest job with the name wins. */
+  readonly name?: string;
+  /** Labels the status filters match (list({ tags })). */
+  readonly tags?: ReadonlyArray<string>;
 }
 
 export interface WaitOptions extends CallOptions {
@@ -95,6 +100,10 @@ export interface ListOptions extends CallOptions {
   /** A job status, or a comma-separated list of them. */
   readonly status?: string;
   readonly title?: string;
+  /** The exact job name (--name). */
+  readonly name?: string;
+  /** Tags every listed job carries. */
+  readonly tags?: ReadonlyArray<string>;
   readonly limit?: number;
 }
 
@@ -119,13 +128,17 @@ export interface ReviewOptions extends CallOptions {
   readonly noCache?: boolean;
   readonly title?: string;
   readonly notify?: boolean;
+  /** A label for `@<name>` references (status("@nightly")); the newest job with the name wins. */
+  readonly name?: string;
+  /** Labels the status filters match (list({ tags })). */
+  readonly tags?: ReadonlyArray<string>;
   readonly full?: boolean;
   /** Called with the review's job id once its job exists, before the review runs. */
   readonly onJob?: (id: string) => void;
 }
 
 /** The task flags a fanout or best-of passes to each child, plus its own. */
-export interface ParentOptions extends Omit<TaskOptions, "isolate" | "resumeJob" | "resumeLast" | "fresh" | "title"> {
+export interface ParentOptions extends Omit<TaskOptions, "isolate" | "resumeJob" | "resumeLast" | "fresh" | "title" | "name" | "tags"> {
   /** The commit the children start from. Default HEAD. */
   readonly base?: string;
   /** A shell command run in each child's worktree before it starts. */
@@ -217,6 +230,8 @@ export interface JobSummary {
   /** task, review, fanout, best-of or queue. */
   readonly type: string | null;
   readonly title: string | null;
+  readonly name: string | null;
+  readonly tags: ReadonlyArray<string>;
   /** pending, queued, running, waiting-input, completed, failed or cancelled. */
   readonly status: string | null;
   readonly phase: string | null;

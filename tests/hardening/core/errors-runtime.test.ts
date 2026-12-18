@@ -6,7 +6,7 @@ import { Cause, Effect, Exit, Layer } from "effect";
 import {
   attempt, attemptPromise, BudgetExceededError, CommandFailedError, commandFailed, defectsAsFailures, exitCodeOf, fromLegacy, GitError,
   JobRunningError, JobWaitingError, legacyErrorOf, legacyErrorOfFailure, LockTimeoutError, NotFoundError, OpenCodeError, outcomeOf,
-  PermissionNeededError, SizeExceededError, StateError, TimeoutExceededError, UsageError, VerifyFailedError, WorktreeConflictError,
+  CapabilityMissingError, PermissionNeededError, SizeExceededError, StateError, TimeoutExceededError, UsageError, VerifyFailedError, WorktreeConflictError,
   gitError, stateError, type CompanionFailure,
 } from "../../../plugins/opencode/src/core/errors.ts";
 import { runCommand } from "../../../plugins/opencode/src/core/runtime.ts";
@@ -32,6 +32,7 @@ const failures: ReadonlyArray<readonly [CompanionFailure, number]> = [
   [new WorktreeConflictError({ message: "x", conflicts: ["a"] }), EXIT.FAILED],
   [new VerifyFailedError({ message: "v", output: "" }), EXIT.FAILED],
   [new PermissionNeededError({ message: "p" }), EXIT.FAILED],
+  [new CapabilityMissingError({ message: "c", capability: "x", minVersion: "2.0.0" }), EXIT.FAILED],
 ];
 
 test("every failure maps to its exit code", () => {

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import {
-  byCost, cacheSavingsUSD, formatCount, formatUSD, modelPrice, sessionUsage, summarizeAudit, totalTokens,
-  type PricedModel, type SpendEntry, type UsageClient,
+  byCost, formatCount, formatUSD, sessionUsage, summarizeAudit, totalTokens, type SpendEntry, type UsageClient,
 } from "../../../plugins/opencode/src/lib/cost.ts";
+import type { ModelEntry } from "../../../plugins/opencode/src/core/domain/models.ts";
+import { buildPriceTable, cacheSavings, lookupPrice, pricesFromModels, type ModelPrice } from "../../../plugins/opencode/src/core/domain/pricing.ts";
+import { createTmpDir } from "../../helpers.mjs";
+import { useDataDir } from "../../support.ts";
 import { localDate } from "../../../plugins/opencode/src/lib/local-day.ts";
 import {
   emptyUsage, sessionMessages, sumUsage, usageForSession, type MessagePage, type UsageMessage,
@@ -50,57 +53,50 @@ describe("formatCount", () => {
   });
 });
 
-describe("modelPrice", () => {
-  const models: PricedModel[] = [
+describe("price table", () => {
+  const models: ModelEntry[] = [
     { providerID: "p", id: "base", cost: [{ input: 1, output: 2, cache: { read: 0.1 } }, { tier: { size: 200 }, input: 3, output: 4 }] },
     { providerID: "p", id: "tiers", modelID: "alias", cost: [{ tier: { size: 500 }, input: 9, output: 9 }, { tier: { size: 100 }, input: 5, output: 6 }] },
     { providerID: "p", id: "unsized", cost: [{ tier: {}, input: 7, output: 8 }] },
     { providerID: "p", id: "free" },
     { providerID: "p", id: "nan", cost: [{ input: Number.NaN, output: 1 }] },
   ];
+  const table = buildPriceTable(pricesFromModels(models), [], 0, false);
+  const price = (ref: string | null | undefined) => lookupPrice(table, ref);
 
   it("picks the tier without a threshold", () => {
-    assert.equal(modelPrice(models, "p/base")?.input, 1);
+    assert.equal(price("p/base")?.input, 1);
   });
 
   it("falls back to the smallest tier and matches by model ID", () => {
-    assert.equal(modelPrice(models, "p/alias")?.input, 5);
-    assert.equal(modelPrice(models, "p/unsized")?.input, 7);
+    assert.equal(price("p/alias")?.input, 5);
+    assert.equal(price("p/unsized")?.input, 7);
   });
 
-  it("accepts a parsed reference and ignores a variant", () => {
-    assert.equal(modelPrice(models, { providerID: "p", id: "base" })?.output, 2);
-    assert.equal(modelPrice(models, "p/base#high")?.output, 2);
+  it("ignores a variant", () => {
+    assert.equal(price("p/base#high")?.output, 2);
   });
 
   it("returns null when nothing usable is found", () => {
-    assert.equal(modelPrice(models, "p/free"), null);
-    assert.equal(modelPrice(models, "p/nan"), null);
-    assert.equal(modelPrice(models, "p/missing"), null);
-    assert.equal(modelPrice(models, "other/base"), null);
-    assert.equal(modelPrice(models, null), null);
-    assert.equal(modelPrice(models, undefined), null);
-    assert.equal(modelPrice(null, "p/base"), null);
-    assert.equal(modelPrice(undefined, "p/base"), null);
+    assert.equal(price("p/free"), null);
+    assert.equal(price("p/nan"), null);
+    assert.equal(price("p/missing"), null);
+    assert.equal(price("other/base"), null);
+    assert.equal(price(null), null);
+    assert.equal(price(undefined), null);
   });
 });
 
-describe("cacheSavingsUSD", () => {
-  const usage = { tokens: { cacheRead: 2_000_000 } };
+describe("cacheSavings", () => {
+  const at = (input: number, cacheRead: number): ModelPrice => ({ model: "p/m", input, output: 6, cacheRead, cacheWrite: 0, source: "server" });
 
   it("is the discount on the cached tokens", () => {
-    assert.equal(cacheSavingsUSD(usage, { input: 3, output: 6, cache: { read: 0.5 } }), 5);
-    assert.equal(cacheSavingsUSD(usage, { input: 3, output: 6 }), 6);
+    assert.equal(cacheSavings(at(3, 0.5), 2_000_000), 5);
+    assert.equal(cacheSavings(at(3, 0), 2_000_000), 6);
   });
 
   it("never goes below zero", () => {
-    assert.equal(cacheSavingsUSD(usage, { input: 1, output: 1, cache: { read: 4 } }), 0);
-  });
-
-  it("is null without a price or usage", () => {
-    assert.equal(cacheSavingsUSD(usage, null), null);
-    assert.equal(cacheSavingsUSD(null, { input: 1, output: 1 }), null);
-    assert.equal(cacheSavingsUSD(undefined, null), null);
+    assert.equal(cacheSavings(at(1, 4), 2_000_000), 0);
   });
 });
 
@@ -122,30 +118,36 @@ function client(pages: ReadonlyArray<MessagePage<UsageMessage>>, listModels: Usa
 
 const priced = async () => ({ data: [{ providerID: "p", id: "m", cost: [{ input: 2, output: 2, cache: { read: 0.5 } }] }] });
 
+const freshData = (t: TestContext) => useDataDir(t, createTmpDir("opencode-session-usage"));
+
 describe("sessionUsage", () => {
-  it("adds cache savings for the model that answered", async () => {
+  it("adds cache savings for the model that answered", async (t) => {
+    freshData(t);
     const c = client([{ data: [assistant(5, 1_000_000)] }], priced);
     const usage = await sessionUsage(c, "ses", 0, "p/m");
     assert.equal(usage?.steps, 1);
     assert.equal(usage?.cacheSavingsUSD, 1.5);
   });
 
-  it("uses messages that were already read, without paging", async () => {
+  it("uses messages that were already read, without paging", async (t) => {
+    freshData(t);
     const c = client([], priced);
     const usage = await sessionUsage(c, "ses", 0, "p/m", [assistant(5, 1_000_000), assistant(6, 0)]);
     assert.equal(usage?.steps, 2);
     assert.equal(c.requests.length, 0);
   });
 
-  it("has no savings without cache reads or a model", async () => {
+  it("has no savings without cache reads or a model", async (t) => {
+    freshData(t);
     const noCache = await sessionUsage(client([{ data: [assistant(5, 0)] }], priced), "ses", 0, "p/m");
     assert.equal(noCache?.cacheSavingsUSD, null);
     const noModel = await sessionUsage(client([{ data: [assistant(5, 9)] }], priced), "ses", 0, null);
     assert.equal(noModel?.cacheSavingsUSD, null);
   });
 
-  it("keeps the usage when prices cannot be read", async () => {
-    const failing = async (): Promise<{ data: PricedModel[] }> => {
+  it("keeps the usage when prices cannot be read", async (t) => {
+    freshData(t);
+    const failing = async (): Promise<{ data: ModelEntry[] }> => {
       throw new Error("models offline");
     };
     const usage = await sessionUsage(client([{ data: [assistant(5, 9)] }], failing), "ses", 0, "p/m");
@@ -153,7 +155,8 @@ describe("sessionUsage", () => {
     assert.equal(usage?.cacheSavingsUSD, null);
   });
 
-  it("is null when the messages cannot be read", async () => {
+  it("is null when the messages cannot be read", async (t) => {
+    freshData(t);
     const broken: UsageClient<UsageMessage> = {
       getMessagePage: async () => {
         throw new Error("server down");

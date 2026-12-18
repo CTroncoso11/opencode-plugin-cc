@@ -62,6 +62,7 @@ test("status --json shows this session's jobs with elapsed time from the clock a
     "createdAt", "updatedAt", "completedAt", "elapsedMs", "elapsed", "filesChanged", "errorMessage", "logFile",
     "progressPreview", "breadcrumb", "progress", "backgroundJobs", "inbox",
     "usage", "profile", "routing", "escalation", "worktree", "isolation", "undone", "queue", "verify", "planApproval", "budget",
+    "name", "tags",
   ]);
 });
 

@@ -1,8 +1,9 @@
 // Cost helpers: amounts, price lookups, cache savings and audit spend groups.
 
 import { costOf, totalCostUSD } from "./audit.ts";
+import { isRecord } from "./json.ts";
 import { localDate } from "./local-day.ts";
-import { parseModel, type ModelReference } from "./opencode-server.ts";
+import { formatModel, type ModelReference } from "./opencode-server.ts";
 import { sumUsage, usageForSession, type MessagePager, type TokenCounts, type Usage, type UsageMessage } from "./usage.ts";
 
 /** Two decimals from $1, up to four below. A cost under $0.0001 shows as "<$0.0001". */
@@ -17,45 +18,23 @@ export function formatCount(value: number | null | undefined): string {
   return (Number(value) || 0).toLocaleString("en-US");
 }
 
-/** One price tier of a model, per million tokens. */
-export interface PriceTier {
-  readonly tier?: { readonly size?: number | undefined } | undefined;
-  readonly input: number;
-  readonly output: number;
-  readonly cache?: { readonly read?: number | undefined; readonly write?: number | undefined } | undefined;
-}
+const tierSize = (tier: { readonly tier?: unknown }): number => {
+  const info = tier.tier;
+  return isRecord(info) && typeof info["size"] === "number" ? info["size"] : 0;
+};
 
-/** The fields of the server's model list that prices need. */
-export interface PricedModel {
-  readonly providerID: string;
-  readonly id: string;
-  readonly modelID?: string | undefined;
-  readonly cost?: ReadonlyArray<PriceTier> | undefined;
-}
-
-/** The base price of a model: the tier without a context threshold, or the lowest tier. */
-export function modelPrice(models: ReadonlyArray<PricedModel> | null | undefined, ref: string | ModelReference | null | undefined): PriceTier | null {
-  const parsed = typeof ref === "string" ? parseModel(ref) : ref;
-  if (!parsed?.providerID || !parsed.id) return null;
-  const match = (models ?? []).find((m) => m.providerID === parsed.providerID && (m.id === parsed.id || m.modelID === parsed.id));
-  const tiers = match?.cost ?? [];
-  const base = tiers.find((tier) => !tier.tier) ?? [...tiers].sort((a, b) => (a.tier?.size ?? 0) - (b.tier?.size ?? 0))[0];
-  return base && Number.isFinite(base.input) ? base : null;
-}
-
-/** What the cache reads saved against paying the full input price, in USD. */
-export function cacheSavingsUSD(usage: { readonly tokens: { readonly cacheRead: number } } | null | undefined, price: PriceTier | null): number | null {
-  if (!price || !usage) return null;
-  const perToken = (price.input - (price.cache?.read ?? 0)) / 1_000_000;
-  return Math.max(0, usage.tokens.cacheRead * perToken);
+/** The base price tier: the one without a context threshold, or the one with the lowest threshold. */
+export function baseTier<T extends { readonly tier?: unknown }>(tiers: ReadonlyArray<T>): T | undefined {
+  return tiers.find((tier) => !tier.tier) ?? [...tiers].sort((a, b) => tierSize(a) - tierSize(b))[0];
 }
 
 export interface UsageClient<M extends UsageMessage> extends MessagePager<M> {
-  readonly listModels: () => Promise<{ readonly data: ReadonlyArray<PricedModel> }>;
+  readonly listModels: () => Promise<{ readonly data: ReadonlyArray<unknown> }>;
 }
 
 /**
- * The session's usage plus `cacheSavingsUSD` for the model that answered.
+ * The session's usage plus `cacheSavingsUSD` for the model that answered,
+ * priced by the shared price table (src/core/services/Pricing.ts).
  * Null when the server cannot be read. `messages` are the window's messages, already read.
  */
 export async function sessionUsage<M extends UsageMessage>(
@@ -64,16 +43,16 @@ export async function sessionUsage<M extends UsageMessage>(
   sinceMs: number,
   modelRef: string | ModelReference | null | undefined,
   messages: ReadonlyArray<UsageMessage> | null = null,
+  directory: string = process.cwd(),
 ): Promise<Usage | null> {
   const usage = messages ? sumUsage(messages) : await usageForSession(client, sessionId, sinceMs).catch(() => null);
   if (!usage) return null;
+  const model = typeof modelRef === "string" ? modelRef : formatModel(modelRef);
   let savings: number | null = null;
-  if (usage.tokens.cacheRead > 0 && modelRef) {
-    try {
-      savings = cacheSavingsUSD(usage, modelPrice((await client.listModels()).data, modelRef));
-    } catch {
-      // Prices are optional.
-    }
+  if (usage.tokens.cacheRead > 0 && model) {
+    const [{ priceWith }, { cacheSavings }] = await Promise.all([import("../core/services/Pricing.ts"), import("../core/domain/pricing.ts")]);
+    const price = await priceWith(() => client.listModels(), model, directory).catch(() => null);
+    savings = price ? cacheSavings(price, usage.tokens.cacheRead) : null;
   }
   return { ...usage, cacheSavingsUSD: savings };
 }

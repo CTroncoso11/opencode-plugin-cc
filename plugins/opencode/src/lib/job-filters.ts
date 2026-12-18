@@ -1,6 +1,7 @@
 // The job filters of the status subcommand.
 
 import { usageError } from "./errors.ts";
+import { hasTags, parseJobTags } from "./job-labels.ts";
 import { ACTIVE_STATUSES, jobTitle, type TitledJob } from "./jobs.ts";
 
 const STATUS_GROUPS: Readonly<Record<string, (status: string) => boolean>> = {
@@ -11,7 +12,34 @@ const STATUS_GROUPS: Readonly<Record<string, (status: string) => boolean>> = {
 export interface JobFilters {
   readonly status?: ReadonlyArray<string> | null | undefined;
   readonly title?: string | null | undefined;
+  /** The exact `--name` of the job. */
+  readonly name?: string | null | undefined;
+  /** Tags the job must all carry. */
+  readonly tags?: ReadonlyArray<string> | null | undefined;
 }
+
+/** The raw filter options of `status` and of the code mode `list`. */
+export interface FilterOptions {
+  readonly status?: string | undefined;
+  readonly title?: string | undefined;
+  readonly name?: string | undefined;
+  readonly tag?: string | ReadonlyArray<string> | undefined;
+}
+
+/** Read the filter options; a bad --status or --tag is a usage error. */
+export function parseJobFilters({ status, title, name, tag }: FilterOptions): JobFilters {
+  const tags = parseJobTags(tag);
+  return {
+    status: parseStatusFilter(status),
+    title,
+    ...(name === undefined ? {} : { name }),
+    ...(tags === undefined ? {} : { tags }),
+  };
+}
+
+/** Whether any filter is set. */
+export const isFiltering = ({ status, title, name, tags }: JobFilters): boolean =>
+  Boolean(status?.length || title || name || tags?.length);
 
 /** Read --status: a comma-separated list of job statuses, or "active" / "finished". */
 export function parseStatusFilter(raw: string | undefined): string[] | null {
@@ -31,7 +59,7 @@ export function parseLimit(raw: string | undefined): number | null {
   return limit;
 }
 
-type FilterableJob = TitledJob & { readonly status?: string | null | undefined };
+type FilterableJob = TitledJob & { readonly status?: string | null | undefined; readonly name?: unknown; readonly tags?: unknown };
 
 function statusMatches(job: FilterableJob, statuses: ReadonlyArray<string>): boolean {
   const status = job.status ?? undefined;
@@ -42,9 +70,11 @@ function statusMatches(job: FilterableJob, statuses: ReadonlyArray<string>): boo
 }
 
 /** Keep the jobs that match every given filter. */
-export function filterJobs<J extends FilterableJob>(jobs: ReadonlyArray<J>, { status, title }: JobFilters = {}): J[] {
+export function filterJobs<J extends FilterableJob>(jobs: ReadonlyArray<J>, { status, title, name, tags }: JobFilters = {}): J[] {
   const needle = title ? String(title).toLowerCase() : null;
   return jobs.filter((job) =>
     (!status?.length || statusMatches(job, status)) &&
-    (!needle || (jobTitle(job) ?? "").toLowerCase().includes(needle)));
+    (!needle || (jobTitle(job) ?? "").toLowerCase().includes(needle)) &&
+    (!name || job.name === name) &&
+    (!tags?.length || hasTags(job, tags)));
 }

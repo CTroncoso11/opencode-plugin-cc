@@ -85,6 +85,9 @@ export const JobViewSchema = Schema.Struct({
   verify: Schema.NullOr(VerifyView),
   planApproval: Schema.NullOr(PlanApproval),
   budget: BudgetView,
+  // Added with job labels (--name, --tag).
+  name: Schema.NullOr(Schema.String),
+  tags: Schema.Array(Schema.String),
 });
 export type JobView = typeof JobViewSchema.Type;
 
@@ -158,5 +161,7 @@ export function toJobView(job: EnrichedJob, workspace: string, logFile: string, 
     verify: verifyViewOf(job),
     planApproval: job.planApproval ?? null,
     budget: budgetViewOf(job),
+    name: job.name ?? null,
+    tags: job.tags ?? [],
   };
 }

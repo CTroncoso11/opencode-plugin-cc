@@ -18,6 +18,7 @@ import {
   writeReviewCache,
 } from "../../lib/review.ts";
 import { upsertJobIn } from "../../lib/state.ts";
+import { jobLabels } from "../../lib/job-labels.ts";
 import { createJobRecord, recordOutcome, type JobLog, type RunOutcome } from "../../lib/tracked-jobs.ts";
 import { afterSpending, planBudget, refuseOverBudget, withBudgetWatch, type BudgetWatchInput } from "../budget-watch.ts";
 import { ReviewOptions, type ReviewFlags } from "../domain/flags.ts";
@@ -240,6 +241,7 @@ export const runReview = (
     let record: ReviewRecord = { scope: settings.scope, focus: settings.focus, cache: null, adversarial: null };
     const job = yield* legacy(() => createJobRecord(workspace, "review", {
       base: options.base, agent: REVIEW_AGENT, model: model ?? null, routing, review: record, title: options.title ?? null, notify: options.notify === true,
+      ...jobLabels(raw),
     }));
     if (onJob) yield* Effect.sync(() => onJob(job.id));
     const store = yield* StateStore;

@@ -80,6 +80,9 @@ Command programs get a service with `yield* Name`; the command module exports
 | `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` |
 | `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | on `src/lib/worktree.ts` |
 | `AuditLog` | Audit lines of finished jobs, decoded with Schema | native on `src/lib/audit.ts` |
+| `PriceCache` | `<data dir>/prices.json`, decoded with Schema | native |
+| `Pricing` | The price table: the fresh cache, else the server's model prices (cached), else the stale cache; `pricing.fallback` fills the gaps; TTL on `Clock` | on `OpenCode`, `Settings`, `PriceCache` (`makePricing(source)` for other sources) |
+| `TokenEstimator` | Tokens of a prompt, its attachments and repository context, and their cost; `estimate.warn*` warnings | on `Pricing`, `Settings` (`makeTokenEstimator(sizeOf)`) |
 | `Clock`, `Console`, `Random` | Effect built-ins | default services; `TestClock`, `TestConsole` in tests |
 
 Rules:
@@ -127,7 +130,7 @@ a tag without an exit code does not compile.
 | Exit | Meaning | Tags |
 | ---: | --- | --- |
 | 0 | ok | - |
-| 1 | failed | `CommandFailedError`, `OpenCodeError`, `StateError`, `GitError`, `LockTimeoutError`, `TimeoutExceededError`, `SizeExceededError`, `WorktreeConflictError`, `VerifyFailedError`, `PermissionNeededError` |
+| 1 | failed | `CommandFailedError`, `OpenCodeError`, `StateError`, `GitError`, `LockTimeoutError`, `TimeoutExceededError`, `SizeExceededError`, `WorktreeConflictError`, `VerifyFailedError`, `PermissionNeededError`, `CapabilityMissingError` |
 | 2 | job still running | `JobRunningError` |
 | 3 | usage error | `UsageError` |
 | 4 | job not found or ambiguous | `NotFoundError` |
@@ -471,3 +474,11 @@ promise-based modules (`isolation`, `parallel`) and several commands through
 | --- | --- |
 | `locateJob` in `src/core/job-lookup.ts` (on `StateStore`) | `locateJob` in `src/lib/job-control.ts` |
 | `requireJob` in `src/core/job-lookup.ts` (`NotFoundError`; used by `answer`) | `requireJob` in `src/lib/cli.ts` |
+
+### Code without Effect, on purpose
+
+| Module | Why |
+| --- | --- |
+| `src/api.ts` | The code mode API is promise-based for scripts. |
+| `priceWith` in `src/core/services/Pricing.ts` | Its callers (`sessionUsage` in `src/lib/cost.ts`) are promise-based; it runs the `Pricing` program and loads it with a dynamic `import()`. |
+| `src/lib/step-hooks.ts`, `src/lib/tokens.ts`, `src/lib/capabilities.ts`, `src/lib/job-labels.ts` | Packs in `src/lib/job-hooks/` and the hooks use them; they must not load the Effect chunk (cold start). |

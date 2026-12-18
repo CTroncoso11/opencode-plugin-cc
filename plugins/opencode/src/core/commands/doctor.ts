@@ -2,7 +2,8 @@ import path from "node:path";
 import fs from "node:fs";
 import { Console, Effect, Layer, Option } from "effect";
 import { EXIT } from "../../lib/errors.ts";
-import { compareServerVersion } from "../../lib/version-check.ts";
+import { missingCapabilities } from "../../lib/capabilities.ts";
+import { compareServerVersion, compareVersions, parseVersion, UPDATE_COMMAND, type VersionCompat } from "../../lib/version-check.ts";
 import { commandInput } from "../cli.ts";
 import { DoctorOptions } from "../domain/flags.ts";
 import { opencodeVersion } from "../installation.ts";
@@ -36,6 +37,12 @@ const check = (name: string, status: CheckStatus, detail: string, hint: string |
 
 const V2_VERSION = /(?:^|\s)v?2\./;
 
+const serverIsOlder = ({ serverVersion, clientVersion }: VersionCompat): boolean => {
+  const server = parseVersion(serverVersion);
+  const client = parseVersion(clientVersion);
+  return server !== null && client !== null && compareVersions(server, client) < 0;
+};
+
 const installationChecks = Effect.gen(function* () {
   const binary = yield* (yield* Process).which("opencode");
   const version = Option.isSome(binary) ? yield* opencodeVersion(binary.value) : null;
@@ -64,10 +71,16 @@ const serverChecks = Effect.gen(function* () {
         ? check("opencode-server", "WARN", `OpenCode ${compat.serverVersion} answers, but the plugin needs an OpenCode 2.x server`, "Run an OpenCode 2.x server, or update the plugin.")
         : check("opencode-server", "WARN", `${serverUrl} not reachable`, "Start OpenCode or run: opencode service start"),
   ];
+  const update = `Update OpenCode: ${UPDATE_COMMAND}`;
   if (compat.warning) {
-    checks.push(check("opencode-client", "WARN", compat.warning, "Update the plugin."));
+    checks.push(check("opencode-client", "WARN", compat.warning, serverIsOlder(compat) ? update : "Update the plugin."));
   } else if (compat.serverVersion) {
     checks.push(check("opencode-client", "PASS", `server ${compat.serverVersion}, bundled client ${compat.clientVersion ?? "unknown"}`));
+  }
+  const missing = missingCapabilities(compat.serverVersion);
+  if (missing.length > 0) {
+    const needs = missing.map((info) => `${info.label} (>= ${info.minVersion})`).join("; ");
+    checks.push(check("opencode-capabilities", "WARN", `OpenCode ${compat.serverVersion ?? "unknown"} lacks: ${needs}`, update));
   }
   return checks;
 });

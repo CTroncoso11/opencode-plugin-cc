@@ -21,7 +21,7 @@ describe("settingSchema and parseConfigValue", () => {
 
   it("names the first unknown part", () => {
     rejects(() => settingSchema("nope"), /Unknown setting "nope"\. Settings: defaultModel/);
-    rejects(() => settingSchema("budgets.weeklyUSD"), /Unknown setting "budgets\.weeklyUSD"/);
+    rejects(() => settingSchema("budgets.yearlyUSD"), /Unknown setting "budgets\.yearlyUSD"/);
     rejects(() => settingSchema("notify.x"), /Unknown setting "notify\.x"/);
     rejects(() => settingSchema("profiles.bad name"), /Unknown setting "profiles\.bad name"/);
   });

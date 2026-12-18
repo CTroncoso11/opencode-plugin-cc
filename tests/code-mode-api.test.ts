@@ -27,6 +27,21 @@ const apiError = (kind: ErrorKind, exitCode: number, message?: RegExp) => (error
 
 const worktrees = async (repo: string): Promise<number> => (await runCommand("git", ["worktree", "list"], { cwd: repo })).stdout.trim().split("\n").length;
 
+describe("code mode API: job labels and references", () => {
+  it("stores name and tags, resolves @<name> and last, and lists by tag and name", async (t) => {
+    const repo = await setup(t);
+    const started = await oc.task("write n.txt=one", { cwd: repo, name: "labelled", tags: ["api", "x"] });
+    const done = await oc.wait("@labelled", { cwd: repo, maxWait: 60 });
+    assert.equal(done.id, started.id);
+    const summary = await oc.status("last", { cwd: repo });
+    assert.equal(summary.name, "labelled");
+    assert.deepEqual(summary.tags, ["api", "x"]);
+    assert.deepEqual((await oc.list({ cwd: repo, tags: ["api"] })).map((job) => job.id), [started.id]);
+    assert.deepEqual(await oc.list({ cwd: repo, name: "other" }), []);
+    await assert.rejects(oc.status("@failed", { cwd: repo }), apiError("not_found", 4));
+  });
+});
+
 describe("code mode API: tasks", () => {
   it("starts a task, waits for it and reads its status, result and list entry as data", async (t) => {
     const repo = await setup(t);

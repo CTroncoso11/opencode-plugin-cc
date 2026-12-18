@@ -3,7 +3,9 @@
 // hooks and the extension packs read settings too. The Effect core
 // reads them through the Settings service (src/core/services/Settings.ts).
 
-import { CONFIG_DEFAULTS, GLOBAL_SCOPE, type Config, type ConfigKey, type ModelChoice } from "../core/domain/config.ts";
+import {
+  APPROVAL_ACTIONS, CONFIG_DEFAULTS, GLOBAL_SCOPE, NOTIFICATION_EVENTS, type Config, type ConfigKey, type ModelChoice,
+} from "../core/domain/config.ts";
 import { usageError } from "./errors.ts";
 import { isRecord, type JsonRecord } from "./json.ts";
 import { parseModel } from "./opencode-server.ts";
@@ -16,13 +18,14 @@ export const MODEL_ENV = "OPENCODE_PLUGIN_MODEL";
 export const MAX_TIMEOUT_MS = 24 * 86_400_000;
 
 const NAME = /^[A-Za-z0-9][\w.-]*$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export type SettingSpec =
   | { readonly type: "object"; readonly keys: Readonly<Record<string, SettingSpec>>; readonly required?: ReadonlyArray<string> }
   | { readonly type: "map" | "array"; readonly of: SettingSpec }
   | { readonly type: "count"; readonly max?: number }
   | { readonly type: "enum"; readonly values: ReadonlyArray<string> }
-  | { readonly type: "model" | "modelId" | "usd" | "boolean" | "string" | "name" };
+  | { readonly type: "model" | "modelId" | "usd" | "boolean" | "string" | "name" | "url" | "envName" };
 
 type ObjectSpec = Extract<SettingSpec, { type: "object" }>;
 
@@ -32,6 +35,8 @@ const usd = { type: "usd" } as const;
 const bool = { type: "boolean" } as const;
 const text = { type: "string" } as const;
 const name = { type: "name" } as const;
+const url = { type: "url" } as const;
+const percent = { type: "count", max: 100 } as const;
 
 /** The shape of every setting. Nested objects are listed by key; maps take any name. */
 export const CONFIG_SCHEMA = {
@@ -41,7 +46,7 @@ export const CONFIG_SCHEMA = {
     profiles: { type: "map", of: { type: "modelId" } },
     commandModels: { type: "object", keys: { task: model, review: model, gate: model, verify: model } },
     escalate: { type: "array", of: name },
-    budgets: { type: "object", keys: { dailyUSD: usd, perJobUSD: usd } },
+    budgets: { type: "object", keys: { dailyUSD: usd, perJobUSD: usd, weeklyUSD: usd, monthlyUSD: usd, alertPercents: { type: "array", of: percent } } },
     limits: { type: "object", keys: { maxFiles: count, maxLines: count, maxSteps: count, timeoutMs: { type: "count", max: MAX_TIMEOUT_MS } } },
     protectedPaths: { type: "array", of: text },
     gate: { type: "object", keys: { model, skipUnchanged: bool } },
@@ -53,6 +58,37 @@ export const CONFIG_SCHEMA = {
       type: "map",
       of: { type: "object", required: ["prompt"], keys: { prompt: text, model, agent: name } },
     },
+    estimate: { type: "object", keys: { warnUSD: usd, warnTokens: count, outputTokens: count } },
+    pricing: {
+      type: "object",
+      keys: {
+        ttlMs: count,
+        fallback: {
+          type: "array",
+          of: { type: "object", required: ["model", "input", "output"], keys: { model: { type: "modelId" }, input: usd, output: usd, cacheRead: usd, cacheWrite: usd } },
+        },
+      },
+    },
+    routing: {
+      type: "object",
+      keys: {
+        cheapFirst: bool, cheapModel: model, reviewSmallModel: model, reviewLargeModel: model, reviewLargeLines: count,
+        planModel: model, buildModel: model, fallback: { type: "array", of: model }, adaptive: bool, localModel: model, warnDisagreement: bool,
+      },
+    },
+    sessions: { type: "object", keys: { sticky: bool, stickyTtlMs: count } },
+    cache: { type: "object", keys: { resultTtlMs: count } },
+    prompt: { type: "object", keys: { maxChars: count, maxFileBytes: count, maxFiles: count, inputTokenBudget: count } },
+    codegraph: { type: "object", keys: { enabled: bool } },
+    verify: { type: "object", keys: { relatedTests: bool, maxRetries: count } },
+    stall: { type: "object", keys: { idleMs: count, repeatLimit: count, action: { type: "enum", values: ["warn", "abort"] } } },
+    checkpoints: { type: "object", keys: { intervalSteps: count } },
+    worktreePool: { type: "object", keys: { size: count } },
+    notifications: { type: "object", keys: { ntfy: url, discord: url, slack: url, events: { type: "array", of: { type: "enum", values: NOTIFICATION_EVENTS } } } },
+    approvalRules: { type: "array", of: { type: "object", required: ["path", "action"], keys: { path: text, action: { type: "enum", values: APPROVAL_ACTIONS } } } },
+    team: { type: "object", keys: { configFile: text } },
+    batch: { type: "object", keys: { enabled: bool, maxTasks: count } },
+    billing: { type: "object", keys: { compare: bool, keys: { type: "map", of: { type: "envName" } } } },
   },
 } as const satisfies ObjectSpec & { readonly keys: Readonly<Record<ConfigKey, SettingSpec>> };
 
@@ -134,6 +170,12 @@ function validateValue(spec: SettingSpec, value: unknown, at: string, checkModel
     case "name":
       if (typeof value !== "string" || !NAME.test(value)) fail("a name");
       return;
+    case "url":
+      if (typeof value !== "string" || !isWebUrl(value)) fail("an http:// or https:// URL");
+      return;
+    case "envName":
+      if (typeof value !== "string" || !ENV_NAME.test(value)) fail("the name of an environment variable (the value is read from it, never stored)");
+      return;
     case "modelId":
       if (typeof value !== "string") return fail("provider/model[#variant]");
       parseModel(value);
@@ -144,6 +186,11 @@ function validateValue(spec: SettingSpec, value: unknown, at: string, checkModel
       checkModel(value, at);
       return;
   }
+}
+
+function isWebUrl(value: string): boolean {
+  const parsed = URL.canParse(value) ? new URL(value) : null;
+  return parsed?.protocol === "https:" || parsed?.protocol === "http:";
 }
 
 const anyModel: ModelCheck = () => {};
@@ -177,6 +224,22 @@ function typed(merged: Readonly<JsonRecord>): Config {
     retention: pick("retention"),
     crossReview: pick("crossReview"),
     recipes: pick("recipes"),
+    estimate: pick("estimate"),
+    pricing: pick("pricing"),
+    routing: pick("routing"),
+    sessions: pick("sessions"),
+    cache: pick("cache"),
+    prompt: pick("prompt"),
+    codegraph: pick("codegraph"),
+    verify: pick("verify"),
+    stall: pick("stall"),
+    checkpoints: pick("checkpoints"),
+    worktreePool: pick("worktreePool"),
+    notifications: pick("notifications"),
+    approvalRules: pick("approvalRules"),
+    team: pick("team"),
+    batch: pick("batch"),
+    billing: pick("billing"),
   };
 }
 
@@ -219,7 +282,7 @@ export function settingSchema(keyPath: KeyPath): SettingSpec {
   return spec;
 }
 
-const TEXTUAL = new Set(["model", "modelId", "string", "name", "enum"]);
+const TEXTUAL = new Set(["model", "modelId", "string", "name", "enum", "url", "envName"]);
 
 /**
  * Turn the text given on the command line into a value of the setting's type.

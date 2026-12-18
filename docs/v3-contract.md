@@ -155,6 +155,38 @@ by key; lists and plain values replace.
 | `crossReview` | boolean | `false` |
 | `recipes` | `{ name: { prompt, model?, agent? } }`; `prompt` is required | `{}` |
 
+Settings for the next packs (see [next/README.md](next/README.md)). They are
+validated and merged like the others; a pack reads them with `getConfig` (or
+`Settings.get`) and never adds keys of its own. A budget "per project" is the
+value in the workspace scope (`config --scope workspace`).
+
+| Setting | Type | Default |
+| --- | --- | --- |
+| `budgets.weeklyUSD`, `budgets.monthlyUSD` | USD >= 0 | unset |
+| `budgets.alertPercents` | list of whole numbers 0 to 100 | unset (`DEFAULT_ALERT_PERCENTS`: 80, 100) |
+| `estimate` | `{ warnUSD, warnTokens, outputTokens }` | `{ outputTokens: 2000 }` |
+| `pricing` | `{ ttlMs, fallback: [{ model, input, output, cacheRead?, cacheWrite? }] }`, USD per 1M tokens | `{ ttlMs: 86400000, fallback: [] }` |
+| `routing` | `{ cheapFirst, cheapModel, reviewSmallModel, reviewLargeModel, reviewLargeLines, planModel, buildModel, fallback: [model], adaptive, localModel, warnDisagreement }` | `{ cheapFirst: false, reviewLargeLines: 400, fallback: [], adaptive: false, warnDisagreement: true }` |
+| `sessions` | `{ sticky, stickyTtlMs }` | `{ sticky: false, stickyTtlMs: 1800000 }` |
+| `cache` | `{ resultTtlMs }` (0: off) | `{ resultTtlMs: 0 }` |
+| `prompt` | `{ maxChars, maxFileBytes, maxFiles, inputTokenBudget }` | `{}` |
+| `codegraph` | `{ enabled }` | `{ enabled: false }` |
+| `verify` | `{ relatedTests, maxRetries }` | `{ relatedTests: false }` |
+| `stall` | `{ idleMs, repeatLimit, action: "warn" \| "abort" }` | `{ idleMs: 300000, repeatLimit: 5, action: "warn" }` |
+| `checkpoints` | `{ intervalSteps }` (0: off) | `{ intervalSteps: 0 }` |
+| `worktreePool` | `{ size }` (0: off) | `{ size: 0 }` |
+| `notifications` | `{ ntfy, discord, slack }` (http(s) URLs), `events: ["completed" \| "failed" \| "stopped" \| "waiting" \| "budget"]` | `{ events: ["completed", "failed", "stopped"] }` |
+| `approvalRules` | `[{ path: glob, action: "allow" \| "ask" \| "deny" }]` | `[]` |
+| `team` | `{ configFile }` | `{}` |
+| `batch` | `{ enabled, maxTasks }` | `{ enabled: false, maxTasks: 10 }` |
+| `billing` | `{ compare, keys: { provider: ENV_VAR_NAME } }`; only the names of environment variables are stored, the keys are read from them | `{ compare: false, keys: {} }` |
+
+Model values (`routing.*Model`, `routing.fallback`) may be profile names, as
+everywhere. The Effect Schema of every group is in
+`src/core/domain/config.ts` (`ConfigSettings`); the validation table is
+`CONFIG_SCHEMA` in `src/lib/config.ts` (the hooks read settings without
+Effect). A test keeps both key lists equal.
+
 Names (profiles, recipes, agents) are letters, digits, `.`, `_` and `-`. A bare
 model value (no `/`) must name a profile.
 
@@ -358,6 +390,10 @@ a section or a wrapper in the pack's own module; do not edit the base sections.
 
 ## src/lib/job-hooks.ts: task lifecycle hooks
 
+Per-step events (step start and end, tool calls, files changed, tokens,
+timings) go to step hooks: `registerStepHook` in `src/lib/step-hooks.ts`, see
+[next/README.md](next/README.md#step-events-per-step-hooks).
+
 `registerJobHook({ id, onBeforePrompt?, onProgress?, onAfterRun? })` adds a
 hook, or replaces the hook with the same `id`. Hooks run in registration order
 and are awaited. Also: `unregisterJobHook(id)`, `listJobHooks(event?)`.
@@ -533,6 +569,8 @@ Keys added in schema version 3 (`null` when the job record has no such value;
 | `verify` | `{ cmd, state: "passed"\|"failed"\|"pending", passed, attempts, retries }` | `verify` (`retries = max(attempts - 1, 0)`, no output) |
 | `planApproval` | `{ status, approvedBy?, approvedAt?, supersededBy? }` | `planApproval` |
 | `budget` | `{ limits, warnings, stopReason, stopKind, spentUSD, remainingUSD }` | `limits`, `limitWarnings`, `stopReason`, `usage.costUSD`, else `progress.costUSD` (the live cost of a running job) |
+| `name` | string or `null` | `name` (`--name`) |
+| `tags` | list of strings, `[]` without tags | `tags` (`--tag`) |
 
 ## Names
 
@@ -576,6 +614,23 @@ blocking).
 
 Slash commands (`commands/*.md`): `cost`, `undo`, `followup`, `models`,
 `config`, `answer`, `ship-task`, `fanout`, plus updates to the existing ones.
+
+## Job references and labels (src/lib/jobs.ts, src/lib/job-labels.ts)
+
+Every lookup of a job by reference goes through `findJobReference(items, ref,
+view)` (`matchJobReference(jobs, ref)` for job records): the CLI
+(`requireJob`, `locateJob` on both sides), the code mode API and the MCP
+tools. A reference is an exact ID, a symbolic reference, or a unique ID prefix.
+Symbolic references pick the newest match by `createdAt` and are never
+ambiguous: `last` / `@last` / `@latest` (any job), `@running` (active),
+`@failed`, `@completed`, `@cancelled`, `@latest-<type>` and `@<name>`.
+
+`task` and `review` take `--name <name>` and `--tag <tag>` (repeatable, or
+comma-separated). `createJobRecord` stores them as `name` and `tags` from
+`request.flags` (review passes `jobLabels(flags)`); `parseJobName` refuses the
+reserved words (`isReservedJobName`). `status --name/--tag` and the API's
+`list({ name, tags })` filter with `parseJobFilters` and `filterJobs` in
+`src/lib/job-filters.ts`.
 
 ## Code mode API
 

@@ -48,7 +48,7 @@ test("the schema lists the old keys first, unchanged, then the new ones", () => 
   assert.deepEqual(JOB_VIEW_KEYS.slice(0, OLD_KEYS.length), OLD_KEYS);
   assert.equal(STATUS_SCHEMA_VERSION, 3);
   assert.deepEqual(JOB_VIEW_KEYS.slice(OLD_KEYS.length), [
-    "usage", "profile", "routing", "escalation", "worktree", "isolation", "undone", "queue", "verify", "planApproval", "budget",
+    "usage", "profile", "routing", "escalation", "worktree", "isolation", "undone", "queue", "verify", "planApproval", "budget", "name", "tags",
   ]);
 });
 

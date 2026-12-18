@@ -6,7 +6,7 @@ import { eventSessionId, WAKE_TYPES } from "../../lib/session-events.ts";
 import { sessionMessages, usageForSession } from "../../lib/usage.ts";
 import {
   connect, discoverServer, extractResponseText, formatModel, isServerRunning, listModelsSettled, MODEL_TYPES, serverVersion, validateModel,
-  type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage,
+  type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage, type SubscribeInput,
 } from "../../lib/opencode-server.ts";
 import { lenientDecoder } from "../domain/decode.ts";
 import { Activity } from "../domain/job.ts";
@@ -61,6 +61,8 @@ export class OpenCode extends Context.Service<OpenCode, {
   readonly sessionUsage: (client: CompanionClient, sessionId: string, sinceMs: number) => Effect.Effect<Usage, OpenCodeError>;
   /** One value per event that shows the session did something; ends or fails when the event stream drops, and is empty without a stream. */
   readonly sessionActivity: (client: CompanionClient, sessionId: string) => Stream.Stream<void, OpenCodeError>;
+  /** The session's server events of these types, undecoded; ends or fails when the event stream drops, and is empty without a stream. */
+  readonly sessionEvents: (client: CompanionClient, sessionId: string, types: ReadonlyArray<EventType>) => Stream.Stream<ServerEvent, OpenCodeError>;
   /** Interrupt a session on the server. */
   readonly abortSession: (client: CompanionClient, sessionId: string) => Effect.Effect<void, OpenCodeError>;
   /** The text of the last assistant message since `sinceMs`; empty when there is none or it cannot be read. */
@@ -80,6 +82,10 @@ const decodeBackgroundJobs = Schema.decodeUnknownOption(Schema.Array(BackgroundJ
 let modelDecoder: ReturnType<typeof lenientDecoder<typeof ModelEntryFields>> | undefined;
 /** Built on first use, so the commands that never list models do not pay for it. */
 const decodeModel = (raw: unknown) => (modelDecoder ??= lenientDecoder(ModelEntryFields))(raw);
+
+/** The listed models that decode; the others are left out. */
+export const decodeModels = (listed: ReadonlyArray<unknown>): ReadonlyArray<ModelEntry> =>
+  listed.flatMap((model): ReadonlyArray<ModelEntry> => Option.toArray(decodeModel(model)));
 
 const openCodeError = (text: (cause: unknown) => string) => (cause: unknown) => new OpenCodeError({ message: text(cause), cause });
 
@@ -114,14 +120,23 @@ const command = (client: CompanionClient, sessionId: string, name: string, text:
 const client = (directory: string, options: { readonly start?: boolean } = {}) =>
   Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });
 
-const sessionActivity = (connected: CompanionClient, sessionId: string): Stream.Stream<void, OpenCodeError> => {
+/** A server event as the stream yields it; decode its fields with Schema. */
+export interface ServerEvent {
+  readonly type: string;
+}
+
+export type EventType = NonNullable<NonNullable<SubscribeInput>["types"]>[number];
+
+const sessionEvents = (connected: CompanionClient, sessionId: string, types: ReadonlyArray<EventType>): Stream.Stream<ServerEvent, OpenCodeError> => {
   const subscribe = connected.subscribeEvents?.bind(connected);
   if (!subscribe) return Stream.empty;
-  return Stream.fromAsyncIterable(subscribe({ types: [...WAKE_TYPES] }), toOpenCodeError).pipe(
+  return Stream.fromAsyncIterable(subscribe({ types: [...types] }), toOpenCodeError).pipe(
     Stream.filter((event) => eventSessionId(event) === sessionId),
-    Stream.map(() => undefined),
   );
 };
+
+const sessionActivity = (connected: CompanionClient, sessionId: string): Stream.Stream<void, OpenCodeError> =>
+  sessionEvents(connected, sessionId, WAKE_TYPES).pipe(Stream.map(() => undefined));
 
 const models = (directory: string, { all }: { readonly all: boolean }) =>
   Effect.gen(function* () {
@@ -130,7 +145,7 @@ const models = (directory: string, { all }: { readonly all: boolean }) =>
     // Asked after the list: in a folder the server has not loaded yet, an earlier answer has no default.
     const serverDefault = yield* Effect.promise(() => connected.defaultModel().then(formatModel, () => null));
     return {
-      models: listed.data.flatMap((model): ReadonlyArray<ModelEntry> => Option.toArray(decodeModel(model))),
+      models: decodeModels(listed.data),
       listed: listed.data.length,
       complete: listed.settled,
       serverDefault,
@@ -180,6 +195,7 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
   command,
   sessionUsage: (connected, sessionId, sinceMs) => request(() => usageForSession(connected, sessionId, sinceMs)),
   sessionActivity,
+  sessionEvents,
   abortSession: (connected, sessionId) => request(() => connected.abortSession(sessionId).then(() => undefined)),
   partialOutput: (connected, sessionId, sinceMs) =>
     Effect.promise(async () => {
