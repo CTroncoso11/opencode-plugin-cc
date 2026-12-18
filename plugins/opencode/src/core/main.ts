@@ -35,6 +35,18 @@ const COMMANDS = {
     const { cancel, layer } = await import("./commands/cancel.ts");
     return runCommand("cancel", cancel(argv), layer);
   },
+  followup: async (argv) => {
+    const { followup, layer } = await import("./commands/followup.ts");
+    return runCommand("followup", followup(argv), layer);
+  },
+  statusline: async (argv) => {
+    const { statusline, layer } = await import("./commands/statusline.ts");
+    return runCommand("statusline", statusline(argv), layer);
+  },
+  "sync-rules": async (argv) => {
+    const { syncRules, layer } = await import("./commands/sync-rules.ts");
+    return runCommand("sync-rules", syncRules(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof COMMANDS;

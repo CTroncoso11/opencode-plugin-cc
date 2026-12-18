@@ -2,6 +2,8 @@
 
 import { Duration, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
+import type { AuditEntry, AuditFilter } from "../../plugins/opencode/src/core/domain/audit.ts";
+import { CONFIG_DEFAULTS, GLOBAL_SCOPE, type Config } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CommandFailedError, OpenCodeError, UsageError } from "../../plugins/opencode/src/core/errors.ts";
@@ -12,6 +14,7 @@ import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts
 import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
+import { Settings } from "../../plugins/opencode/src/core/services/Settings.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
@@ -40,6 +43,10 @@ export interface World {
   readonly alivePids?: ReadonlyArray<number>;
   /** The client OpenCode.client returns; without one it fails. */
   readonly client?: ConnectedClient;
+  /** Stored settings by scope: GLOBAL_SCOPE or a workspace path. */
+  readonly settings?: Readonly<Record<string, Partial<Config>>>;
+  /** Audit log entries; `workspace` names the log each one is in. */
+  readonly audit?: ReadonlyArray<AuditEntry>;
 }
 
 export interface Recorder {
@@ -53,15 +60,16 @@ export interface Recorder {
   readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
   readonly killed: number[];
   readonly audited: string[];
+  readonly auditReads: AuditFilter[];
 }
 
-export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
+export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace;
 
 const notInTests = (what: string) => Effect.die(`${what} is not available in unit tests`);
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
-    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], audited: [],
+    healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], audited: [], auditReads: [],
   };
   const stateOf = (workspace: string): WorkspaceState => ({
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
@@ -79,7 +87,15 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         return true;
       }),
       append: () => Effect.succeed(false),
-      read: () => Effect.succeed([]),
+      read: (filter = {}) => Effect.sync(() => {
+        recorder.auditReads.push(filter);
+        const since = filter.sinceMs ?? 0;
+        const until = filter.untilMs ?? Infinity;
+        return (world.audit ?? []).filter((entry) => {
+          const at = Date.parse(entry.ts);
+          return (!filter.workspace || entry.workspace === filter.workspace) && at >= since && at < until;
+        });
+      }),
     }),
     Layer.succeed(Git, {
       root: () => Effect.succeed(Option.none()),
@@ -127,6 +143,14 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     }),
     Layer.succeed(ReviewGate, {
       resetBaseline: (workspace) => Effect.sync(() => void recorder.gateResets.push(workspace)),
+    }),
+    Layer.succeed(Settings, {
+      get: (workspace) => Effect.succeed({
+        ...CONFIG_DEFAULTS, ...world.settings?.[GLOBAL_SCOPE], ...(workspace ? world.settings?.[workspace] : {}),
+      }),
+      scope: (scope) => Effect.succeed({ ...world.settings?.[scope] }),
+      set: () => notInTests("Settings.set"),
+      model: () => notInTests("Settings.model"),
     }),
     Layer.succeed(StateStore, {
       load: (workspace) => Effect.sync(() => stateOf(workspace)),

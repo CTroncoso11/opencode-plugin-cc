@@ -19,18 +19,20 @@ imported `effect`, every one of them would load Effect: about 400 ms per
 process from source, and a bigger bundle. `import type` is erased, so it is
 free.
 
-Migrated so far (`src/lib/`): `args`, `auto-heal`, `claude-session`, `cli`,
-`command-name`, `commands` (the subcommand registry), `config`, `errors`,
-`extensions` (the pack list), `file-lock`, `fs`, `hook-input`, `job-control`,
-`job-filters`, `job-hooks`, `jobs`, `json`, `opencode-server`,
-`orphan-launcher`, `plugin-paths`, `process`, `progress-text`, `render`,
-`run-signal`, `state`, `task-launch`, `task-options`, `task-runner` (loads
-`src/core/task-runner.ts` on its first run), `tracked-jobs`, `workspace`.
+Migrated so far (`src/lib/`): `args`, `attachments`, `auto-heal`,
+`claude-session`, `cli`, `command-name`, `commands` (the subcommand registry),
+`config`, `errors`, `extensions` (the pack list), `file-lock`, `fs`,
+`hook-input`, `job-control`, `job-filters`, `job-hooks`, `jobs`, `json`,
+`notify`, `opencode-server`, `orphan-launcher`, `plugin-paths`, `process`,
+`progress-text`, `recipes`, `render`, `rules-sync`, `run-signal`, `state`,
+`task-launch`, `task-options`, `task-runner` (loads `src/core/task-runner.ts`
+on its first run), `tracked-jobs`, `workspace`; the packs
+`report-sections/ux` and `job-hooks/ux`.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), the
-subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`
-and `cancel`, and the entry points `src/opencode-companion.ts` and
+subcommands `setup`, `status`, `task`, `task-worker`, `task-resume-candidate`,
+`cancel`, `followup`, `statusline` and `sync-rules`, and the entry points `src/opencode-companion.ts` and
 `src/session-lifecycle-hook.ts`. `src/core/legacy.ts` calls JavaScript that is
 not migrated yet: `legacyPromise` passes the command's interruption on as a
 run signal (`src/lib/run-signal.ts`), so a task run started deep inside
@@ -102,6 +104,9 @@ export { a, b } from "../../src/lib/<name>.ts";
 ```
 
 - List the names; no `export *`. A name nobody imports any more is left out.
+- A pack keeps its old path as a shim too (`import "../../../src/lib/job-hooks/<pack>.ts";`).
+  `EXTENSIONS` lists only the `.ts` file, and `tests/extensions.test.ts` treats
+  a `.mjs` pack with a `.ts` twin as its shim.
 - A JSDoc type the JavaScript still needs comes through a typedef:
   `/** @typedef {import("../../src/lib/<name>.ts").C} C */`.
 - An entry point keeps its path too: `scripts/lib/orphan-launcher.mjs` is

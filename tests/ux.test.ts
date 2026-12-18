@@ -1,30 +1,42 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, it, test } from "node:test";
+import { describe, it, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { cli, serveV2 } from "./v2-fixture.mjs";
-import { filterJobs, jobTitle, parseLimit, parseStatusFilter } from "../plugins/opencode/scripts/lib/job-filters.mjs";
-import { applyRecipe, BUILTIN_RECIPES } from "../plugins/opencode/scripts/lib/recipes.mjs";
-import { promptFiles, resolveAttachments } from "../plugins/opencode/scripts/lib/attachments.mjs";
-import { notificationCommand } from "../plugins/opencode/scripts/lib/notify.mjs";
-import { collectRules, mergeBlock, removeBlock, renderBlock, BLOCK_START } from "../plugins/opencode/scripts/lib/rules-sync.mjs";
-import { formatStatusline } from "../plugins/opencode/scripts/commands/statusline.mjs";
-import { isPathInside } from "../plugins/opencode/scripts/lib/fs.mjs";
-import { validateAgent } from "../plugins/opencode/scripts/lib/opencode-server.mjs";
-import { renderResult } from "../plugins/opencode/scripts/lib/render.mjs";
-import { sessionDeepLink } from "../plugins/opencode/scripts/lib/report-sections/ux.mjs";
+import { field, jsonField, records, usageError } from "./support.ts";
+import { cli, serveV2, type RecordedCall } from "./v2-fixture.mjs";
+import { filterJobs, parseLimit, parseStatusFilter } from "../plugins/opencode/src/lib/job-filters.ts";
+import { jobTitle, type TitledJob } from "../plugins/opencode/src/lib/jobs.ts";
+import { applyRecipe, BUILTIN_RECIPES } from "../plugins/opencode/src/lib/recipes.ts";
+import { promptFiles, resolveAttachments } from "../plugins/opencode/src/lib/attachments.ts";
+import { notificationCommand } from "../plugins/opencode/src/lib/notify.ts";
+import { collectRules, mergeBlock, removeBlock, renderBlock, BLOCK_START } from "../plugins/opencode/src/lib/rules-sync.ts";
+import { formatStatusline } from "../plugins/opencode/src/core/commands/statusline.ts";
+import { isPathInside } from "../plugins/opencode/src/lib/fs.ts";
+import { validateAgent, type AgentInfo } from "../plugins/opencode/src/lib/opencode-server.ts";
+import { renderResult } from "../plugins/opencode/src/lib/render.ts";
+import { sessionDeepLink } from "../plugins/opencode/src/lib/report-sections/ux.ts";
 
-function tmp(t, prefix) {
+function tmp(t: TestContext, prefix: string): string {
   const dir = createTmpDir(prefix);
   t.after(() => cleanupTmpDir(dir));
   return fs.realpathSync.native(dir);
 }
 
-function promptCalls(calls) {
+function promptCalls(calls: ReadonlyArray<RecordedCall>): RecordedCall[] {
   return calls.filter((c) => c.path.endsWith("/prompt"));
 }
+
+const lastPromptText = (calls: ReadonlyArray<RecordedCall>): unknown => field(promptCalls(calls).at(-1)?.body, "text");
+
+const lastBody = (calls: ReadonlyArray<RecordedCall>, suffix: string): unknown => calls.filter((c) => c.path.endsWith(suffix)).at(-1)?.body;
+
+const jobIdIn = (stdout: string): string => {
+  const id = /## Job: (\S+)/.exec(stdout)?.[1];
+  assert.ok(id, stdout);
+  return id;
+};
 
 describe("job filters", () => {
   const jobs = [
@@ -37,11 +49,12 @@ describe("job filters", () => {
   it("titles come from --title or the recipe, never from the prompt", () => {
     assert.equal(jobTitle(jobs[1]), "Write docs");
     assert.equal(jobTitle(jobs[2]), "tests recipe");
-    assert.equal(jobTitle({ request: { taskText: "secret prompt" } }), null);
+    const untitled: TitledJob = { request: { taskText: "secret prompt" } };
+    assert.equal(jobTitle(untitled), null);
   });
 
   it("filters by status, status group and title", () => {
-    const ids = (filters) => filterJobs(jobs, filters).map((j) => j.id);
+    const ids = (filters: Parameters<typeof filterJobs>[1]) => filterJobs(jobs, filters).map((j) => j.id);
     assert.deepEqual(ids({ status: ["active"] }), ["a"]);
     assert.deepEqual(ids({ status: ["finished"] }), ["b", "c", "d"]);
     assert.deepEqual(ids({ status: parseStatusFilter("Failed, cancelled") }), ["c", "d"]);
@@ -50,8 +63,8 @@ describe("job filters", () => {
   });
 
   it("rejects bad --status and --limit values", () => {
-    assert.throws(() => parseStatusFilter("done!"), /--status needs/);
-    assert.throws(() => parseLimit("0"), /--limit needs/);
+    assert.throws(() => parseStatusFilter("done!"), usageError(/--status needs/));
+    assert.throws(() => parseLimit("0"), usageError(/--limit needs/));
     assert.equal(parseLimit("3"), 3);
     assert.equal(parseLimit(undefined), null);
   });
@@ -61,7 +74,7 @@ describe("recipes", () => {
   it("puts the task at {{task}} or after the template", () => {
     assert.equal(applyRecipe("Do {{task}} now", "X"), "Do X now");
     assert.equal(applyRecipe("Template\n", "X"), "Template\n\nX");
-    for (const name of ["tests", "bugfix", "refactor", "docs"]) assert.match(BUILTIN_RECIPES[name].prompt, /\{\{task\}\}/);
+    for (const name of ["tests", "bugfix", "refactor", "docs"]) assert.match(BUILTIN_RECIPES[name]?.prompt ?? "", /\{\{task\}\}/);
   });
 });
 
@@ -74,12 +87,12 @@ describe("attachments", () => {
     fs.writeFileSync(path.join(outside, "b.js"), "x");
     const files = resolveAttachments(["src/a.js", "src", path.join(workspace, "src", "a.js")], workspace, workspace);
     assert.deepEqual(files, [path.join(workspace, "src", "a.js"), path.join(workspace, "src")]);
-    assert.throws(() => resolveAttachments([path.join(outside, "b.js")], workspace, workspace), /outside the workspace/);
-    assert.throws(() => resolveAttachments(["../missing-ux-file-7"], workspace, workspace), /no such file/);
-    assert.throws(() => resolveAttachments(["missing.js"], workspace, workspace), /no such file/);
-    const [part] = promptFiles([files[0]]);
-    assert.equal(part.name, "a.js");
-    assert.equal(fileURLToPath(part.uri), files[0]);
+    assert.throws(() => resolveAttachments([path.join(outside, "b.js")], workspace, workspace), usageError(/outside the workspace/));
+    assert.throws(() => resolveAttachments(["../missing-ux-file-7"], workspace, workspace), usageError(/no such file/));
+    assert.throws(() => resolveAttachments(["missing.js"], workspace, workspace), usageError(/no such file/));
+    const [part] = promptFiles([files[0] ?? ""]);
+    assert.equal(part?.name, "a.js");
+    assert.equal(fileURLToPath(part?.uri ?? ""), files[0]);
   });
 });
 
@@ -87,7 +100,7 @@ describe("notifications", () => {
   it("builds a command for each platform without putting text in a script", () => {
     const win = notificationCommand("win32", "Title 'x'", "Body $(evil)");
     assert.equal(win.command, "powershell.exe");
-    const script = Buffer.from(win.args.at(-1), "base64").toString("utf16le");
+    const script = Buffer.from(win.args.at(-1) ?? "", "base64").toString("utf16le");
     assert.match(script, /ToastNotificationManager/);
     assert.doesNotMatch(script, /evil/);
     assert.deepEqual(win.env, { OPENCODE_NOTIFY_TITLE: "Title 'x'", OPENCODE_NOTIFY_BODY: "Body $(evil)" });
@@ -96,7 +109,7 @@ describe("notifications", () => {
     assert.deepEqual(mac.args.slice(-2), ["T", "B"]);
     const linux = notificationCommand("linux", "T", "-B");
     assert.deepEqual(linux, { command: "notify-send", args: ["--app-name=OpenCode", "--", "T", "-B"] });
-    assert.ok(notificationCommand("linux", "T", "x".repeat(500)).args.at(-1).length <= 240);
+    assert.ok((notificationCommand("linux", "T", "x".repeat(500)).args.at(-1) ?? "").length <= 240);
   });
 });
 
@@ -108,9 +121,10 @@ describe("rules sync", () => {
     fs.writeFileSync(path.join(workspace, "docs", "extra.md"), "- extra rule\n@../CLAUDE.md\n");
     const rules = collectRules(workspace);
     assert.equal(rules.length, 1);
-    assert.match(rules[0].text, /- be brief\n- extra rule\n/);
-    assert.match(rules[0].text, /@\.\.\/outside\.md/, "imports outside the workspace stay as written");
-    assert.match(rules[0].text, /```\n@docs\/extra\.md\n```/, "code blocks are not expanded");
+    const text = rules[0]?.text ?? "";
+    assert.match(text, /- be brief\n- extra rule\n/);
+    assert.match(text, /@\.\.\/outside\.md/, "imports outside the workspace stay as written");
+    assert.match(text, /```\n@docs\/extra\.md\n```/, "code blocks are not expanded");
 
     const block = renderBlock(rules);
     assert.equal(mergeBlock(null, block), block);
@@ -139,10 +153,13 @@ describe("paths", () => {
 
 describe("agent validation", () => {
   it("reads the list again while the server is still loading the directory", async () => {
-    const answers = [{ data: [] }, { data: [{ id: "build", mode: "primary" }] }];
-    const client = { listAgents: async () => answers.shift() ?? { data: [{ id: "build", mode: "primary" }] } };
+    const build: AgentInfo = {
+      id: "build", name: "build", mode: "primary", hidden: false, permissions: [], request: { settings: {}, headers: {}, body: {} },
+    };
+    const answers: Array<{ data: AgentInfo[] }> = [{ data: [] }, { data: [build] }];
+    const client = { listAgents: () => Promise.resolve(answers.shift() ?? { data: [build] }) };
     await assert.rejects(validateAgent(client, "nonexistent-agent"), /Unknown agent "nonexistent-agent"\. Agents: build\./);
-    await validateAgent({ listAgents: async () => { throw new Error("down"); } }, "anything");
+    await validateAgent({ listAgents: () => Promise.reject(new Error("down")) }, "anything");
   });
 });
 
@@ -202,11 +219,13 @@ test("task --title --recipe --file: the prompt, attachments and job fields; stat
 
   const done = await run("task", "--title", " Parser tests ", "--recipe", "tests", "--file", "src/a.js", "--file", "src", "the parser");
   assert.equal(done.exitCode, 0, done.stderr);
-  const body = promptCalls(calls)[0].body;
-  assert.match(body.text, /^Write or extend automated tests/);
-  assert.match(body.text, /Target:\nthe parser$/);
-  assert.deepEqual(body.files.map((f) => f.name), ["a.js", "src"]);
-  assert.equal(fileURLToPath(body.files[0].uri), path.join(workspace, "src", "a.js"));
+  const body = promptCalls(calls)[0]?.body;
+  const text = String(field(body, "text"));
+  assert.match(text, /^Write or extend automated tests/);
+  assert.match(text, /Target:\nthe parser$/);
+  const files = records(field(body, "files"));
+  assert.deepEqual(files.map((f) => f["name"]), ["a.js", "src"]);
+  assert.equal(fileURLToPath(String(files[0]?.["uri"])), path.join(workspace, "src", "a.js"));
   for (const line of ["- **Title**: Parser tests", "- **Recipe**: tests", "- **Attached**: src/a.js, src", "- **Open in OpenCode**: opencode://session/ses_fixture"]) {
     assert.ok(done.stdout.includes(line), line);
   }
@@ -220,19 +239,19 @@ test("task --title --recipe --file: the prompt, attachments and job fields; stat
   await run("config", "--scope", "workspace", "--set", 'recipes.ask={"prompt":"Answer only: {{task}}","agent":"plan"}');
   const asked = await run("task", "--recipe", "ask", "--title", "Question", "why");
   assert.equal(asked.exitCode, 0, asked.stderr);
-  assert.equal(promptCalls(calls).at(-1).body.text, "Answer only: why");
+  assert.equal(lastPromptText(calls), "Answer only: why");
   assert.match(asked.stdout, /- \*\*Agent\*\*: plan/);
 
-  const list = async (...args) => JSON.parse((await run("status", "--json", ...args)).stdout);
-  const all = await list();
-  assert.equal(all.schemaVersion, 2);
-  assert.deepEqual(all.recent.map((j) => j.title), ["Question", "Parser tests"]);
-  assert.deepEqual((await list("--title", "parser")).recent.map((j) => j.title), ["Parser tests"]);
-  assert.equal((await list("--limit", "1")).recent.length, 1);
-  assert.equal((await list("--status", "failed")).recent.length, 0);
-  assert.equal((await list("--status", "completed,failed")).recent.length, 2);
-  const text = await run("status", "--title", "nothing-matches");
-  assert.match(text.stdout, /No OpenCode jobs match the filters/);
+  const recent = async (...args: string[]) => records(jsonField((await run("status", "--json", ...args)).stdout, "recent"));
+  const all = (await run("status", "--json")).stdout;
+  assert.equal(jsonField(all, "schemaVersion"), 2);
+  assert.deepEqual(records(jsonField(all, "recent")).map((j) => j["title"]), ["Question", "Parser tests"]);
+  assert.deepEqual((await recent("--title", "parser")).map((j) => j["title"]), ["Parser tests"]);
+  assert.equal((await recent("--limit", "1")).length, 1);
+  assert.equal((await recent("--status", "failed")).length, 0);
+  assert.equal((await recent("--status", "completed,failed")).length, 2);
+  const listed = await run("status", "--title", "nothing-matches");
+  assert.match(listed.stdout, /No OpenCode jobs match the filters/);
   assert.match((await run("status")).stdout, /"Parser tests"/);
   assert.equal((await run("status", "--limit", "x")).exitCode, 3);
 });
@@ -243,13 +262,13 @@ test("status --all lists jobs of every workspace", async (t) => {
   const other = tmp(t, "ux-other");
   assert.equal((await run("task", "--title", "here", "x")).exitCode, 0);
   assert.equal((await run("task", "--cwd", other, "--title", "there", "x")).exitCode, 0);
-  const local = JSON.parse((await run("status", "--json")).stdout);
-  assert.deepEqual(local.recent.map((j) => j.title), ["here"]);
-  const every = JSON.parse((await run("status", "--json", "--all")).stdout);
-  assert.deepEqual(every.recent.map((j) => j.title).sort(), ["here", "there"]);
-  const there = every.recent.find((j) => j.workspace === other);
-  const own = JSON.parse((await run("status", "--json", "--cwd", other)).stdout).recent[0];
-  assert.equal(there.logFile, own.logFile, "a job's log path is under its own workspace's state");
+  const local = records(jsonField((await run("status", "--json")).stdout, "recent"));
+  assert.deepEqual(local.map((j) => j["title"]), ["here"]);
+  const every = records(jsonField((await run("status", "--json", "--all")).stdout, "recent"));
+  assert.deepEqual(every.map((j) => String(j["title"])).sort(), ["here", "there"]);
+  const there = every.find((j) => j["workspace"] === other);
+  const own = records(jsonField((await run("status", "--json", "--cwd", other)).stdout, "recent"))[0];
+  assert.equal(there?.["logFile"], own?.["logFile"], "a job's log path is under its own workspace's state");
   const text = (await run("status", "--all")).stdout;
   assert.ok(text.includes(`[${other}]`), text);
 
@@ -265,26 +284,27 @@ test("followup continues the job's session with its agent and model", async (t) 
   const elsewhere = tmp(t, "ux-elsewhere");
   const first = await run("task", "--agent", "plan", "--model", "vendor/requested", "--title", "Look", "Inspect it");
   assert.equal(first.exitCode, 0, first.stderr);
-  const parentId = first.stdout.match(/## Job: (\S+)/)[1];
-  const sessionsBefore = calls.filter((c) => c.path === "/api/session" && c.method === "POST").length;
+  const parentId = jobIdIn(first.stdout);
+  const sessionsCreated = () => calls.filter((c) => c.path === "/api/session" && c.method === "POST").length;
+  const sessionsBefore = sessionsCreated();
 
   const next = await run.exec({ cwd: elsewhere }, "followup", parentId.slice(0, -2), "Now", "explain");
   assert.equal(next.exitCode, 0, next.stderr);
-  assert.equal(calls.filter((c) => c.path === "/api/session" && c.method === "POST").length, sessionsBefore, "no new session");
-  assert.equal(promptCalls(calls).at(-1).body.text, "Now explain");
-  assert.deepEqual(calls.filter((c) => c.path.endsWith("/agent")).at(-1).body, { agent: "plan" });
-  assert.deepEqual(calls.filter((c) => c.path.endsWith("/model")).at(-1).body.model, { providerID: "vendor", id: "requested" });
+  assert.equal(sessionsCreated(), sessionsBefore, "no new session");
+  assert.equal(lastPromptText(calls), "Now explain");
+  assert.deepEqual(lastBody(calls, "/agent"), { agent: "plan" });
+  assert.deepEqual(field(lastBody(calls, "/model"), "model"), { providerID: "vendor", id: "requested" });
   assert.ok(next.stdout.includes(`- **Follow-up of**: ${parentId}`), next.stdout);
   assert.ok(next.stdout.includes("- **Title**: Look"));
-  const job = JSON.parse((await run("status", next.stdout.match(/## Job: (\S+)/)[1], "--json")).stdout).job;
-  assert.equal(job.parentJobId, parentId);
+  const shown = (await run("status", jobIdIn(next.stdout), "--json")).stdout;
+  assert.equal(jsonField(shown, "job", "parentJobId"), parentId);
 
   fs.writeFileSync(path.join(elsewhere, "next.md"), "From the file");
   await run("config", "--set", 'recipes.cheap={"prompt":"{{task}}","model":"env/model"}');
   const viaRecipe = await run.exec({ cwd: elsewhere }, "followup", parentId, "--cwd", run.dataDir, "--recipe", "cheap", "--prompt-file", "next.md");
   assert.equal(viaRecipe.exitCode, 0, viaRecipe.stderr);
-  assert.equal(promptCalls(calls).at(-1).body.text, "From the file", "a relative --prompt-file is read from the current folder, as in task");
-  assert.deepEqual(calls.filter((c) => c.path.endsWith("/model")).at(-1).body.model, { providerID: "env", id: "model" }, "the recipe's model replaces the inherited one");
+  assert.equal(lastPromptText(calls), "From the file", "a relative --prompt-file is read from the current folder, as in task");
+  assert.deepEqual(field(lastBody(calls, "/model"), "model"), { providerID: "env", id: "model" }, "the recipe's model replaces the inherited one");
 
   assert.equal((await run("followup", parentId)).exitCode, 3);
   assert.equal((await run("followup", parentId, "--fresh", "x")).exitCode, 3);
@@ -301,7 +321,7 @@ test("sync-rules writes, checks and removes the managed block of AGENTS.md", asy
   fs.writeFileSync(agents, "# Agents\n\nhand-written\n");
   const added = await run("sync-rules", "--json");
   assert.equal(added.exitCode, 0, added.stderr);
-  assert.deepEqual(JSON.parse(added.stdout), { target: "AGENTS.md", sources: ["CLAUDE.md"], outcome: "added", written: true, upToDate: false });
+  assert.deepEqual(jsonField(added.stdout), { target: "AGENTS.md", sources: ["CLAUDE.md"], outcome: "added", written: true, upToDate: false });
   assert.match(fs.readFileSync(agents, "utf8"), /^# Agents\n\nhand-written\n\n<!-- BEGIN[^\n]*-->\n\n<!-- source: CLAUDE.md -->\n\n- rule one\n\n<!-- END/);
 
   assert.equal((await run("sync-rules", "--check")).exitCode, 0);
@@ -342,7 +362,7 @@ test("task rejects an agent the server does not know, also from a recipe", async
   await run("config", "--set", 'recipes.bad={"prompt":"x","agent":"nonexistent-agent"}');
   assert.equal((await run("task", "--recipe", "bad", "hi")).exitCode, 3);
   assert.equal(promptCalls(calls).length, 0);
-  assert.equal(JSON.parse((await run("status", "--json")).stdout).recent.length, 0, "no job is created");
+  assert.equal(records(jsonField((await run("status", "--json")).stdout, "recent")).length, 0, "no job is created");
 
   const { baseUrl: noList } = await serveV2(t, { agents: null });
   assert.equal((await cli(t, noList)("task", "--agent", "custom", "x")).exitCode, 0, "skipped when the list cannot be read");
@@ -357,7 +377,7 @@ test("statusline reads the workspace from Claude Code's JSON and sums today's sp
   await run("config", "--set", "budgets.dailyUSD=2");
   const viaStdin = await run.exec({ input: JSON.stringify({ workspace: { current_dir: other } }) }, "statusline", "--json");
   assert.equal(viaStdin.exitCode, 0, viaStdin.stderr);
-  assert.deepEqual(JSON.parse(viaStdin.stdout), {
+  assert.deepEqual(jsonField(viaStdin.stdout), {
     workspace: other, running: 0, stale: 0, today: { jobs: 1, failed: 0, costUSD: 0 }, dailyBudgetUSD: 2,
   });
   assert.equal((await run.exec({ input: "not json" }, "statusline")).stdout, "OpenCode: idle | today $0.00/$2.00 (1 job)\n");
@@ -367,5 +387,4 @@ test("statusline reads the workspace from Claude Code's JSON and sums today's sp
   await run("config", "--scope", "workspace", "--set", "budgets.dailyUSD=1");
   assert.equal((await run.exec({ input: "" }, "statusline")).stdout, "OpenCode: idle | today $0.00/$1.00 (1 job)\n",
     "a workspace budget is compared with the workspace's own spend");
-
 });

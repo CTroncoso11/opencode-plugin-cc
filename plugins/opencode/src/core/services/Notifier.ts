@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect";
-import { sendNotification } from "../../../scripts/lib/notify.mjs";
+import { sendNotification } from "../../lib/notify.ts";
 
 export interface Notification {
   readonly title: string;
