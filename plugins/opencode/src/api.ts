@@ -4,6 +4,8 @@
 // runs the same core as the CLI subcommand of the same name; the core loads
 // on the first call. Bundled to dist/api.mjs, typed by dist/api.d.ts.
 
+import { trackCall } from "./lib/api-activity.ts";
+
 /** Why a call failed; `exitCode` is the CLI exit code of the same failure. */
 export type ErrorKind =
   | "usage"
@@ -222,6 +224,11 @@ export interface JobSummary {
   readonly phase: string | null;
   /** The job is completed, failed or cancelled. */
   readonly done: boolean;
+  /**
+   * The job waits for the user's answer (status waiting-input, see `questions`):
+   * `wait` returns it at once until it is answered, so a wait loop must stop on it.
+   */
+  readonly waiting: boolean;
   readonly workspace: string;
   readonly parentJobId: string | null;
   readonly model: string | null;
@@ -256,7 +263,7 @@ export interface JobResult extends JobSummary {
   readonly summary: string;
   /** The output is longer than `summary`; the full report is in `reportFile`. */
   readonly truncated: boolean;
-  /** The full Markdown report; null while the job runs. */
+  /** The file with the full Markdown report; null while the job runs or waits for input. */
   readonly reportFile: string | null;
   /** The full Markdown report, with `full: true`. */
   readonly report?: string;
@@ -380,79 +387,89 @@ type Outcome<A> =
   | { readonly ok: true; readonly value: A }
   | { readonly ok: false; readonly kind: ErrorKind; readonly exitCode: number; readonly message: string };
 
-const core = () => import("./core/api.ts");
+type Core = typeof import("./core/api.ts");
 
-async function settle<A>(outcome: Promise<Outcome<A>>): Promise<A> {
-  const settled = await outcome;
-  if (settled.ok) return settled.value;
-  throw new OpenCodeApiError(settled.kind, settled.message, settled.exitCode);
+/** Run one call of the core (loaded on the first call); a failure rejects with OpenCodeApiError. */
+function settle<A>(call: (core: Core) => Promise<Outcome<A>>): Promise<A> {
+  return trackCall(import("./core/api.ts").then(call).then((settled) => {
+    if (settled.ok) return settled.value;
+    throw new OpenCodeApiError(settled.kind, settled.message, settled.exitCode);
+  }));
 }
 
 /** Start a task in a detached worker and return at once; `wait` or `run` gives its result. */
-export async function task(prompt: string, options: TaskOptions = {}): Promise<StartedJob> {
-  return settle((await core()).startTask(prompt, options));
+export function task(prompt: string, options: TaskOptions = {}): Promise<StartedJob> {
+  return settle((core) => core.startTask(prompt, options));
 }
 
-/** Wait for a job until it ends, waits for input, or `maxWait` seconds pass (then `done` is false and `exitCode` 2). */
-export async function wait(id: string, options: WaitOptions = {}): Promise<JobResult> {
-  return settle((await core()).waitJob(id, options));
+/**
+ * Wait for a job until it ends, waits for input, or `maxWait` seconds pass
+ * (then `done` is false and `exitCode` 2). A job that waits for input returns
+ * at once with `waiting: true` and `exitCode` 5: loop with
+ * `while (!r.done && !r.waiting) r = await wait(r.id)`.
+ */
+export function wait(id: string, options: WaitOptions = {}): Promise<JobResult> {
+  return settle((core) => core.waitJob(id, options));
 }
 
 /** `task` then `wait`. */
-export async function run(prompt: string, options: RunOptions = {}): Promise<JobResult> {
-  return settle((await core()).runTask(prompt, options));
+export function run(prompt: string, options: RunOptions = {}): Promise<JobResult> {
+  return settle((core) => core.runTask(prompt, options));
 }
 
-export async function status(id: string, options: CallOptions = {}): Promise<JobSummary> {
-  return settle((await core()).jobStatus(id, options));
+export function status(id: string, options: CallOptions = {}): Promise<JobSummary> {
+  return settle((core) => core.jobStatus(id, options));
 }
 
 /** Running jobs first, then finished ones, newest first. */
-export async function list(options: ListOptions = {}): Promise<ReadonlyArray<JobSummary>> {
-  return settle((await core()).listJobs(options));
+export function list(options: ListOptions = {}): Promise<ReadonlyArray<JobSummary>> {
+  return settle((core) => core.listJobs(options));
 }
 
 /** The result of a settled job (the newest finished one without an id); fails with kind "running" while it runs. */
-export async function result(id?: string, options: ResultOptions = {}): Promise<JobResult> {
-  return settle((await core()).jobResult(id, options));
+export function result(id?: string, options: ResultOptions = {}): Promise<JobResult> {
+  return settle((core) => core.jobResult(id, options));
 }
 
 /** Cancel a job and what it started; without an id, the only active job. */
-export async function cancel(id?: string, options: CallOptions = {}): Promise<CancelResult> {
-  return settle((await core()).cancelJob(id, options));
+export function cancel(id?: string, options: CallOptions = {}): Promise<CancelResult> {
+  return settle((core) => core.cancelJob(id, options));
 }
 
-/** Apply an isolated job's worktree, or the completed children of a fanout or best-of, to the workspace. */
-export async function apply(id: string, options: ApplyOptions = {}): Promise<ApplyResult> {
-  return settle((await core()).applyJob(id, options));
+/**
+ * Apply an isolated job's worktree, or the completed children of a fanout or
+ * best-of, to the workspace. A conflict does not reject: check `applied`.
+ */
+export function apply(id: string, options: ApplyOptions = {}): Promise<ApplyResult> {
+  return settle((core) => core.applyJob(id, options));
 }
 
 /** Throw away an isolated job's worktree, or the children of a fanout or best-of that were not applied. */
-export async function discard(id: string, options: DiscardOptions = {}): Promise<DiscardResult> {
-  return settle((await core()).discardJob(id, options));
+export function discard(id: string, options: DiscardOptions = {}): Promise<DiscardResult> {
+  return settle((core) => core.discardJob(id, options));
 }
 
 /** Apply best-of candidate `n` and remove the other candidates' worktrees. */
-export async function pick(id: string, n: number, options: CallOptions = {}): Promise<ApplyResult> {
-  return settle((await core()).pickCandidate(id, n, options));
+export function pick(id: string, n: number, options: CallOptions = {}): Promise<ApplyResult> {
+  return settle((core) => core.pickCandidate(id, n, options));
 }
 
 /** Run a read-only code review to its end (in this process). */
-export async function review(options: ReviewOptions = {}): Promise<JobResult> {
-  return settle((await core()).runReview(options));
+export function review(options: ReviewOptions = {}): Promise<JobResult> {
+  return settle((core) => core.runReview(options));
 }
 
 /** Start tasks in parallel, each in its own worktree; `wait(id)` gives the children. */
-export async function fanout(tasks: ReadonlyArray<string | FanoutTask>, options: FanoutOptions = {}): Promise<StartedParent> {
-  return settle((await core()).startFanout(tasks, options));
+export function fanout(tasks: ReadonlyArray<string | FanoutTask>, options: FanoutOptions = {}): Promise<StartedParent> {
+  return settle((core) => core.startFanout(tasks, options));
 }
 
 /** Run one task with 2 to 5 models, each in its own worktree; then `pick` the best and the rest is removed. */
-export async function bestOf(prompt: string, options: BestOfOptions): Promise<StartedParent> {
-  return settle((await core()).startBestOf(prompt, options));
+export function bestOf(prompt: string, options: BestOfOptions): Promise<StartedParent> {
+  return settle((core) => core.startBestOf(prompt, options));
 }
 
 /** Spend of the plugin's jobs and of the OpenCode server, and the budget. */
-export async function cost(options: CostOptions = {}): Promise<CostReport> {
-  return settle((await core()).costReport(options));
+export function cost(options: CostOptions = {}): Promise<CostReport> {
+  return settle((core) => core.costReport(options));
 }

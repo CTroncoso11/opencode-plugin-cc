@@ -6,6 +6,7 @@ import { describe, it, type TestContext } from "node:test";
 import { runCommand, type CommandResult } from "../plugins/opencode/src/lib/process.ts";
 import { cleanupTmpDir, createTmpDir } from "./helpers.mjs";
 import { serveFake, useRepo, writingAgent } from "./hardening/flows/helpers.ts";
+import type { V2Options } from "./v2-fixture.mjs";
 
 const PLUGIN = path.resolve("plugins/opencode");
 const SKILL = path.join(PLUGIN, "skills", "opencode-code-mode", "SKILL.md");
@@ -46,9 +47,9 @@ interface Runner {
 }
 
 /** A repository served by a fake OpenCode, and a way to run a script with the launcher of the plugin at `root`. */
-async function scripts(t: TestContext, root: string, env: Readonly<Record<string, string>>): Promise<Runner> {
+async function scripts(t: TestContext, root: string, env: Readonly<Record<string, string>>, server: V2Options = {}): Promise<Runner> {
   const repo = await useRepo(t);
-  await serveFake(t, { onPrompt: writingAgent });
+  await serveFake(t, { onPrompt: writingAgent, ...server });
   const folder = createTmpDir("opencode-code-mode-script");
   t.after(() => cleanupTmpDir(folder));
   return {
@@ -109,6 +110,25 @@ describe("run.sh script", () => {
     assert.equal(failing.exitCode, 4);
     assert.equal(failing.stdout.trim(), "a b|c");
     assert.match(failing.stderr, /^opencode script: .*task-none.* \(not_found\)$/m);
+  });
+
+  it("waits for API calls the script did not await, and exits with the code of a rejection it did not handle", async (t) => {
+    let busy = true;
+    const { run } = await scripts(t, PLUGIN, FROM_DIST, { active: () => busy });
+    const release = setTimeout(() => {
+      busy = false;
+    }, 2500);
+    t.after(() => clearTimeout(release));
+    const pending = await run([
+      "const oc = await import(process.env.OPENCODE_API);",
+      "oc.run(\"write late.txt=1\", { maxWait: 60 }).then((r) => oc.status(r.id)).then((s) => console.log(`${s.status} ${s.files.join(\",\")}`));",
+    ].join("\n"));
+    assert.equal(pending.exitCode, 0, pending.stderr);
+    assert.equal(pending.stdout.trim(), "completed late.txt");
+
+    const unhandled = await run("const oc = await import(process.env.OPENCODE_API);\noc.status(\"task-none\").then(() => console.log(\"found\"));\n");
+    assert.equal(unhandled.exitCode, 4, unhandled.stderr);
+    assert.match(unhandled.stderr, /^opencode script: .*task-none.* \(not_found\)$/m);
   });
 
   it("runs a TypeScript script with Node from the bundle", async (t) => {
