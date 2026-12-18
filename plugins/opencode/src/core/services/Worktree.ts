@@ -7,7 +7,7 @@ import {
 import type {
   ApplyPatchOptions, ApplyResult, DiscardResult, JobWorktreeDiff, PatchChange, SnapshotObjects, SnapshotPatch, WorktreeInfo,
 } from "../domain/worktree.ts";
-import { GitError, messageOf, WorktreeConflictError } from "../errors.ts";
+import { gitError, WorktreeConflictError, type GitError } from "../errors.ts";
 
 /** What to do with a scoped job worktree when its scope closes after success. */
 export type WorktreePolicy = "apply" | "keep";
@@ -41,7 +41,6 @@ export class Worktree extends Context.Service<Worktree, {
   readonly ignored: (repo: string, files: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>, GitError>;
 }>()("opencode/Worktree") {}
 
-const gitError = (cause: unknown) => new GitError({ message: messageOf(cause), cause });
 
 const git = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: gitError });
 

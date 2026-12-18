@@ -2,7 +2,7 @@
 // worker died; the waits repeat on a Schedule, so TestClock drives them, and
 // the fanout of runJobs is bounded by its concurrency.
 
-import { Clock, Console, Effect, Exit, FiberSet, Layer, ManagedRuntime, Schedule } from "effect";
+import { Clock, Console, Effect, Exit, FiberSet, Layer, Schedule } from "effect";
 import { refreshInbox } from "../lib/inbox-state.ts";
 import { printJobReport } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
@@ -24,7 +24,6 @@ export const WORKER_EXITED = "The companion worker exited before the job finishe
 
 export type JobWaitServices = JobHealer | Process | StateStore;
 export type JobPoll = (jobId: string) => Effect.Effect<StoredJob | null, CompanionFailure>;
-export type JobPollerPromise = (jobId: string, signal?: AbortSignal) => Promise<StoredJob | null>;
 
 export interface RunJobsOptions<R> {
   /** Starts a pending job; a failure leaves the job to its own record. */
@@ -181,13 +180,6 @@ const legacyResult = <A>(exit: Exit.Exit<A, CompanionFailure>): A => {
 /** Run a wait for promise-based callers: a failure rejects with the error they expect. */
 const runWait = <A>(program: Effect.Effect<A, CompanionFailure, JobWaitServices>, signal?: AbortSignal): Promise<A> =>
   Effect.runPromiseExit(program.pipe(Effect.provide(layer)), signalOptions(signal)).then(legacyResult);
-
-/** jobPoller for promise-based callers: its services live as long as the poller. */
-export function jobPollerPromise(workspace: string): JobPollerPromise {
-  const runtime = ManagedRuntime.make(layer);
-  const poller = runtime.runPromise(jobPoller(workspace));
-  return (jobId, signal) => poller.then((poll) => runtime.runPromiseExit(poll(jobId), signalOptions(signal))).then(legacyResult);
-}
 
 export const awaitJobReportPromise = (workspace: string, jobId: string, window: WaitWindow, signal?: AbortSignal) =>
   runWait(awaitJobReport(workspace, jobId, window), signal);

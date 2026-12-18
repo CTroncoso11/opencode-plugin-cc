@@ -27,7 +27,6 @@ export type AgentInfo = Output<Native["agent"]["list"]> extends infer L ? (L ext
 export type ModelInfo = Output<Native["model"]["list"]> extends { data: ReadonlyArray<infer M> } ? M : never;
 export type PermissionRule = NonNullable<Input<Native["session"]["update"]>["permissions"]>[number];
 export type ModelRef = NonNullable<Input<Native["session"]["switchModel"]>["model"]>;
-export type HealthInfo = Output<Native["server"]["info"]>;
 export type SubscribeInput = Input<Native["event"]["subscribe"]>;
 
 /** What watchSession needs: the server's event stream. */

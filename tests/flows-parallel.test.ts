@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test, describe, it, type TestContext } from "node:test";
+import { Effect } from "effect";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { field, jsonField, records, useDataDir } from "./support.ts";
 import { cli, serveV2, type CliRunner } from "./v2-fixture.mjs";
@@ -334,15 +335,16 @@ test("cancel also cancels the active jobs a parent started; the poller fails a j
   const { createJobRecord } = await import("../plugins/opencode/src/lib/tracked-jobs.ts");
   const { findJob } = await import("../plugins/opencode/src/lib/job-control.ts");
   const { upsertJob } = await import("../plugins/opencode/src/lib/state.ts");
-  const { cancelJob } = await import("../plugins/opencode/src/core/job-cancel.ts");
-  const { jobPoller } = await import("../plugins/opencode/src/lib/job-wait.ts");
+  const { cancel, layer } = await import("../plugins/opencode/src/core/job-cancel.ts");
+  const { jobPoller, layer: waitLayer } = await import("../plugins/opencode/src/core/job-wait.ts");
 
   const parent = createJobRecord(workspace, "fanout", { status: "running" });
   const child = createJobRecord(workspace, "task", { status: "pending", parentJobId: parent.id });
   const grandchild = createJobRecord(workspace, "task", { status: "queued", parentJobId: child.id });
   const done = createJobRecord(workspace, "task", { status: "completed", parentJobId: parent.id });
   const other = createJobRecord(workspace, "task", { status: "running" });
-  assert.deepEqual(await cancelJob(workspace, stored(findJob(workspace, parent.id))), [parent.id, child.id, grandchild.id]);
+  const cancelled = await Effect.runPromise(cancel(workspace, stored(findJob(workspace, parent.id))).pipe(Effect.provide(layer)));
+  assert.deepEqual(cancelled, [parent.id, child.id, grandchild.id]);
   assert.equal(findJob(workspace, child.id)?.status, "cancelled");
   assert.match(findJob(workspace, child.id)?.errorMessage ?? "", /Parent job fanout-/);
   assert.equal(findJob(workspace, done.id)?.status, "completed");
@@ -350,9 +352,9 @@ test("cancel also cancels the active jobs a parent started; the poller fails a j
 
   const exited = await runCommand(process.execPath, ["-e", "console.log(process.pid)"]);
   upsertJob(workspace, { id: other.id, pid: Number(exited.stdout.trim()) });
-  const polled: unknown = await jobPoller(workspace)(other.id);
-  assert.equal(field(polled, "status"), "failed");
-  assert.match(String(field(polled, "errorMessage")), /worker exited/);
+  const polled = await Effect.runPromise(Effect.flatMap(jobPoller(workspace), (poll) => poll(other.id)).pipe(Effect.provide(waitLayer)));
+  assert.equal(polled?.status, "failed");
+  assert.match(polled?.errorMessage ?? "", /worker exited/);
 });
 
 test("a foreground fanout stops waiting at --max-wait; cancel keeps the report and the worktrees true", async (t) => {
@@ -414,7 +416,7 @@ test("follow-ups wait for running children; cancel stops them; child tasks are n
   t.after(() => cleanupTmpDir(workspace));
   const { createJobRecord } = await import("../plugins/opencode/src/lib/tracked-jobs.ts");
   const { findJob, latestTaskSession, workspaceJobs } = await import("../plugins/opencode/src/lib/job-control.ts");
-  const { cancelChildJobs } = await import("../plugins/opencode/src/core/job-cancel.ts");
+  const { cancelChildren, layer } = await import("../plugins/opencode/src/core/job-cancel.ts");
   const { requireParent } = await import("../plugins/opencode/src/lib/parallel.ts");
 
   const own = createJobRecord(workspace, "task", { status: "completed", opencodeSessionId: "ses_own" });
@@ -423,7 +425,7 @@ test("follow-ups wait for running children; cancel stops them; child tasks are n
   assert.throws(() => requireParent(parent.id, workspace, "fanout"), (err) => err instanceof CompanionError && err.exitCode === 2 && err.message.includes(child.id));
   assert.equal(latestTaskSession(workspaceJobs(workspace), undefined)?.id, own.id);
 
-  assert.deepEqual(await cancelChildJobs(workspace, parent.id), [child.id]);
+  assert.deepEqual(await Effect.runPromise(cancelChildren(workspace, parent.id).pipe(Effect.provide(layer))), [child.id]);
   assert.equal(findJob(workspace, child.id)?.status, "cancelled");
   assert.equal(requireParent(parent.id, workspace, "fanout").job.id, parent.id);
 });

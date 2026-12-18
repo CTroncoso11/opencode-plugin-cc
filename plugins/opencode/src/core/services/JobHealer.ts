@@ -2,7 +2,7 @@ import { Context, Effect, Layer } from "effect";
 import { autoHealJobs, healableJobs, healJobs, type HealAction } from "../../lib/auto-heal.ts";
 import { loadExtensions } from "../../lib/extensions.ts";
 import { workspaceJobs, type StoredJob } from "../../lib/job-control.ts";
-import { CommandFailedError, messageOf } from "../errors.ts";
+import { commandFailed, type CommandFailedError } from "../errors.ts";
 
 export type { HealAction, StoredJob };
 
@@ -30,10 +30,9 @@ export class JobHealer extends Context.Service<JobHealer, {
 const jobsOf = (workspace: string, jobIds: ReadonlyArray<string> | undefined): StoredJob[] =>
   workspaceJobs(workspace).filter((job) => jobIds === undefined || jobIds.includes(job.id));
 
-const failed = (cause: unknown) => new CommandFailedError({ message: messageOf(cause), cause });
 
 export const JobHealerLive = Layer.succeed(JobHealer, {
-  heal: (workspace, jobIds) => Effect.tryPromise({ try: () => healJobs(workspace, jobsOf(workspace, jobIds)), catch: failed }),
+  heal: (workspace, jobIds) => Effect.tryPromise({ try: () => healJobs(workspace, jobsOf(workspace, jobIds)), catch: commandFailed }),
   healable: (workspace, include) => Effect.sync(() => healableJobs(workspaceJobs(workspace).filter(include))),
   healEach: (workspace, jobs, { dryRun }) =>
     Effect.tryPromise({
@@ -41,6 +40,6 @@ export const JobHealerLive = Layer.succeed(JobHealer, {
         if (jobs.length > 0) await loadExtensions();
         return (await autoHealJobs(workspace, jobs, { dryRun })).actions;
       },
-      catch: failed,
+      catch: commandFailed,
     }),
 });

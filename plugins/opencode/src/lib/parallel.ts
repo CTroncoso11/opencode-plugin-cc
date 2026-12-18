@@ -16,7 +16,7 @@ import { configuredModel } from "./config.ts";
 import { CompanionError, EXIT, usageError } from "./errors.ts";
 import { childAttempt } from "./attempts.ts";
 import { activeChildJobs, isActiveJob, type StoredJob } from "./job-control.ts";
-import { isRecord, isStringArray, recordField, stringField, stringValue, type JsonRecord } from "./json.ts";
+import { isRecord, isStringArray, numberOrNull, recordField, stringField, stringValue, type JsonRecord } from "./json.ts";
 import { createJobRecord } from "./tracked-jobs.ts";
 
 export type { ApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind };
@@ -90,7 +90,6 @@ export function createChildJob(workspace: string, parentId: string, spec: ChildS
     overlaps: [], applied: null, conflicts: [], discarded: false, error: null, worktree: null,
   };
 }
-const count = (value: unknown): number | null => (typeof value === "number" ? value : null);
 const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
 const strings = (value: unknown): string[] => (isStringArray(value) ? value : []);
 
@@ -118,11 +117,11 @@ export function readEntry(value: unknown): ParallelEntry | null {
     model: stringValue(rest["model"]) ?? null,
     status: stringValue(rest["status"]) ?? "pending",
     files: strings(rest["files"]),
-    insertions: count(rest["insertions"]) ?? 0,
-    deletions: count(rest["deletions"]) ?? 0,
-    costUSD: count(rest["costUSD"]),
-    tokens: count(rest["tokens"]),
-    durationMs: count(rest["durationMs"]),
+    insertions: numberOrNull(rest["insertions"]) ?? 0,
+    deletions: numberOrNull(rest["deletions"]) ?? 0,
+    costUSD: numberOrNull(rest["costUSD"]),
+    tokens: numberOrNull(rest["tokens"]),
+    durationMs: numberOrNull(rest["durationMs"]),
     verify: isRecord(verify) && typeof verify["passed"] === "boolean" ? { ...verify, passed: verify["passed"] } : null,
     overlaps: strings(rest["overlaps"]),
     applied: flag(rest["applied"]),
@@ -182,7 +181,7 @@ export function entryFromJob(entry: ParallelEntry, job: StoredJob | null): Paral
     jobId: job.id,
     status: job.status ?? entry.status,
     model: job.model ?? entry.model,
-    costUSD: count((chainUsage ?? usage)?.["costUSD"]),
+    costUSD: numberOrNull((chainUsage ?? usage)?.["costUSD"]),
     tokens: tokensOf(usage),
     durationMs: Number.isFinite(duration) ? duration : null,
     verify: verify ? { passed: verify["passed"] === true } : null,

@@ -2,7 +2,7 @@ import { Clock, Context, Effect, Layer } from "effect";
 import { loadExtensions } from "../../lib/extensions.ts";
 import { hasState, planPrune, removeJobFiles, type PrunePlan, type PruneReport, type Retention } from "../../lib/prune.ts";
 import { loadState } from "../../lib/state.ts";
-import { CommandFailedError, messageOf, StateError, type LockTimeoutError } from "../errors.ts";
+import { commandFailed, stateError, type CommandFailedError, type LockTimeoutError, type StateError } from "../errors.ts";
 import { StateStore, StateStoreWithLock } from "./StateStore.ts";
 
 export type { PruneReport };
@@ -23,7 +23,6 @@ export class JobPruner extends Context.Service<JobPruner, {
   readonly sweepSnapshots: (workspace: string) => Effect.Effect<void>;
 }>()("opencode/JobPruner") {}
 
-const stateError = (cause: unknown) => new StateError({ message: messageOf(cause), cause });
 
 const JobPrunerOnStore = Layer.effect(JobPruner, Effect.gen(function* () {
   const store = yield* StateStore;
@@ -40,7 +39,7 @@ const JobPrunerOnStore = Layer.effect(JobPruner, Effect.gen(function* () {
   return {
     prune: (workspace, { dryRun, ...retention }) =>
       Effect.gen(function* () {
-        yield* Effect.tryPromise({ try: loadExtensions, catch: (cause) => new CommandFailedError({ message: messageOf(cause), cause }) });
+        yield* Effect.tryPromise({ try: loadExtensions, catch: commandFailed });
         const now = yield* Clock.currentTimeMillis;
         const planned = yield* plan(workspace, retention, dryRun, now);
         return yield* Effect.try({ try: () => removeJobFiles(workspace, planned, { dryRun, now }), catch: stateError });

@@ -23,13 +23,13 @@ import { createJobRecord, recordOutcome, type JobLog, type RunOutcome } from "..
 import { ReviewOptions, type ReviewFlags } from "../domain/flags.ts";
 import type { AdversarialRecord, AdversarialResult, AdversaryChoice, ReviewRecord, ReviewTarget } from "../domain/review.ts";
 import { emptyUsage, usageOrNull } from "../domain/usage.ts";
-import { BudgetExceededError, legacyErrorOfFailure, UsageError, type CompanionFailure } from "../errors.ts";
+import { attempt, attemptPromise, BudgetExceededError, defectsAsFailures, legacyErrorOfFailure, UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { AuditLog, AuditLogLive } from "../services/AuditLog.ts";
 import { Git, GitLive } from "../services/Git.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
-import { attempt, attemptPromise, defectsAsFailures, trackedJob } from "../task-runner.ts";
+import { trackedJob } from "../task-runner.ts";
 import { nowIso } from "../time.ts";
 
 // Plan denies edits. Shell and subagents stay available because OpenCode's

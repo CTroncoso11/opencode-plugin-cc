@@ -10,6 +10,9 @@ export const isStringArray = (value: unknown): value is string[] =>
 /** The value if it is a string, else undefined. */
 export const stringValue = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 
+/** The value if it is a number, else undefined. */
+export const numberValue = (value: unknown): number | undefined => (typeof value === "number" ? value : undefined);
+
 /** A string field of an unknown value, or undefined. */
 export function stringField(value: unknown, key: string): string | undefined {
   return isRecord(value) ? stringValue(value[key]) : undefined;

@@ -7,7 +7,7 @@ import {
   type JobData, type StateData,
 } from "../../lib/state.ts";
 import { decodeJobs, decodeWorkspaceState, type WorkspaceJobs, type WorkspaceState } from "../domain/job.ts";
-import { messageOf, StateError, type LockTimeoutError } from "../errors.ts";
+import { stateError, type LockTimeoutError, type StateError } from "../errors.ts";
 import { writeJsonAtomic } from "../fs.ts";
 import { FileLock, FileLockLive } from "./FileLock.ts";
 
@@ -42,7 +42,6 @@ export class StateStore extends Context.Service<StateStore, {
 const toJobs = (entries: ReadonlyArray<{ readonly workspace: string; readonly jobs: ReadonlyArray<unknown> }>): ReadonlyArray<WorkspaceJobs> =>
   entries.map((entry) => ({ workspace: entry.workspace, jobs: decodeJobs(entry.jobs) }));
 
-const stateError = (cause: unknown) => new StateError({ message: messageOf(cause), cause });
 
 export const StateStoreLive = Layer.effect(StateStore, Effect.gen(function* () {
   const locks = yield* FileLock;

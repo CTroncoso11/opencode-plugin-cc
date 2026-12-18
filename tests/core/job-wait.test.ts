@@ -5,7 +5,7 @@ import { TestClock, TestConsole } from "effect/testing";
 import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 import { jsonField, useDataDir } from "../support.ts";
 import {
-  awaitJobReport, awaitJobReportPromise, jobPoller, jobPollerPromise, layer as waitLayer, runJobs, WORKER_EXITED, type JobWaitServices,
+  awaitJobReport, awaitJobReportPromise, jobPoller, layer as waitLayer, runJobs, WORKER_EXITED, type JobWaitServices,
 } from "../../plugins/opencode/src/core/job-wait.ts";
 import { EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { findJob } from "../../plugins/opencode/src/lib/job-control.ts";
@@ -89,23 +89,13 @@ test("the poller marks a job failed when its worker exited before it opened a se
   assert.equal(out.value?.completedAt, new Date(T0).toISOString());
 });
 
-test("a JavaScript wait stopped by its run signal rejects as interrupted", async (t) => {
+test("a promise-based wait stopped by its run signal rejects as interrupted", async (t) => {
   const workspace = workspaceFor(t);
   const job = createJobRecord(workspace, "task", { status: "running" });
   const controller = new AbortController();
   const wait = awaitJobReportPromise(workspace, job.id, { startedAt: Date.now(), deadline: Date.now() + 60_000 }, controller.signal);
   setTimeout(() => controller.abort(), 50);
   await assert.rejects(wait, { message: "interrupted" });
-});
-
-test("the JavaScript poller reads job records with the services it keeps", async (t) => {
-  const workspace = workspaceFor(t);
-  const poll = jobPollerPromise(workspace);
-  const job = createJobRecord(workspace, "task", { status: "running" });
-  assert.equal((await poll(job.id))?.status, "running");
-  upsertJob(workspace, { id: job.id, status: "completed" });
-  assert.equal((await poll(job.id))?.status, "completed");
-  assert.equal(await poll("missing"), null);
 });
 
 test("runJobs settles a job when the last attempt of its escalation chain does", async (t) => {

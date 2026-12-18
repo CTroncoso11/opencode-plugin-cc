@@ -1,15 +1,13 @@
 // Output rendering for the OpenCode companion.
 
 import { WAITING_STATUS, isWaitingForInput, waitingInputLines } from "./inbox.ts";
-import type { ReportJob, ReportSection, ResultData, SectionText } from "../core/domain/report.ts";
+import { REPORT_ORDER, type ReportJob, type ReportSection, type ResultData, type SectionText } from "../core/domain/report.ts";
 import type { StatusSnapshot } from "../core/domain/job.ts";
 import { jobTitle, statusLabel } from "./jobs.ts";
 import { describeBackgroundJobs, describeProgress, hasRunningBackgroundJobs } from "./progress-text.ts";
 
 export type { ReportJob, ReportSection, ResultData };
 
-const HEADER_ORDER = 100;
-const OUTPUT_ORDER = 200;
 
 function backgroundJobLines(jobs: ReportJob["backgroundJobs"]): string[] {
   return describeBackgroundJobs(jobs).map((line) => `  Background: ${line}`);
@@ -123,7 +121,7 @@ export function listReportSections(): ReportSection[] {
 
 registerReportSection({
   id: "header",
-  order: HEADER_ORDER,
+  order: REPORT_ORDER.header,
   render: (job, resultData) => [
     `## Job: ${job.id}`,
     "",
@@ -140,7 +138,7 @@ registerReportSection({
 
 registerReportSection({
   id: "output",
-  order: OUTPUT_ORDER,
+  order: REPORT_ORDER.output,
   render: (job, resultData) => {
     if (isWaitingForInput(job)) return null;
     if (job.status === "failed" || job.status === "cancelled") {
@@ -153,7 +151,7 @@ registerReportSection({
 
 registerReportSection({
   id: "changed-files",
-  order: 300,
+  order: REPORT_ORDER.changedFiles,
   render: (job, resultData) => {
     const changes = describeChanges(job, resultData);
     if (changes.stat) return ["### Changed Files", "", "```", changes.stat, "```"].join("\n");
@@ -177,13 +175,13 @@ export function renderResult(job: ReportJob, resultData?: ResultData | null): st
   for (const section of listReportSections()) {
     const text: SectionText = section.render(job, resultData);
     if (!text) continue;
-    const extendsHeader = headerOpen && section.order > HEADER_ORDER && section.order < OUTPUT_ORDER && isFieldList(text);
+    const extendsHeader = headerOpen && section.order > REPORT_ORDER.header && section.order < REPORT_ORDER.output && isFieldList(text);
     if (extendsHeader) {
       blocks[blocks.length - 1] += `\n${text}`;
       continue;
     }
     blocks.push(text);
-    headerOpen = section.order === HEADER_ORDER;
+    headerOpen = section.order === REPORT_ORDER.header;
   }
   return blocks.join("\n\n");
 }

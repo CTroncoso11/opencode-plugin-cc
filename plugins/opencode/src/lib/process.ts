@@ -168,14 +168,6 @@ export function opencodeServiceCommand(): string[] | undefined {
   return [bin, "serve", "--service"];
 }
 
-/** The installed opencode version, or null when it is missing or fails. */
-export async function getOpencodeVersion(): Promise<string | null> {
-  const bin = resolveOpencodeBinary();
-  if (!bin) return null;
-  const { stdout, exitCode } = await runCommand(bin, ["--version"]);
-  return exitCode === 0 ? stdout.trim() : null;
-}
-
 /** Run a command to completion; a spawn failure is exit code 1 with the error on stderr. */
 export function runCommand(cmd: string, args: string[], opts: RunOptions = {}): Promise<CommandResult> {
   return new Promise((resolve) => {

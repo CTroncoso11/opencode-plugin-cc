@@ -98,12 +98,3 @@ export const cancelChildren = (workspace: string, parentId: string): Effect.Effe
   });
 
 export const layer = Layer.mergeAll(AuditLogLive, OpenCodeLive, ProcessLive, StateStoreWithLock);
-
-const runCancel = <A>(program: Effect.Effect<A, CompanionFailure, CancelServices>): Promise<A> =>
-  Effect.runPromise(program.pipe(Effect.provide(layer)));
-
-/** cancel for promise-based callers. */
-export const cancelJob = (workspace: string, job: StoredJob, reason?: string): Promise<string[]> => runCancel(cancel(workspace, job, reason));
-
-/** cancelChildren for promise-based callers. */
-export const cancelChildJobs = (workspace: string, parentId: string): Promise<string[]> => runCancel(cancelChildren(workspace, parentId));

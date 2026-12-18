@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   sortNewestFirst,
   matchJobReference,
-  resolveResultJob,
   resolveCancelableJob,
   enrichJob,
 } from "../plugins/opencode/src/lib/job-control.ts";
@@ -44,16 +43,6 @@ describe("job-control", () => {
     const { job, ambiguous } = matchJobReference(jobs, "nonexistent");
     assert.equal(job, null);
     assert.equal(ambiguous, false);
-  });
-
-  it("resolveResultJob returns latest finished without ref", () => {
-    const { job } = resolveResultJob(jobs);
-    assert.equal(job?.id, "review-abc");
-  });
-
-  it("resolveResultJob includes failed jobs", () => {
-    const { job } = resolveResultJob(jobs, "task-ghi");
-    assert.equal(job?.id, "task-ghi");
   });
 
   it("resolveCancelableJob returns running job", () => {

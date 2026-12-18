@@ -121,13 +121,6 @@ export function locateJob(ref: string, workspace: string): LocatedJobMatch {
   return { job: found.job?.job ?? null, ambiguous: found.ambiguous, workspace: found.job?.workspace ?? workspace };
 }
 
-/** Resolve a job that has finished (completed, failed or cancelled); the newest without `ref`. */
-export function resolveResultJob<J extends StoredJob>(jobs: ReadonlyArray<J>, ref?: string): JobMatch<J> {
-  const finished = jobs.filter(isFinishedJob);
-  if (!ref) return { job: sortNewestFirst(finished)[0] ?? null, ambiguous: false };
-  return matchJobReference(finished, ref);
-}
-
 /** Resolve a job that can be cancelled (not finished yet). */
 export function resolveCancelableJob<J extends StoredJob>(jobs: ReadonlyArray<J>, ref?: string): JobMatch<J> {
   const running = jobs.filter(isActiveJob);

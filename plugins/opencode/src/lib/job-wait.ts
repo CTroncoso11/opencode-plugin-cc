@@ -4,7 +4,7 @@
 // first wait, so the modules that import this one stay light.
 
 import { usageError } from "./errors.ts";
-import type { JobPollerPromise, WaitWindow } from "../core/job-wait.ts";
+import type { WaitWindow } from "../core/job-wait.ts";
 import { runSignal } from "./run-signal.ts";
 
 export type { WaitWindow };
@@ -26,19 +26,6 @@ export function parseMaxWait(value: string | boolean | undefined, fallback: numb
 }
 
 const core = () => import("../core/job-wait.ts");
-
-/**
- * A reader of job records that reconciles jobs whose worker died: a session
- * that finished on the server is healed (at most every 30 s per job), and a
- * job whose worker exited before it opened a session is marked failed.
- */
-export function jobPoller(workspace: string): JobPollerPromise {
-  let poll: Promise<JobPollerPromise> | undefined;
-  return async (jobId) => {
-    poll ??= core().then((wait) => wait.jobPollerPromise(workspace));
-    return (await poll)(jobId, runSignal());
-  };
-}
 
 /**
  * Wait until the job ends or the deadline passes, then print its report, or

@@ -1,4 +1,4 @@
-import { Cause, Data, Exit, Option } from "effect";
+import { Cause, Data, Effect, Exit, Option } from "effect";
 import { CompanionError, EXIT, messageOf, oneLine, type ExitCode } from "../lib/errors.ts";
 
 export { messageOf };
@@ -31,6 +31,15 @@ export class GitError extends Data.TaggedError("GitError")<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
+
+type CauseFields = { readonly message: string; readonly cause: unknown };
+
+/** A constructor of a failure that carries `cause` and its message. */
+const withCause = <E>(make: (fields: CauseFields) => E) => (cause: unknown): E => make({ message: messageOf(cause), cause });
+
+export const commandFailed = withCause((fields) => new CommandFailedError(fields));
+export const stateError = withCause((fields) => new StateError(fields));
+export const gitError = withCause((fields) => new GitError(fields));
 
 /** The cross-process state lock was not free in time. */
 export class LockTimeoutError extends Data.TaggedError("LockTimeoutError")<{ readonly message: string; readonly path: string }> {}
@@ -68,6 +77,16 @@ export type CompanionFailure =
   | WorktreeConflictError
   | VerifyFailedError
   | PermissionNeededError;
+
+/** A synchronous call whose throw becomes a CommandFailedError. */
+export const attempt = <A>(run: () => A): Effect.Effect<A, CompanionFailure> => Effect.try({ try: run, catch: commandFailed });
+
+/** An asynchronous call whose rejection becomes a CommandFailedError. */
+export const attemptPromise = <A>(run: () => Promise<A>): Effect.Effect<A, CompanionFailure> => Effect.tryPromise({ try: run, catch: commandFailed });
+
+/** A defect (a throw outside attempt) becomes a failure, so a boundary that handles failures sees it too. */
+export const defectsAsFailures = <A, R>(self: Effect.Effect<A, CompanionFailure, R>): Effect.Effect<A, CompanionFailure, R> =>
+  self.pipe(Effect.catchDefect((defect) => Effect.fail(commandFailed(defect))));
 
 const EXIT_CODE_BY_TAG = {
   UsageError: EXIT.USAGE,

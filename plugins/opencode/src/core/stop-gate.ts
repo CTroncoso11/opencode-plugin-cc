@@ -8,10 +8,9 @@ import { sessionUsage } from "../lib/cost.ts";
 import { extractResponseText, formatModel, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import { fillTemplate } from "../lib/prompt-template.ts";
 import { parseStopReviewOutput, resolveGateModel } from "../lib/review-gate.ts";
-import { legacyErrorOfFailure, TimeoutExceededError, type CompanionFailure } from "./errors.ts";
+import { attempt, commandFailed, defectsAsFailures, legacyErrorOfFailure, TimeoutExceededError, type CompanionFailure } from "./errors.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
 import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
-import { attempt, defectsAsFailures, failed } from "./task-runner.ts";
 import { nowIso } from "./time.ts";
 
 const DEFAULT_TIMEOUT_MS = 840_000;
@@ -86,7 +85,7 @@ export const gateReview = (input: GateReviewInput): Effect.Effect<GateOutcome, C
     const opencode = yield* OpenCode;
     const createdAt = yield* nowIso;
     const client = yield* opencode.client(input.workspace);
-    const { model, note } = yield* Effect.tryPromise({ try: () => resolveGateModel(client, input.workspace), catch: failed });
+    const { model, note } = yield* Effect.tryPromise({ try: () => resolveGateModel(client, input.workspace), catch: commandFailed });
     if (note) yield* Console.error(note);
     const response = yield* Effect.acquireUseRelease(
       opencode.createSession(client, { title: "Stop Review Gate", readOnly: true, allowShell: true }),

@@ -11,7 +11,7 @@ import { connectChecked } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { childAttempt } from "../lib/attempts.ts";
 import { findJob, isActiveJob, type StoredJob } from "../lib/job-control.ts";
-import { isRecord, isStringArray, recordField, type JsonRecord } from "../lib/json.ts";
+import { isRecord, isStringArray, numberValue, recordField, type JsonRecord } from "../lib/json.ts";
 import { parseModel, validateModel } from "../lib/opencode-server.ts";
 import {
   createChildJob, describeApply, entryFromJob, entryNumbers, isApplicable, markOverlaps, parentEntries, requireParent, statTotals,
@@ -341,7 +341,6 @@ export interface Finished {
   readonly error?: string | undefined;
 }
 
-const numberOrUndefined = (value: unknown): number | undefined => (typeof value === "number" ? value : undefined);
 
 /** Run the parent's tracked job: children first, then `finish`. The exit code. */
 export const coordinateParent = <R>(
@@ -358,7 +357,7 @@ export const coordinateParent = <R>(
     yield* trackedJob(workspace, parentId, (log) =>
       Effect.gen(function* () {
         const entries = yield* runChildren(workspace, parentId, {
-          concurrency: numberOrUndefined(request?.["concurrency"]), setup: typeof setup === "string" ? setup : null, log,
+          concurrency: numberValue(request?.["concurrency"]), setup: typeof setup === "string" ? setup : null, log,
         });
         if (yield* isCancelled(workspace, parentId)) return yield* new CommandFailedError({ message: "Cancelled by user" });
         yield* legacy(() => log.report("finalizing", "Comparing results..."));

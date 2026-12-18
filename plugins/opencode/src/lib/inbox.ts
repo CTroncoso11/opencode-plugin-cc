@@ -4,7 +4,7 @@
 
 import type { FormItem, InboxField, InboxItem, PermissionItem } from "../core/domain/inbox.ts";
 import { usageError } from "./errors.ts";
-import { isRecord, isStringArray, type JsonRecord } from "./json.ts";
+import { isRecord, isStringArray, stringValue, type JsonRecord } from "./json.ts";
 
 export type { FormItem, InboxField, InboxItem, PermissionItem };
 
@@ -59,20 +59,19 @@ const TRUE_WORDS: ReadonlySet<string> = new Set(["yes", "y", "true", "1"]);
 const FALSE_WORDS: ReadonlySet<string> = new Set(["no", "n", "false", "0"]);
 const DIGITS = /^\d+$/;
 
-const textOf = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const recordsOf = (value: unknown): JsonRecord[] => (Array.isArray(value) ? value.filter(isRecord) : []);
 
 function fieldView(field: JsonRecord): InboxField {
-  const url = textOf(field["url"]);
+  const url = stringValue(field["url"]);
   return {
-    key: textOf(field["key"]) ?? "",
-    type: textOf(field["type"]) ?? "",
-    title: textOf(field["title"]) ?? null,
-    description: textOf(field["description"]) ?? null,
+    key: stringValue(field["key"]) ?? "",
+    type: stringValue(field["type"]) ?? "",
+    title: stringValue(field["title"]) ?? null,
+    description: stringValue(field["description"]) ?? null,
     required: field["required"] === true,
     options: recordsOf(field["options"]).map((option) => {
-      const value = textOf(option["value"]) ?? "";
-      return { value, label: textOf(option["label"]) ?? value, description: textOf(option["description"]) ?? null };
+      const value = stringValue(option["value"]) ?? "";
+      return { value, label: stringValue(option["label"]) ?? value, description: stringValue(option["description"]) ?? null };
     }),
     custom: field["custom"] === true,
     ...(url ? { url } : {}),
@@ -84,9 +83,9 @@ export function formItem(form: unknown): FormItem {
   const record = isRecord(form) ? form : {};
   const metadata = record["metadata"];
   return {
-    id: textOf(record["id"]) ?? "",
+    id: stringValue(record["id"]) ?? "",
     kind: isRecord(metadata) && metadata["kind"] === "question" ? "question" : "form",
-    title: textOf(record["title"]) ?? "",
+    title: stringValue(record["title"]) ?? "",
     fields: recordsOf(record["fields"]).filter((field) => !field["hidden"]).map(fieldView),
   };
 }
@@ -95,12 +94,12 @@ export function formItem(form: unknown): FormItem {
 export function permissionItem(request: unknown): PermissionItem {
   const record = isRecord(request) ? request : {};
   return {
-    id: textOf(record["id"]) ?? "",
+    id: stringValue(record["id"]) ?? "",
     kind: "permission",
-    action: textOf(record["action"]) ?? "",
+    action: stringValue(record["action"]) ?? "",
     resources: isStringArray(record["resources"]) ? record["resources"] : [],
     save: isStringArray(record["save"]) ? record["save"] : [],
-    message: textOf(record["message"]) ?? null,
+    message: stringValue(record["message"]) ?? null,
   };
 }
 

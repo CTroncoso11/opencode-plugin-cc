@@ -6,9 +6,8 @@
 import { Effect, Option, Ref, Schedule } from "effect";
 import { describeVerifyFailure } from "../lib/verify.ts";
 import type { VerifyRun } from "./domain/verify.ts";
-import { legacyErrorOfFailure, VerifyFailedError, type CompanionFailure } from "./errors.ts";
+import { commandFailed, legacyErrorOfFailure, VerifyFailedError, type CompanionFailure } from "./errors.ts";
 import { settledPromise } from "./promise.ts";
-import { failed } from "./task-runner.ts";
 
 export interface VerifySteps {
   readonly cmd: string;
@@ -38,13 +37,13 @@ export interface VerifyOutcome {
 /** Fails with the abort reason once `signal` is aborted. */
 const abortedBy = (signal: AbortSignal): Effect.Effect<never, CompanionFailure> =>
   Effect.callback<never, CompanionFailure>((resume) => {
-    const stop = () => resume(Effect.fail(failed(signal.reason)));
+    const stop = () => resume(Effect.fail(commandFailed(signal.reason)));
     if (signal.aborted) return stop();
     signal.addEventListener("abort", stop, { once: true });
     return Effect.sync(() => signal.removeEventListener("abort", stop));
   });
 
-const step = (run: () => void): Effect.Effect<void, CompanionFailure> => Effect.try({ try: run, catch: failed });
+const step = (run: () => void): Effect.Effect<void, CompanionFailure> => Effect.try({ try: run, catch: commandFailed });
 
 /** Run the verify loop; never fails: a failure is the outcome's `failure`. */
 export const verifyLoop = (steps: VerifySteps): Effect.Effect<VerifyOutcome> =>
@@ -58,10 +57,10 @@ export const verifyLoop = (steps: VerifySteps): Effect.Effect<VerifyOutcome> =>
       const number = yield* Ref.updateAndGet(attempts, (n) => n + 1);
       if (Option.isSome(previous)) {
         yield* Ref.set(retried, true);
-        yield* settledPromise((signal) => steps.fix(previous.value, number - 1, signal), failed);
+        yield* settledPromise((signal) => steps.fix(previous.value, number - 1, signal), commandFailed);
       }
       yield* step(() => steps.starting(number));
-      const run = yield* settledPromise(steps.run, failed);
+      const run = yield* settledPromise(steps.run, commandFailed);
       yield* step(() => steps.finished(number, run));
       if (run.passed) return;
       yield* Ref.set(lastFailure, Option.some(run));

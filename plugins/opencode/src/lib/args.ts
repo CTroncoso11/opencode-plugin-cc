@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { errorCode, messageOf, usageError } from "./errors.ts";
+import { stringValue } from "./json.ts";
 
 /** Options every subcommand accepts. */
 export const GLOBAL_VALUE_OPTIONS: ReadonlyArray<string> = ["cwd", "workspace"];
@@ -120,8 +121,7 @@ export function parseArgs(argv: ReadonlyArray<string>, schema: OptionSchema = {}
 
 /** The workspace directory the caller asked for with --cwd or --workspace. */
 export function workspaceOption(options: Readonly<Record<string, unknown>>): string | undefined {
-  const value = options["cwd"] ?? options["workspace"];
-  return typeof value === "string" ? value : undefined;
+  return stringValue(options["cwd"] ?? options["workspace"]);
 }
 
 let stdinText: string | undefined;

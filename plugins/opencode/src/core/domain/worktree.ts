@@ -18,14 +18,6 @@ export const IsolationInfo = Schema.Struct({
 });
 export type IsolationInfo = typeof IsolationInfo.Type;
 
-/** Every change in a worktree since its base (`diffJobWorktree`). */
-export interface WorktreeDiff {
-  readonly files: ReadonlyArray<string>;
-  readonly stat: string;
-  readonly patch: string;
-  readonly tree: string | null;
-}
-
 /** The outcome of a conflict-safe apply: nothing is written when `conflicts` is not empty. */
 export interface ApplyResult {
   readonly applied: boolean;

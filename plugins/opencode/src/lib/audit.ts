@@ -5,7 +5,7 @@ import path from "node:path";
 import type { AuditEntry, AuditFilter } from "../core/domain/audit.ts";
 import type { TokenTotals } from "../core/domain/usage.ts";
 import { appendLine } from "./fs.ts";
-import { isRecord, isStringArray, type JsonRecord } from "./json.ts";
+import { isRecord, isStringArray, numberOrNull, stringOrNull, type JsonRecord } from "./json.ts";
 import { startOfDay } from "./local-day.ts";
 import { stateBase, stateRoot, updateState } from "./state.ts";
 
@@ -23,8 +23,6 @@ export function auditLogPath(workspace: string): string {
   return path.join(stateRoot(workspace), AUDIT_FILE);
 }
 
-const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
-const count = (value: unknown): number | null => (typeof value === "number" ? value : null);
 
 const TOKEN_KEYS = ["input", "output", "reasoning", "cacheRead", "cacheWrite"] as const;
 const isTokenTotals = (value: unknown): value is TokenTotals =>
@@ -32,29 +30,29 @@ const isTokenTotals = (value: unknown): value is TokenTotals =>
 
 /** The audit line of a finished job (a stored job record, or a job-shaped record). */
 export function auditEntry(job: Readonly<JsonRecord>): AuditEntry {
-  const createdAt = text(job["createdAt"]);
-  const completedAt = text(job["completedAt"]);
+  const createdAt = stringOrNull(job["createdAt"]);
+  const completedAt = stringOrNull(job["completedAt"]);
   const started = Date.parse(createdAt ?? "");
   const ended = Date.parse(completedAt ?? "");
   const usage = isRecord(job["usage"]) ? job["usage"] : {};
   const changed = isRecord(job["filesChanged"]) ? job["filesChanged"]["files"] : undefined;
   return {
     ts: completedAt ?? new Date().toISOString(),
-    jobId: text(job["id"]),
-    type: text(job["type"]),
-    title: text(job["title"]),
-    workspace: text(job["workspace"]),
-    model: text(job["model"]),
-    agent: text(job["agent"]),
-    outcome: text(job["status"]),
-    stopReason: text(job["stopReason"]),
-    costUSD: count(usage["costUSD"]) ?? 0,
+    jobId: stringOrNull(job["id"]),
+    type: stringOrNull(job["type"]),
+    title: stringOrNull(job["title"]),
+    workspace: stringOrNull(job["workspace"]),
+    model: stringOrNull(job["model"]),
+    agent: stringOrNull(job["agent"]),
+    outcome: stringOrNull(job["status"]),
+    stopReason: stringOrNull(job["stopReason"]),
+    costUSD: numberOrNull(usage["costUSD"]) ?? 0,
     tokens: isTokenTotals(usage["tokens"]) ? usage["tokens"] : null,
-    steps: count(usage["steps"]),
+    steps: numberOrNull(usage["steps"]),
     files: isStringArray(changed) ? changed : [],
     durationMs: Number.isFinite(started) && Number.isFinite(ended) ? ended - started : null,
-    parentJobId: text(job["parentJobId"]),
-    opencodeSessionId: text(job["opencodeSessionId"]),
+    parentJobId: stringOrNull(job["parentJobId"]),
+    opencodeSessionId: stringOrNull(job["opencodeSessionId"]),
   };
 }
 

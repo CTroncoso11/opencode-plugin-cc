@@ -29,14 +29,14 @@ function parseCli(argv) {
   return { runs: Number.parseInt(rest[0] ?? "", 10) || 10, baseline };
 }
 
-/** @typedef {{ label: string, file: string, args: string[], input?: string }} Target */
-/** @typedef {{ label: string, dir: string }} Variant */
+/** @typedef {{ label: string, entry: string, args: string[], input?: string }} Target */
+/** @typedef {{ label: string, dir: string, extension: ".ts" | ".mjs" }} Variant */
 
 /** @type {Target[]} */
 const TARGETS = [
-  { label: "status", file: "opencode-companion.mjs", args: ["status", "--json"] },
-  { label: "setup", file: "opencode-companion.mjs", args: ["setup", "--json"] },
-  { label: "Stop hook", file: "stop-review-gate-hook.mjs", args: [], input: "{}" },
+  { label: "status", entry: "opencode-companion", args: ["status", "--json"] },
+  { label: "setup", entry: "opencode-companion", args: ["setup", "--json"] },
+  { label: "Stop hook", entry: "stop-review-gate-hook", args: [], input: "{}" },
 ];
 
 /**
@@ -89,9 +89,9 @@ function median(values) {
 const { runs, baseline } = parseCli(process.argv.slice(2));
 /** @type {Variant[]} */
 const variants = [
-  { label: "source", dir: path.join(PLUGIN, "scripts") },
-  { label: "dist", dir: path.join(PLUGIN, "dist") },
-  ...(baseline ? [{ label: `${baseline} dist`, dir: buildBaseline(baseline) }] : []),
+  { label: "source", dir: path.join(PLUGIN, "src"), extension: ".ts" },
+  { label: "dist", dir: path.join(PLUGIN, "dist"), extension: ".mjs" },
+  ...(baseline ? [{ label: `${baseline} dist`, dir: buildBaseline(baseline), extension: /** @type {const} */ (".mjs") }] : []),
 ];
 
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "opencode-bench-"));
@@ -106,7 +106,8 @@ const runtimes = [process.execPath, ...(available("bun") ? ["bun"] : [])];
  */
 function timeOnce(runtime, script, target) {
   const start = process.hrtime.bigint();
-  const flags = runtime === process.execPath ? process.execArgv : [];
+  const source = script.endsWith(".ts") ? ["--experimental-strip-types", "--disable-warning=ExperimentalWarning"] : [];
+  const flags = runtime === process.execPath ? [...process.execArgv, ...source] : [];
   const result = spawnSync(runtime, [...flags, script, ...target.args], { cwd: workspace, env, input: target.input ?? "", encoding: "utf8" });
   const elapsed = Number(process.hrtime.bigint() - start) / 1e6;
   if (result.status !== 0) throw new Error(`${runtime} ${script} exited ${result.status}: ${result.stderr}`);
@@ -119,7 +120,7 @@ try {
   for (const runtime of runtimes) {
     const name = runtime === "bun" ? `Bun ${spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim()}` : `Node ${process.versions.node}`;
     for (const target of TARGETS) {
-      const scripts = variants.map((variant) => path.join(variant.dir, target.file));
+      const scripts = variants.map((variant) => path.join(variant.dir, `${target.entry}${variant.extension}`));
       const missing = scripts.find((script) => !fs.existsSync(script));
       if (missing) throw new Error(`${missing} is missing. Run "npm run build" first.`);
       for (const script of scripts) timeOnce(runtime, script, target);

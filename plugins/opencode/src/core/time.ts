@@ -8,10 +8,3 @@ export const nowIso: Effect.Effect<string> = Effect.map(Clock.currentTimeMillis,
 
 /** Local midnight of today, in epoch ms (daily budgets). */
 export const startOfDay: Effect.Effect<number> = Effect.map(Clock.currentTimeMillis, localMidnight);
-
-/** Milliseconds since an ISO timestamp; none when it does not parse. */
-export const millisSince = (iso: string | null | undefined): Effect.Effect<number | null> =>
-  Effect.map(Clock.currentTimeMillis, (now) => {
-    const start = iso ? Date.parse(iso) : Number.NaN;
-    return Number.isFinite(start) ? now - start : null;
-  });

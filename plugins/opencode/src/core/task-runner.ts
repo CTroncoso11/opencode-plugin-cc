@@ -17,7 +17,7 @@ import {
 } from "../lib/tracked-jobs.ts";
 import { JobRequest } from "./domain/job.ts";
 import {
-  BudgetExceededError, CommandFailedError, legacyErrorOf, legacyErrorOfFailure, SizeExceededError, TimeoutExceededError, type CompanionFailure,
+  attempt, attemptPromise, BudgetExceededError, CommandFailedError, commandFailed, defectsAsFailures, legacyErrorOf, legacyErrorOfFailure, SizeExceededError, TimeoutExceededError, type CompanionFailure,
 } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
@@ -28,7 +28,6 @@ import { nowIso } from "./time.ts";
 
 const INTERRUPTED = "The task run was interrupted.";
 
-export const failed = (cause: unknown): CompanionFailure => new CommandFailedError({ message: messageOf(cause), cause });
 
 /** The failure of a run a hook aborted; a watchdog's stop reason picks the tag. */
 export function abortFailure(error: JobAbortError): CompanionFailure {
@@ -49,14 +48,6 @@ const classify = (failure: CompanionFailure): CompanionFailure => {
   const cause: unknown = "cause" in failure ? failure.cause : undefined;
   return cause instanceof JobAbortError ? abortFailure(cause) : failure;
 };
-
-export const attempt = <A>(run: () => A): Effect.Effect<A, CompanionFailure> => Effect.try({ try: run, catch: failed });
-
-export const attemptPromise = <A>(run: () => Promise<A>): Effect.Effect<A, CompanionFailure> => Effect.tryPromise({ try: run, catch: failed });
-
-/** A defect (a throw outside attempt) becomes a failure, so a boundary that handles failures sees it too. */
-export const defectsAsFailures = <A, R>(self: Effect.Effect<A, CompanionFailure, R>): Effect.Effect<A, CompanionFailure, R> =>
-  self.pipe(Effect.catchDefect((defect) => Effect.fail(failed(defect))));
 
 /**
  * Run a job with its lifecycle: running, then completed with the body's
@@ -83,7 +74,7 @@ export const trackedJob = <A extends TrackedResult, R>(
       yield* writeJsonAtomic(jobDataPath(workspace, jobId), result);
       const now = yield* nowIso;
       const completed = yield* store.modify(workspace, (state) => [completeJobIn(state, jobId, summaryOf(result), now), state] as const);
-      if (!completed) return yield* Effect.fail(failed(cancelledBeforeFinish(jobId)));
+      if (!completed) return yield* Effect.fail(commandFailed(cancelledBeforeFinish(jobId)));
       yield* attempt(() => log.log(`[completed] Job ${jobId} completed`));
       yield* Effect.promise(() => announceFinished(workspace, jobId));
       return result;
@@ -133,7 +124,7 @@ const sessionOf = (client: CompanionClient, jobId: string, request: TaskRequest,
 /** Send the prompt; a hook's abort interrupts it, and the admitted prompt's release interrupts the session. */
 const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.Deferred<never, CompanionFailure>, log: JobLog) =>
   Effect.gen(function* () {
-    yield* Effect.tryPromise({ try: () => runJobHooks("onBeforePrompt", ctx), catch: (error) => failed(markBeforePrompt(error)) });
+    yield* Effect.tryPromise({ try: () => runJobHooks("onBeforePrompt", ctx), catch: (error) => commandFailed(markBeforePrompt(error)) });
     yield* attempt(() => log.report("investigating", "Sending task to OpenCode..."));
     const { agentName, model, isWrite } = ctx.options;
     yield* attempt(() => log.log(`Agent: ${agentName}, Model: ${model ?? "agent default"}, Write: ${isWrite}, Prompt: ${ctx.prompt.length} chars`));
@@ -187,7 +178,7 @@ const taskBody = (workspace: string, jobId: string, request: TaskRequest, log: J
     );
     const result: RunResult = { ok: true, text: extractResponseText("content" in response ? response : null), response };
     yield* attemptPromise(() => runAfterRunHooks(ctx, result)).pipe(Effect.mapError(classify));
-    if (!result.ok) return yield* Effect.fail(classify(failed(result.error ?? new Error("A job hook failed the run."))));
+    if (!result.ok) return yield* Effect.fail(classify(commandFailed(result.error ?? new Error("A job hook failed the run."))));
     const text = result.text ?? "";
     return { rendered: text, summary: text.slice(0, 500) };
   });
@@ -204,7 +195,7 @@ export const layer = Layer.mergeAll(AuditLogLive, GitLive, OpenCodeLive, StateSt
 export function runTaskPromise(workspace: string, jobId: string, request: unknown, signal?: AbortSignal): Promise<TrackedResult> {
   const program = isTaskRequest(request)
     ? runTask(workspace, jobId, request)
-    : Effect.fail(failed(new Error(`Task ${jobId} has no valid request.`)));
+    : Effect.fail(commandFailed(new Error(`Task ${jobId} has no valid request.`)));
   return Effect.runPromiseExit(program.pipe(Effect.provide(layer)), { signal }).then((exit) => {
     if (exit._tag === "Success") return exit.value;
     throw legacyErrorOf(exit.cause, INTERRUPTED);
