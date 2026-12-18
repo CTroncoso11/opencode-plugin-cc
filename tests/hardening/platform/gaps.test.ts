@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { isProcessAlive, isScriptProcess, killProcessTree, processCommandLine } from "../../../plugins/opencode/src/lib/process.ts";
 import { decodeQueue, enqueueIn, findItem, claimIn, newItem, reconcileQueue, updateItemIn } from "../../../plugins/opencode/src/lib/queue.ts";
-import { dataRoot } from "../../../plugins/opencode/src/lib/state.ts";
+import { dataRoot, stateRoot } from "../../../plugins/opencode/src/lib/state.ts";
 import { resolveWorkspace, workspaceDirectory } from "../../../plugins/opencode/src/lib/workspace.ts";
 import { IS_WINDOWS, startScript, FIXTURES, eventually, trickyDir } from "./helpers.ts";
 
@@ -50,6 +50,21 @@ describe("workspaceDirectory", () => {
       return;
     }
     assert.equal(fs.realpathSync(workspaceDirectory(link)), fs.realpathSync(target));
+  });
+
+  it("keys the state of a folder by its real path, so a link or short path finds the same state", (t) => {
+    const parent = trickyDir(t, "ws");
+    const target = path.join(parent, "real");
+    const link = path.join(parent, "link");
+    fs.mkdirSync(target);
+    try {
+      fs.symlinkSync(target, link, "junction");
+    } catch {
+      t.skip("links cannot be created here");
+      return;
+    }
+    assert.equal(stateRoot(link), stateRoot(target));
+    assert.equal(workspaceDirectory(link), fs.realpathSync.native(target));
   });
 
   it("uses the folder itself outside a git repository", async (t) => {

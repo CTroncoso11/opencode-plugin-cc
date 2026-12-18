@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withFileLock } from "./file-lock.ts";
-import { readJson, readJsonDetailed, writeJson } from "./fs.ts";
+import { readJson, readJsonDetailed, realPathOrResolved, writeJson } from "./fs.ts";
 import { ACTIVE_STATUSES } from "./jobs.ts";
 import { isRecord, type JsonRecord } from "./json.ts";
 
@@ -104,9 +104,9 @@ export function stateBase(): string {
   return path.join(dataRoot(), "state");
 }
 
-/** The state directory of a workspace. */
+/** The state directory of a workspace, keyed by its real path so a short (8.3) or linked path finds the same state. */
 export function stateRoot(workspacePath: string): string {
-  const hash = crypto.createHash("sha256").update(workspacePath).digest("hex").slice(0, 16);
+  const hash = crypto.createHash("sha256").update(realPathOrResolved(workspacePath)).digest("hex").slice(0, 16);
   return path.join(stateBase(), hash);
 }
 

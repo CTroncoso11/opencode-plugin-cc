@@ -7,7 +7,7 @@ import type { TestContext } from "node:test";
 
 /** A temporary directory that is removed when the test ends. */
 export function tempDir(t: TestContext, prefix = "hard-core"): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`)));
   t.after(() => removeDir(dir));
   return dir;
 }

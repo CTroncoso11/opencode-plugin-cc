@@ -25,7 +25,7 @@ export function entryPoint(name) {
  * @returns {string}
  */
 export function createTmpDir(prefix = "opencode-test") {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`)));
 }
 
 /**

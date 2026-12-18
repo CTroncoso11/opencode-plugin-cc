@@ -4,15 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { getGitRoot } from "./git.ts";
 import { usageError } from "./errors.ts";
+import { realPathOrResolved } from "./fs.ts";
 
-/** Check `cwd` (as given with --cwd) and return its absolute path; the process folder when absent. */
+/** Check `cwd` (as given with --cwd) and return its real absolute path; the process folder when absent. */
 export function workspaceDirectory(cwd: string | undefined): string {
   if (typeof cwd === "string" && !cwd.trim()) throw usageError("The workspace directory is empty; pass --cwd <dir>.");
   const dir = path.resolve(cwd || process.cwd());
   if (cwd && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
     throw usageError(`Workspace directory does not exist: ${dir}`);
   }
-  return dir;
+  return realPathOrResolved(dir);
 }
 
 /**

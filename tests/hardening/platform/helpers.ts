@@ -36,7 +36,7 @@ const runtimeArgs = (runtime: RuntimeName, script: string, args: ReadonlyArray<s
 
 /** A temporary folder whose name has spaces, accents, CJK characters and brackets; removed after the test. */
 export function trickyDir(t: TestContext, label = "dir"): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${TRICKY_NAME} ${label} `));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `${TRICKY_NAME} ${label} `)));
   t.after(() => removeDir(dir));
   return dir;
 }
