@@ -3,11 +3,14 @@ import { fetchBackgroundJobs } from "../../../scripts/lib/progress.mjs";
 import { getSessionLastActivity } from "../../lib/auto-heal.ts";
 import { errorText } from "../../lib/errors.ts";
 import {
-  connect, isServerRunning, serverVersion, type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage,
+  connect, discoverServer, formatModel, isServerRunning, listModelsSettled, MODEL_TYPES, serverVersion, validateModel,
+  type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage,
 } from "../../lib/opencode-server.ts";
+import { lenientDecoder } from "../domain/decode.ts";
 import { Activity } from "../domain/job.ts";
+import { ModelEntryFields, type ModelCatalog, type ModelEntry } from "../domain/models.ts";
 import { BackgroundJob } from "../domain/progress.ts";
-import { OpenCodeError } from "../errors.ts";
+import { fromLegacy, OpenCodeError, type CompanionFailure } from "../errors.ts";
 import { settledPromise } from "../promise.ts";
 
 /**
@@ -35,6 +38,15 @@ export class OpenCode extends Context.Service<OpenCode, {
    * effect ends. A rejection keeps the client's error as `cause`.
    */
   readonly prompt: (client: CompanionClient, sessionId: string, text: string, options: PromptOptions) => Effect.Effect<SessionMessage, OpenCodeError>;
+  /** The models of a directory once the list stops changing (`all`: every type, else chat models), and the server's default model. */
+  readonly models: (directory: string, options: { readonly all: boolean }) => Effect.Effect<ModelCatalog, OpenCodeError>;
+  /**
+   * Check a model against the running service's list: false when no service
+   * answers or the list cannot be read, a UsageError when the model is unknown.
+   */
+  readonly checkModel: (directory: string, model: string) => Effect.Effect<boolean, CompanionFailure>;
+  /** The URL of the running V2 service; none when it is not found. */
+  readonly serverUrl: Effect.Effect<Option.Option<string>>;
 }>()("opencode/OpenCode") {}
 
 export interface SessionInput {
@@ -44,6 +56,9 @@ export interface SessionInput {
 
 const ProviderList = Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String })) });
 const decodeBackgroundJobs = Schema.decodeUnknownOption(Schema.Array(BackgroundJob));
+let modelDecoder: ReturnType<typeof lenientDecoder<typeof ModelEntryFields>> | undefined;
+/** Built on first use, so the commands that never list models do not pay for it. */
+const decodeModel = (raw: unknown) => (modelDecoder ??= lenientDecoder(ModelEntryFields))(raw);
 
 const toOpenCodeError = (cause: unknown) => new OpenCodeError({ message: errorText(cause), cause });
 
@@ -67,6 +82,27 @@ const prompt = (client: CompanionClient, sessionId: string, text: string, option
 
 const client = (directory: string, options: { readonly start?: boolean } = {}) =>
   Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });
+
+const models = (directory: string, { all }: { readonly all: boolean }) =>
+  client(directory).pipe(
+    Effect.flatMap((connected) => Effect.all([
+      request(() => listModelsSettled(connected, { types: all ? MODEL_TYPES : undefined })),
+      Effect.promise(() => connected.defaultModel().then(formatModel, () => null)),
+    ], { concurrency: 2 })),
+    Effect.map(([listed, serverDefault]): ModelCatalog => ({
+      models: listed.data.flatMap((model): ReadonlyArray<ModelEntry> => Option.toArray(decodeModel(model))),
+      complete: listed.settled,
+      serverDefault,
+    })),
+  );
+
+const checkModel = (directory: string, model: string) =>
+  Effect.gen(function* () {
+    if (!(yield* Effect.promise(() => isServerRunning()))) return false;
+    const connected = yield* Effect.option(client(directory, { start: false }));
+    if (Option.isNone(connected)) return false;
+    return yield* Effect.tryPromise({ try: () => validateModel(connected.value, model), catch: fromLegacy });
+  });
 
 export const OpenCodeLive = Layer.succeed(OpenCode, {
   serverRunning: Effect.promise(() => isServerRunning()),
@@ -93,6 +129,9 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
       return new Map(entries.flatMap(Option.toArray));
     }),
   client,
+  models,
+  checkModel,
+  serverUrl: Effect.promise(() => discoverServer().catch(() => undefined)).pipe(Effect.map((endpoint) => Option.fromNullishOr(endpoint?.url || undefined))),
   createSession: (connected, { title, readOnly }) => request(() => connected.createSession({ title, readOnly })).pipe(Effect.map((session) => session.id)),
   prompt,
 });

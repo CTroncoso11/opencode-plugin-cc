@@ -4,7 +4,9 @@ import { Duration, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
-import { CommandFailedError, OpenCodeError, UsageError } from "../../plugins/opencode/src/core/errors.ts";
+import { CONFIG_DEFAULTS, type Config, type ModelChoice } from "../../plugins/opencode/src/core/domain/config.ts";
+import type { ModelCatalog } from "../../plugins/opencode/src/core/domain/models.ts";
+import { CommandFailedError, OpenCodeError, UsageError, type CompanionFailure } from "../../plugins/opencode/src/core/errors.ts";
 import { AuditLog } from "../../plugins/opencode/src/core/services/AuditLog.ts";
 import { CompanionConfig } from "../../plugins/opencode/src/core/services/CompanionConfig.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
@@ -12,8 +14,10 @@ import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts
 import { OpenCode } from "../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process, type CommandResult } from "../../plugins/opencode/src/core/services/Process.ts";
 import { ReviewGate } from "../../plugins/opencode/src/core/services/ReviewGate.ts";
+import { Settings } from "../../plugins/opencode/src/core/services/Settings.ts";
 import { StateStore } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts";
+import type { JsonRecord } from "../../plugins/opencode/src/lib/json.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
 import type { JobData, StateData } from "../../plugins/opencode/src/lib/state.ts";
 
@@ -40,6 +44,19 @@ export interface World {
   readonly alivePids?: ReadonlyArray<number>;
   /** The client OpenCode.client returns; without one it fails. */
   readonly client?: ConnectedClient;
+  /** What OpenCode.models returns; without one it fails. */
+  readonly models?: ModelCatalog;
+  /** The answer of OpenCode.checkModel; defaults to false (the list could not be read). */
+  readonly checkModel?: (model: string) => Effect.Effect<boolean, CompanionFailure>;
+  readonly serverUrl?: string;
+  /** The merged settings Settings.get returns for every workspace; defaults to CONFIG_DEFAULTS. */
+  readonly config?: Config;
+  /** The stored values of each scope ("global" or a workspace path). */
+  readonly scopes?: Readonly<Record<string, JsonRecord>>;
+  /** The model Settings.model returns, by command ("" without one); defaults to the agent's model. */
+  readonly modelChoices?: Readonly<Record<string, ModelChoice>>;
+  /** Called by Settings.set; fails to reject the value. */
+  readonly setSetting?: (scope: string, keyPath: string, value: unknown) => Effect.Effect<void, CompanionFailure>;
 }
 
 export interface Recorder {
@@ -53,15 +70,21 @@ export interface Recorder {
   readonly prompts: Array<{ readonly sessionId: string; readonly text: string }>;
   readonly killed: number[];
   readonly audited: string[];
+  readonly modelRequests: Array<{ readonly directory: string; readonly all: boolean }>;
+  readonly checkedModels: string[];
+  readonly settingWrites: Array<{ readonly scope: string; readonly keyPath: string; readonly value: unknown }>;
 }
 
-export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | StateStore | Workspace;
+export type TestServices = AuditLog | CompanionConfig | Git | JobHealer | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace;
+
+const AGENT_DEFAULT: ModelChoice = { model: undefined, source: "agent default", profile: null };
 
 const notInTests = (what: string) => Effect.die(`${what} is not available in unit tests`);
 
 export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<TestServices>; readonly recorder: Recorder } {
   const recorder: Recorder = {
     healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], killed: [], audited: [],
+    modelRequests: [], checkedModels: [], settingWrites: [],
   };
   const stateOf = (workspace: string): WorkspaceState => ({
     config: recorder.configs.get(workspace) ?? world.states?.[workspace]?.config ?? {},
@@ -115,6 +138,26 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
         recorder.prompts.push({ sessionId, text });
         return world.prompt?.(sessionId, text) ?? Effect.fail(new OpenCodeError({ message: "no prompts in unit tests" }));
       }),
+      models: (directory, { all }) => Effect.suspend(() => {
+        recorder.modelRequests.push({ directory, all });
+        return world.models ? Effect.succeed(world.models) : Effect.fail(new OpenCodeError({ message: "no models in unit tests" }));
+      }),
+      checkModel: (_directory, model) => Effect.suspend(() => {
+        recorder.checkedModels.push(model);
+        return world.checkModel?.(model) ?? Effect.succeed(false);
+      }),
+      serverUrl: Effect.succeed(Option.fromUndefinedOr(world.serverUrl)),
+    }),
+    Layer.succeed(Settings, {
+      get: () => Effect.succeed(world.config ?? CONFIG_DEFAULTS),
+      scope: (scope) => Effect.succeed(world.scopes?.[scope] ?? {}),
+      set: (scope, keyPath, value) => Effect.gen(function* () {
+        const key = typeof keyPath === "string" ? keyPath : keyPath.join(".");
+        yield* world.setSetting?.(scope, key, value) ?? Effect.void;
+        recorder.settingWrites.push({ scope, keyPath: key, value });
+        return {};
+      }),
+      model: (_explicit, { command }) => Effect.succeed(world.modelChoices?.[command ?? ""] ?? AGENT_DEFAULT),
     }),
     Layer.succeed(Process, {
       which: (name) => Effect.succeed(name === "opencode" ? Option.fromUndefinedOr(world.opencodeBinary) : Option.none()),

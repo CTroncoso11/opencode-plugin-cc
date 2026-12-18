@@ -29,9 +29,11 @@ export interface Waiting {
 }
 
 export interface V2Options {
-  readonly outcome?: string;
+  /** The session outcome; a function gets the number of prompts so far. */
+  readonly outcome?: string | ((prompts: number) => string);
   readonly permission?: boolean;
-  readonly active?: boolean;
+  /** Whether the session is busy; a function gets the number of prompts so far. */
+  readonly active?: boolean | ((prompts: number) => boolean);
   readonly stall?: boolean;
   readonly text?: string;
   readonly status?: ReadonlyArray<object>;

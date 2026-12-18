@@ -42,7 +42,7 @@ export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | Co
   cancel: () => core("cancel"),
   heal: () => import("../../scripts/commands/heal.mjs"),
   doctor: () => import("../../scripts/commands/doctor.mjs"),
-  config: () => import("../../scripts/commands/config.mjs"),
+  config: () => core("config"),
   // v3 commands (alphabetical)
   answer: () => import("../../scripts/commands/answer.mjs"),
   apply: () => import("../../scripts/commands/apply.mjs"),
@@ -52,7 +52,7 @@ export const COMMANDS: Readonly<Record<string, () => Promise<CommandModule> | Co
   discard: () => import("../../scripts/commands/discard.mjs"),
   fanout: () => import("../../scripts/commands/fanout.mjs"),
   followup: () => import("../../scripts/commands/followup.mjs"),
-  models: () => import("../../scripts/commands/models.mjs"),
+  models: () => core("models"),
   prune: () => import("../../scripts/commands/prune.mjs"),
   queue: () => import("../../scripts/commands/queue.mjs"),
   run: () => import("../../scripts/commands/run.mjs"),

@@ -152,8 +152,16 @@ async function listSettled<T>(read: () => Promise<Listed<T>>, first: ReadonlyArr
   return { data: previous ?? [], settled: false };
 }
 
-export interface ModelLister {
-  readonly listModels: (input?: { readonly types?: ReadonlyArray<string> | undefined }) => Promise<Listed<ModelInfo>>;
+/** The fields of a listed model that the model checks read. */
+export interface ListedModel {
+  readonly providerID: string;
+  readonly id: string;
+  readonly modelID?: string | undefined;
+  readonly variants?: ReadonlyArray<{ readonly id: string }> | undefined;
+}
+
+export interface ModelLister<M extends ListedModel = ModelInfo> {
+  readonly listModels: (input?: { readonly types?: ReadonlyArray<string> | undefined }) => Promise<Listed<M>>;
 }
 
 export interface AgentLister {
@@ -161,10 +169,10 @@ export interface AgentLister {
 }
 
 /** The server's model list once it stops changing; `first` is a list already read. */
-export function listModelsSettled(
-  client: ModelLister,
-  { types, first }: { readonly types?: ReadonlyArray<string> | undefined; readonly first?: ReadonlyArray<ModelInfo> | undefined } = {},
-): Promise<SettledList<ModelInfo>> {
+export function listModelsSettled<M extends ListedModel = ModelInfo>(
+  client: ModelLister<M>,
+  { types, first }: { readonly types?: ReadonlyArray<string> | undefined; readonly first?: ReadonlyArray<M> | undefined } = {},
+): Promise<SettledList<M>> {
   return listSettled(() => client.listModels({ types }), first ?? null);
 }
 
@@ -174,11 +182,11 @@ export function listModelsSettled(
  * Skipped (false) when the list cannot be read, so validation never blocks a
  * working setup.
  */
-export async function validateModel(client: ModelLister, model: string): Promise<boolean> {
+export async function validateModel<M extends ListedModel>(client: ModelLister<M>, model: string): Promise<boolean> {
   const ref = parseModel(model);
-  const find = (models: ReadonlyArray<ModelInfo>) =>
+  const find = (models: ReadonlyArray<M>) =>
     models.find((m) => m.providerID === ref.providerID && (m.id === ref.id || m.modelID === ref.id));
-  let models: ReadonlyArray<ModelInfo>;
+  let models: ReadonlyArray<M>;
   try {
     models = listData(await client.listModels());
     if (!find(models)) models = (await listModelsSettled(client, { first: models })).data;
