@@ -5,18 +5,17 @@
 // foreground command only waits for them.
 
 import fs from "node:fs";
-import { Clock, Console, Effect, Layer, Schedule } from "effect";
+import { Clock, Console, Effect, FiberSet, Layer, Schedule } from "effect";
 import { awaitJobReport, jobPoller, WAIT_POLL_MS } from "../../scripts/lib/job-wait.mjs";
-import { escalationPending } from "../../scripts/lib/model-routing.mjs";
 import { runVerifyCommand } from "../../scripts/lib/verify.mjs";
 import { connectChecked } from "../lib/cli.ts";
 import { asExitCode, EXIT, type ExitCode } from "../lib/errors.ts";
-import { findJob, isActiveJob, readJob, type StoredJob } from "../lib/job-control.ts";
+import { childAttempt, lastAttempt, stillRuns } from "../lib/attempts.ts";
+import { findJob, isActiveJob, toStoredJob, type StoredJob } from "../lib/job-control.ts";
 import { isRecord, isStringArray, recordField, type JsonRecord } from "../lib/json.ts";
 import { parseModel, validateModel } from "../lib/opencode-server.ts";
 import {
-  childAttempt, createChildJob, describeApply, entryFromJob, entryNumbers, isApplicable, lastAttempt, markOverlaps, parentEntries,
-  requireParent, statTotals,
+  createChildJob, describeApply, entryFromJob, entryNumbers, isApplicable, markOverlaps, parentEntries, requireParent, statTotals,
 } from "../lib/parallel.ts";
 import { upsertJobIn } from "../lib/state.ts";
 import { spawnJobProcess, startTaskWorker } from "../lib/task-launch.ts";
@@ -286,17 +285,17 @@ interface Polled {
   readonly job: StoredJob | null;
 }
 
-const toStoredJob = (value: unknown): StoredJob | null =>
-  isRecord(value) && typeof value["id"] === "string" ? readJob({ ...value, id: value["id"] }) : null;
-
 /**
  * Start jobs, at most `concurrency` at a time, and wait until none is
  * active. Jobs that are no longer pending (failed early, cancelled) are not
  * started. A job run with --escalate settles when the last attempt of its
- * chain does. Dead workers are reconciled while waiting (jobPoller).
+ * chain does. `onSettled` runs without holding up the other jobs, and every
+ * call has finished when this returns. Dead workers are reconciled while
+ * waiting (jobPoller).
  */
 export const runJobs = <R>(workspace: string, jobIds: ReadonlyArray<string>, options: RunJobsOptions<R>): Effect.Effect<void, CompanionFailure, R> =>
-  Effect.gen(function* () {
+  Effect.scoped(Effect.gen(function* () {
+    const settling = yield* FiberSet.make<void>();
     const poll = jobPoller(workspace);
     const read = (id: string) => legacyPromise((): Promise<unknown> => poll(id)).pipe(Effect.map(toStoredJob));
     const check = (id: string) =>
@@ -304,21 +303,22 @@ export const runJobs = <R>(workspace: string, jobIds: ReadonlyArray<string>, opt
         let job = yield* read(id);
         const latest = job ? lastAttempt(workspace, job) : null;
         if (latest && latest.id !== id) job = yield* read(latest.id);
-        return { settled: !isActiveJob(job) && !(job && escalationPending(job)), job } satisfies Polled;
+        return { settled: !stillRuns(job), job } satisfies Polled;
       });
     const runOne = (id: string) =>
       Effect.gen(function* () {
         if (findJob(workspace, id)?.status !== "pending") return;
         yield* options.start(id).pipe(Effect.ignore);
         const { job } = yield* check(id).pipe(Effect.repeat({ schedule: WAIT_POLL, until: (polled) => polled.settled }));
-        if (options.onSettled) yield* Effect.uninterruptible(options.onSettled(job, id)).pipe(Effect.ignore);
+        if (options.onSettled) yield* FiberSet.run(settling, Effect.uninterruptible(options.onSettled(job, id)).pipe(Effect.ignore));
       });
     const stopped = options.shouldStop.pipe(Effect.repeat({ schedule: WAIT_POLL, until: (stop) => stop }));
     yield* Effect.raceFirst(
       Effect.forEach(jobIds, runOne, { concurrency: Math.max(1, options.concurrency), discard: true }),
       Effect.asVoid(stopped),
     );
-  });
+    yield* FiberSet.awaitEmpty(settling);
+  }));
 
 /**
  * Run the parent's --setup command in a child's worktree before the child

@@ -9,7 +9,7 @@ import { isProcessAlive } from "./process.mjs";
 import { jobLogPath, upsertJob } from "./state.mjs";
 import { findJob, isActiveJob } from "./job-control.mjs";
 import { healJobs } from "./auto-heal.mjs";
-import { escalationPending, latestAttempt } from "./model-routing.mjs";
+import { escalationPending } from "./model-routing.mjs";
 import { WAITING_STATUS } from "./inbox.mjs";
 import { refreshInbox } from "./inbox-state.mjs";
 
@@ -70,45 +70,6 @@ export function jobPoller(workspace) {
     }
     return current;
   };
-}
-
-/**
- * Start jobs with `start`, at most `concurrency` at a time, and wait until
- * none is active. Jobs that are no longer pending (failed early, cancelled)
- * are not started. `start` may be async (a job stays pending until its
- * worker runs). A job run with --escalate settles when the last attempt of
- * its chain does; `onSettled(job, id)` gets that attempt and the id it was
- * started as, runs without holding up the other jobs, and every call has
- * finished when this returns.
- * @param {string} workspace
- * @param {string[]} jobIds
- * @param {{ start: (jobId: string) => void|Promise<unknown>, concurrency?: number, onSettled?: (job: object, jobId: string) => void|Promise<void>, shouldStop?: () => boolean }} opts
- * @returns {Promise<object[]>} the final job records, in the given order
- */
-export async function runJobs(workspace, jobIds, { start, concurrency = jobIds.length, onSettled, shouldStop }) {
-  const poll = jobPoller(workspace);
-  const waiting = [...jobIds];
-  const running = new Set();
-  const pending = [];
-  while ((waiting.length > 0 || running.size > 0) && !shouldStop?.()) {
-    while (running.size < concurrency && waiting.length > 0) {
-      const id = waiting.shift();
-      if (findJob(workspace, id)?.status !== "pending") continue;
-      pending.push(Promise.resolve().then(() => start(id)).catch(() => {}));
-      running.add(id);
-    }
-    for (const id of [...running]) {
-      let job = await poll(id);
-      const latest = job ? latestAttempt(workspace, job) : null;
-      if (latest && latest.id !== id) job = await poll(latest.id);
-      if (isActiveJob(job) || escalationPending(job)) continue;
-      running.delete(id);
-      if (onSettled) pending.push(Promise.resolve().then(() => onSettled(job, id)).catch(() => {}));
-    }
-    if (running.size > 0) await delay(WAIT_POLL_MS);
-  }
-  await Promise.all(pending);
-  return jobIds.map((id) => findJob(workspace, id));
 }
 
 /**

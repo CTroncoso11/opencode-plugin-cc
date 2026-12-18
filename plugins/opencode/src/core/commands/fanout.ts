@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { assertNoSecrets } from "../../../scripts/lib/secret-scan.mjs";
 import { readPrompt } from "../../lib/args.ts";
 import { errorCode, messageOf, usageError } from "../../lib/errors.ts";
-import { isRecord } from "../../lib/json.ts";
+import { isRecord, stringValue } from "../../lib/json.ts";
 import { deriveTitle, describeApply, parentMaxWait, taskRequest, withTaskOptions } from "../../lib/parallel.ts";
 import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { FanoutOptions } from "../domain/flags.ts";
@@ -38,8 +38,6 @@ function parseJson(text: string): unknown {
   }
 }
 
-const optionalText = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
-
 /**
  * A tasks file: a JSON list of prompts or of { prompt, title?, model?,
  * agent? } objects, or plain text with one task per block, blocks separated
@@ -57,7 +55,7 @@ export function parseTasksFile(text: string, { json = false }: { readonly json?:
     for (const key of TASK_FIELDS) {
       if (item[key] !== undefined && typeof item[key] !== "string") throw usageError(`Task ${index + 1}: "${key}" must be a string.`);
     }
-    return { prompt: item["prompt"].trim(), title: optionalText(item["title"]), model: optionalText(item["model"]), agent: optionalText(item["agent"]) };
+    return { prompt: item["prompt"].trim(), title: stringValue(item["title"]), model: stringValue(item["model"]), agent: stringValue(item["agent"]) };
   });
 }
 

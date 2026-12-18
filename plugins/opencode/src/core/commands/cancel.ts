@@ -1,4 +1,5 @@
 import { Console, Effect, Layer } from "effect";
+import { lastAttempt, stillRuns } from "../../lib/attempts.ts";
 import { requireJob } from "../../lib/cli.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { findJob, resolveCancelableJob, workspaceJobs } from "../../lib/job-control.ts";
@@ -6,7 +7,7 @@ import { isRecord } from "../../lib/json.ts";
 import { commandInput } from "../cli.ts";
 import { CancelOptions } from "../domain/flags.ts";
 import { UsageError } from "../errors.ts";
-import { cancel as cancelJob, cancelChildren, isCancelable, lastAttemptOf, layer as cancelLayer } from "../job-cancel.ts";
+import { cancel as cancelJob, cancelChildren, layer as cancelLayer } from "../job-cancel.ts";
 import { legacy, loadPacks } from "../legacy.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 
@@ -37,8 +38,8 @@ const named = (ref: string, cwdWorkspace: string) =>
   Effect.gen(function* () {
     const { job, workspace } = yield* legacy(() => requireJob(ref, cwdWorkspace));
     // With --escalate the first task ID stands for the whole chain of retries.
-    const attempt = lastAttemptOf(workspace, job);
-    if (isCancelable(attempt)) return { job: attempt, workspace };
+    const attempt = lastAttempt(workspace, job);
+    if (stillRuns(attempt)) return { job: attempt, workspace };
     const children = job.type && PARENT_TYPES.has(job.type) ? yield* cancelChildren(workspace, job.id) : [];
     if (children.length > 0) {
       yield* Console.log(`Job ${job.id} is already ${job.status}. Cancelled its child jobs: ${children.join(", ")}`);

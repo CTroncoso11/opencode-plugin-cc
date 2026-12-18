@@ -7,7 +7,6 @@
 
 import fs from "node:fs";
 import { parseMaxWait } from "../../scripts/lib/job-wait.mjs";
-import { latestAttempt } from "../../scripts/lib/model-routing.mjs";
 import type {
   ApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind,
 } from "../core/domain/parallel.ts";
@@ -15,8 +14,9 @@ import { commandSchema, type FullOptionSchema, type OptionSchema, type OptionVal
 import { commandName, requireJob, type LocatedJob } from "./cli.ts";
 import { configuredModel } from "./config.ts";
 import { CompanionError, EXIT, usageError } from "./errors.ts";
-import { activeChildJobs, findJob, isActiveJob, readJob, type StoredJob } from "./job-control.ts";
-import { isRecord, isStringArray, recordField, type JsonRecord } from "./json.ts";
+import { childAttempt } from "./attempts.ts";
+import { activeChildJobs, isActiveJob, type StoredJob } from "./job-control.ts";
+import { isRecord, isStringArray, recordField, stringField, stringValue, type JsonRecord } from "./json.ts";
 import { createJobRecord } from "./tracked-jobs.ts";
 
 export type { ApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind };
@@ -72,24 +72,17 @@ export interface RequestOverrides {
   readonly agent?: string | undefined;
 }
 
-const textOption = (options: Readonly<Record<string, unknown>>, key: string): string | undefined => {
-  const value = options[key];
-  return typeof value === "string" ? value : undefined;
-};
-
 /** A task request like `task` builds, for a child job. */
 export function taskRequest(workspace: string, options: Readonly<Record<string, unknown>>, taskText: string, overrides: RequestOverrides = {}): ChildRequest {
-  const agentName = overrides.agent ?? textOption(options, "agent") ?? "build";
+  const agentName = overrides.agent ?? stringField(options, "agent") ?? "build";
   const { model } = configuredModel(overrides.model ?? options["model"], { workspace, command: "task" });
   return { taskText, agentName, isWrite: agentName !== "plan", resumeSessionId: null, model: model ?? null, flags: forwardedFlags(options) };
 }
 
-const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
-
 /** Create one child task job of a parent, and its entry number `n`. */
 export function createChildJob(workspace: string, parentId: string, spec: ChildSpec<Readonly<Record<string, unknown>>>, n: number): ParallelEntry {
   const { request } = spec;
-  const model = text(request["model"]);
+  const model = stringValue(request["model"]) ?? null;
   const child = createJobRecord(workspace, "task", { title: spec.title, agent: request["agentName"], model, request: { ...request }, parentJobId: parentId });
   return {
     n, jobId: child.id, label: spec.label, title: spec.title, model, status: "pending",
@@ -104,38 +97,41 @@ const strings = (value: unknown): string[] => (isStringArray(value) ? value : []
 function entryWorktree(value: unknown): EntryWorktree | null {
   if (!isRecord(value)) return null;
   const { path, branch } = value;
-  return typeof path === "string" && typeof branch === "string" ? { path, branch } : null;
+  return typeof path === "string" && typeof branch === "string" ? { ...value, path, branch } : null;
 }
 
-/** A stored entry; one without a number or job ID is left out, a field of the wrong type takes its default. */
+/**
+ * A stored entry. Fields this version does not know are kept, so a later
+ * save writes them back; one without a number or job ID is left out, a
+ * known field of the wrong type takes its default.
+ */
 export function readEntry(value: unknown): ParallelEntry | null {
-  if (!isRecord(value) || typeof value["n"] !== "number" || typeof value["jobId"] !== "string") return null;
-  const jobId = value["jobId"];
-  const verify = value["verify"];
-  const picked = flag(value["picked"]);
-  const emptyRemoved = flag(value["emptyRemoved"]);
+  if (!isRecord(value)) return null;
+  const { n, jobId, verify, picked, emptyRemoved, ...rest } = value;
+  if (typeof n !== "number" || typeof jobId !== "string") return null;
   return {
-    n: value["n"],
+    ...rest,
+    n,
     jobId,
-    label: text(value["label"]) ?? jobId,
-    title: text(value["title"]) ?? jobId,
-    model: text(value["model"]),
-    status: text(value["status"]) ?? "pending",
-    files: strings(value["files"]),
-    insertions: count(value["insertions"]) ?? 0,
-    deletions: count(value["deletions"]) ?? 0,
-    costUSD: count(value["costUSD"]),
-    tokens: count(value["tokens"]),
-    durationMs: count(value["durationMs"]),
-    verify: isRecord(verify) && typeof verify["passed"] === "boolean" ? { passed: verify["passed"] } : null,
-    overlaps: strings(value["overlaps"]),
-    applied: flag(value["applied"]),
-    conflicts: strings(value["conflicts"]),
-    discarded: flag(value["discarded"]) ?? false,
-    error: text(value["error"]),
-    worktree: entryWorktree(value["worktree"]),
-    ...(picked === null ? {} : { picked }),
-    ...(emptyRemoved === null ? {} : { emptyRemoved }),
+    label: stringValue(rest["label"]) ?? jobId,
+    title: stringValue(rest["title"]) ?? jobId,
+    model: stringValue(rest["model"]) ?? null,
+    status: stringValue(rest["status"]) ?? "pending",
+    files: strings(rest["files"]),
+    insertions: count(rest["insertions"]) ?? 0,
+    deletions: count(rest["deletions"]) ?? 0,
+    costUSD: count(rest["costUSD"]),
+    tokens: count(rest["tokens"]),
+    durationMs: count(rest["durationMs"]),
+    verify: isRecord(verify) && typeof verify["passed"] === "boolean" ? { ...verify, passed: verify["passed"] } : null,
+    overlaps: strings(rest["overlaps"]),
+    applied: flag(rest["applied"]),
+    conflicts: strings(rest["conflicts"]),
+    discarded: flag(rest["discarded"]) ?? false,
+    error: stringValue(rest["error"]) ?? null,
+    worktree: entryWorktree(rest["worktree"]),
+    ...(typeof picked === "boolean" ? { picked } : {}),
+    ...(typeof emptyRemoved === "boolean" ? { emptyRemoved } : {}),
   };
 }
 
@@ -148,7 +144,7 @@ export function readParallel(value: unknown): ParallelInfo | null {
   const children = Array.isArray(value["children"]) ? value["children"] : [];
   return {
     kind: value["kind"],
-    base: text(value["base"]),
+    base: stringValue(value["base"]) ?? null,
     children: children.flatMap((child) => readEntry(child) ?? []),
   };
 }
@@ -164,19 +160,6 @@ export function statTotals(stat: string | null | undefined): { insertions: numbe
   const total = (word: string): number => Number(new RegExp(`(\\d+) ${word}`).exec(last)?.[1] ?? 0);
   return { insertions: total("insertion"), deletions: total("deletion") };
 }
-
-/** The last attempt of the --escalate chain that starts at `job` (the job itself without one). */
-export function lastAttempt(workspace: string, job: StoredJob): StoredJob {
-  const last: unknown = latestAttempt(workspace, job);
-  return isRecord(last) && typeof last["id"] === "string" ? readJob({ ...last, id: last["id"] }) : job;
-}
-
-/** A child job, or the last attempt of its --escalate chain. */
-export function childAttempt(workspace: string, jobId: string): StoredJob | null {
-  const job = findJob(workspace, jobId);
-  return job ? lastAttempt(workspace, job) : null;
-}
-
 
 const timeOf = (iso: string | null | undefined): number => (iso ? new Date(iso).getTime() : Number.NaN);
 
@@ -215,7 +198,7 @@ export function entryFromJob(entry: ParallelEntry, job: StoredJob | null): Paral
  */
 export function liveEntries(parent: StoredJob): ParallelEntry[] {
   const entries = parentEntries(parent);
-  const workspace = text(parent["workspace"]);
+  const workspace = stringValue(parent["workspace"]);
   if (entries.length === 0 || !workspace) return entries;
   return entries.map((entry) => (entry.applied || entry.discarded ? entry : entryFromJob(entry, childAttempt(workspace, entry.jobId))));
 }
@@ -255,7 +238,7 @@ export function describeApply(outcome: ApplyOutcome, noun: string): string[] {
 
 /** --max-wait of a foreground parent command, in seconds. */
 export function parentMaxWait(options: Readonly<Record<string, unknown>>): number {
-  return parseMaxWait(textOption(options, "max-wait"), FOREGROUND_WAIT_SECONDS);
+  return parseMaxWait(stringField(options, "max-wait"), FOREGROUND_WAIT_SECONDS);
 }
 
 /**

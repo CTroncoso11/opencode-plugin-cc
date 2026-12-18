@@ -1,15 +1,13 @@
 // A per-workspace queue of tasks that one runner job runs one after another.
 // The changes are pure functions of the queue file; the Effect core applies
-// them under the FileLock service, JavaScript with updateQueue.
+// them under the FileLock service.
 
 import path from "node:path";
-import { escalationPending } from "../../scripts/lib/model-routing.mjs";
 import type { QueueFile, QueueItem } from "../core/domain/parallel.ts";
-import { withFileLock } from "./file-lock.ts";
-import { readJson, writeJson } from "./fs.ts";
+import { lastAttempt, stillRuns } from "./attempts.ts";
+import { readJson } from "./fs.ts";
 import { findJob, isActiveJob } from "./job-control.ts";
-import { isRecord } from "./json.ts";
-import { lastAttempt } from "./parallel.ts";
+import { isRecord, stringValue } from "./json.ts";
 import { isProcessAlive } from "./process.ts";
 import { generateJobId, stateRoot } from "./state.ts";
 
@@ -21,43 +19,36 @@ export function queueFile(workspace: string): string {
   return path.join(stateRoot(workspace), "queue.json");
 }
 
-const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
-
-/** A stored item; one without an id is left out. */
+/**
+ * A stored item. Fields this version does not know are kept, so the next
+ * write keeps them; one without an id is left out.
+ */
 function readItem(value: unknown): QueueItem | null {
-  if (!isRecord(value) || typeof value["id"] !== "string") return null;
-  const request = value["request"];
+  if (!isRecord(value)) return null;
+  const { id, request } = value;
+  if (typeof id !== "string") return null;
   return {
-    id: value["id"],
-    title: typeof value["title"] === "string" ? value["title"] : value["id"],
+    ...value,
+    id,
+    title: stringValue(value["title"]) ?? id,
     request: isRecord(request) ? request : {},
-    status: typeof value["status"] === "string" ? value["status"] : "queued",
-    jobId: textOrNull(value["jobId"]),
-    addedAt: typeof value["addedAt"] === "string" ? value["addedAt"] : "",
-    startedAt: textOrNull(value["startedAt"]),
-    finishedAt: textOrNull(value["finishedAt"]),
+    status: stringValue(value["status"]) ?? "queued",
+    jobId: stringValue(value["jobId"]) ?? null,
+    addedAt: stringValue(value["addedAt"]) ?? "",
+    startedAt: stringValue(value["startedAt"]) ?? null,
+    finishedAt: stringValue(value["finishedAt"]) ?? null,
   };
 }
 
-/** The queue file's contents; empty when it does not exist. */
+/** The queue file's contents, its unknown fields kept; empty when it does not exist. */
 export function decodeQueue(raw: unknown): QueueFile {
-  const items = isRecord(raw) && Array.isArray(raw["items"]) ? raw["items"] : [];
-  return { items: items.flatMap((item) => readItem(item) ?? []), runner: isRecord(raw) ? textOrNull(raw["runner"]) : null };
+  if (!isRecord(raw)) return { items: [], runner: null };
+  const items = Array.isArray(raw["items"]) ? raw["items"] : [];
+  return { ...raw, items: items.flatMap((item) => readItem(item) ?? []), runner: stringValue(raw["runner"]) ?? null };
 }
 
 export function readQueue(workspace: string): QueueFile {
   return decodeQueue(readJson(queueFile(workspace)));
-}
-
-/** Change the queue under its lock. */
-export function updateQueue<T>(workspace: string, mutator: (queue: QueueFile) => T): T {
-  const file = queueFile(workspace);
-  return withFileLock(`${file}.lock`, () => {
-    const queue = readQueue(workspace);
-    const result = mutator(queue);
-    writeJson(file, queue);
-    return result;
-  });
 }
 
 /** Whether a runner job is still working on the queue. */
@@ -82,7 +73,7 @@ export function reconcileQueue(workspace: string, queue: QueueFile, now: string 
     }
     const first = findJob(workspace, item.jobId);
     const job = first ? lastAttempt(workspace, first) : null;
-    if (isActiveJob(job) || (job && escalationPending(job))) continue;
+    if (stillRuns(job)) continue;
     item.status = job?.status ?? "failed";
     item.finishedAt = item.finishedAt ?? job?.completedAt ?? now;
   }
@@ -102,12 +93,6 @@ export interface Enqueued {
 export function enqueueIn(queue: QueueFile, item: QueueItem): Enqueued {
   queue.items.push(item);
   return { item, position: queue.items.filter((i) => i.status === "queued").length };
-}
-
-/** Add a task to the end of the queue. */
-export function enqueue(workspace: string, { title, request }: { readonly title: string; readonly request: Readonly<Record<string, unknown>> }): Enqueued {
-  const item = newItem(title, request);
-  return updateQueue(workspace, (queue) => enqueueIn(queue, item));
 }
 
 /** Find one item by id or unique id prefix. */
@@ -136,11 +121,6 @@ export function claimIn<T extends { readonly jobId: string }>(queue: QueueFile, 
   const job = createJob({ ...item });
   Object.assign(item, { status: "running", startedAt: now, jobId: job.jobId });
   return { item: { ...item }, job };
-}
-
-/** claimIn on the stored queue. */
-export function claimNextItem<T extends { readonly jobId: string }>(workspace: string, runnerId: string, createJob: (item: QueueItem) => T): Claimed<T> | null {
-  return updateQueue(workspace, (queue) => claimIn(queue, runnerId, createJob));
 }
 
 export type ItemFields = Partial<Pick<QueueItem, "status" | "jobId" | "startedAt" | "finishedAt">>;

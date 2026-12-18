@@ -33,7 +33,9 @@ const apply = (repo: string, worktree: WorktreeInfo) =>
   );
 
 const discard = (repo: string, worktree: WorktreeInfo) =>
-  Effect.promise(() => discardJobWorktree(repo, { ...worktree })).pipe(Effect.orElseSucceed((): DiscardResult => ({ leftover: worktree.path })));
+  Effect.tryPromise({ try: () => discardJobWorktree(repo, { ...worktree }), catch: gitError }).pipe(
+    Effect.orElseSucceed((): DiscardResult => ({ leftover: worktree.path })),
+  );
 
 export const WorktreeLive = Layer.succeed(Worktree, {
   acquire: (repo, jobId, base, policy) =>

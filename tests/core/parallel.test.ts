@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { Cause, Effect, Exit, Fiber, Layer, Option } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 import { field, useDataDir } from "../support.ts";
@@ -67,6 +67,36 @@ test("runJobs starts at most `concurrency` jobs and settles each one", async (t)
     yield* Fiber.join(fiber);
   }));
   assert.deepEqual([...settled].sort(), [`${a}:completed`, `${b}:completed`, `${c}:completed`].sort());
+});
+
+test("runJobs frees a slot before onSettled ends, and returns after every onSettled", async (t) => {
+  const workspace = useWorkspace(t);
+  const [a = "", b = ""] = pendingJobs(workspace, 2);
+  const started: string[] = [];
+
+  await runTimed(Effect.gen(function* () {
+    const release = yield* Deferred.make<void>();
+    const fiber = yield* Effect.forkChild(runJobs(workspace, [a, b], {
+      start: (id) => Effect.sync(() => {
+        started.push(id);
+        upsertJob(workspace, { id, status: "running" });
+      }),
+      concurrency: 1,
+      shouldStop: Effect.succeed(false),
+      onSettled: (_job, id) => (id === a ? Deferred.await(release) : Effect.void),
+    }));
+    yield* settle;
+    yield* finish(workspace, a);
+    yield* TestClock.adjust(POLL);
+    yield* settle;
+    assert.deepEqual(started, [a, b], "the next job starts while onSettled of the first still runs");
+    yield* finish(workspace, b);
+    yield* TestClock.adjust(POLL);
+    yield* settle;
+    assert.equal(fiber.pollUnsafe(), undefined, "runJobs waits for the pending onSettled");
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(fiber);
+  }));
 });
 
 test("runJobs skips jobs that are no longer pending and stops waiting when told to", async (t) => {

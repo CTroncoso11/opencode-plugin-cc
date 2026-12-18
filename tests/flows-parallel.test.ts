@@ -9,8 +9,9 @@ import { runCommand } from "../plugins/opencode/src/lib/process.ts";
 import { parseTasksFile, readTasks } from "../plugins/opencode/src/core/commands/fanout.ts";
 import { candidateRefs, distinctCandidates, isFollowUp } from "../plugins/opencode/src/core/commands/best-of.ts";
 import {
-  statTotals, markOverlaps, forwardedFlags, withTaskOptions, deriveTitle, isApplicable, type ParallelEntry,
+  statTotals, markOverlaps, forwardedFlags, withTaskOptions, deriveTitle, isApplicable, readEntry, type ParallelEntry,
 } from "../plugins/opencode/src/lib/parallel.ts";
+import { decodeQueue } from "../plugins/opencode/src/lib/queue.ts";
 import { CompanionError } from "../plugins/opencode/src/lib/errors.ts";
 import type { StoredJob } from "../plugins/opencode/src/lib/job-control.ts";
 import { runVerifyCommand } from "../plugins/opencode/scripts/lib/verify.mjs";
@@ -117,6 +118,16 @@ describe("parallel helpers", () => {
     assert.equal(deriveTitle("y".repeat(80), "x").length, 60);
     assert.equal(isApplicable(entry({ status: "completed", worktree: WORKTREE, files: ["a"] })), true);
     assert.equal(isApplicable(entry({ status: "completed", worktree: WORKTREE, files: ["a"], applied: true })), false);
+  });
+
+  it("keeps the fields it does not know when it reads entries and queue items", () => {
+    const stored = { n: 1, jobId: "task-1", status: "completed", extra: { by: "pack" }, verify: { passed: true, command: "npm test" } };
+    assert.deepEqual(field(readEntry(stored), "extra"), { by: "pack" });
+    assert.equal(field(readEntry(stored), "verify", "command"), "npm test");
+    assert.equal(readEntry({ ...stored, picked: "yes" })?.picked, undefined);
+    const queue = decodeQueue({ version: 2, runner: null, items: [{ id: "item-1", title: "One", request: {}, status: "queued", note: "kept" }] });
+    assert.equal(field(queue, "version"), 2);
+    assert.equal(field(queue.items[0], "note"), "kept");
   });
 
   it("accepts the task's own and added options, and forwards only task flags", () => {
@@ -270,6 +281,8 @@ test("queue runs queued tasks one after another", async (t) => {
   const run = cli(t, baseUrl);
   const repo = await gitRepo(t);
 
+  assert.equal((await run("queue", "remove", "item-none", "--cwd", repo)).exitCode, 4);
+  assert.ok(!fs.readdirSync(run.dataDir, { recursive: true }).some((name) => String(name).endsWith("queue.json")), "a failed remove writes no queue file");
   assert.match((await run("queue", "list", "--cwd", repo)).stdout, /empty/);
   const first = await run("queue", "add", "--cwd", repo, "--title", "First", "Reply one");
   assert.equal(first.exitCode, 0, first.stderr);

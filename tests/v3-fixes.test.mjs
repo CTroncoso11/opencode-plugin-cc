@@ -8,6 +8,7 @@ import { cli, runStopHook, serveV2 } from "./v2-fixture.mjs";
 import { runCommand } from "../plugins/opencode/scripts/lib/process.mjs";
 
 const lib = "../plugins/opencode/scripts/lib";
+const src = "../plugins/opencode/src/lib";
 const sectionsDir = path.resolve("plugins/opencode/scripts/lib/report-sections");
 const hooksDir = path.resolve("plugins/opencode/scripts/lib/job-hooks");
 
@@ -143,16 +144,17 @@ describe("job selection", () => {
 describe("queue", () => {
   it("claims an item and records its job in one step, so a reconcile keeps it running", async (t) => {
     const workspace = useData(t);
-    const { enqueue, claimNextItem, readQueue, reconcileQueue, updateQueue } = await import(`${lib}/queue.mjs`);
+    const { claimIn, enqueueIn, newItem, readQueue, reconcileQueue } = await import(`${src}/queue.ts`);
     const { createJobRecord } = await import(`${lib}/tracked-jobs.mjs`);
-    enqueue(workspace, { title: "one", request: { taskText: "x" } });
-    updateQueue(workspace, (queue) => { queue.runner = "queue-r"; });
-    const claimed = claimNextItem(workspace, "queue-r", (item) => ({ jobId: createJobRecord(workspace, "task", { title: item.title }).id }));
-    const [item] = readQueue(workspace).items;
+    const queue = readQueue(workspace);
+    enqueueIn(queue, newItem("one", { taskText: "x" }));
+    queue.runner = "queue-r";
+    const claimed = claimIn(queue, "queue-r", (item) => ({ jobId: createJobRecord(workspace, "task", { title: item.title }).id }));
+    const [item] = queue.items;
     assert.equal(item.status, "running");
     assert.equal(item.jobId, claimed.job.jobId);
-    updateQueue(workspace, (queue) => reconcileQueue(workspace, queue));
-    assert.equal(readQueue(workspace).items[0].status, "running", "the job is pending, so the item stays running");
+    reconcileQueue(workspace, queue);
+    assert.equal(queue.items[0].status, "running", "the job is pending, so the item stays running");
   });
 });
 
@@ -275,7 +277,7 @@ describe("blocking approval", () => {
 describe("parent commands", () => {
   it("accept --escalate for the children", async () => {
     await importAll(hooksDir);
-    const { withTaskOptions } = await import(`${lib}/parallel.mjs`);
+    const { withTaskOptions } = await import(`${src}/parallel.ts`);
     const { schema } = await import("../plugins/opencode/scripts/commands/task.mjs");
     const merged = withTaskOptions(schema, {});
     assert.ok(merged.optionalValueOptions.includes("escalate"));

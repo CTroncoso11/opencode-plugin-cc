@@ -5,7 +5,7 @@ import { findJob } from "../../lib/job-control.ts";
 import { isRecord } from "../../lib/json.ts";
 import { createChildJob, deriveTitle, parentMaxWait, taskRequest, withTaskOptions } from "../../lib/parallel.ts";
 import {
-  claimIn, enqueueIn, findItem, isRunnerAlive, newItem, queueFile, readQueue, reconcileQueue, updateItemIn, type QueueFile,
+  claimIn, enqueueIn, findItem, isRunnerAlive, newItem, queueFile, readQueue, reconcileQueue, updateItemIn, type QueueFile, type QueueItem,
 } from "../../lib/queue.ts";
 import { generateJobId } from "../../lib/state.ts";
 import { startTaskWorker } from "../../lib/task-launch.ts";
@@ -26,17 +26,23 @@ import { nowIso } from "../time.ts";
 
 const ACTIONS: ReadonlyArray<string> = ["add", "list", "remove", "clear", "run"];
 
-/** Read, change and write the queue file under its lock; the lock is dropped on interruption too. */
-const modifyQueue = <A>(workspace: string, change: (queue: QueueFile, now: string) => A): Effect.Effect<A, CompanionFailure, FileLock> =>
+/**
+ * Read, change and write the queue file under its lock; the lock is dropped
+ * on interruption too. A failed change writes nothing.
+ */
+const changeQueue = <A, E>(workspace: string, change: (queue: QueueFile, now: string) => Effect.Effect<A, E>): Effect.Effect<A, E | CompanionFailure, FileLock> =>
   Effect.scoped(Effect.gen(function* () {
     const file = queueFile(workspace);
     yield* (yield* FileLock).lock(`${file}.lock`);
     const now = yield* nowIso;
     const queue = readQueue(workspace);
-    const result = yield* Effect.try({ try: () => change(queue, now), catch: fromLegacy });
+    const result = yield* change(queue, now);
     yield* Effect.uninterruptible(writeJsonAtomic(file, queue));
     return result;
   }));
+
+const modifyQueue = <A>(workspace: string, change: (queue: QueueFile, now: string) => A): Effect.Effect<A, CompanionFailure, FileLock> =>
+  changeQueue(workspace, (queue, now) => Effect.try({ try: () => change(queue, now), catch: fromLegacy }));
 
 const reconciled = (workspace: string) =>
   modifyQueue(workspace, (queue, now) => {
@@ -63,14 +69,14 @@ const add = (workspace: string, options: QueueFlags, raw: Readonly<Record<string
 const remove = (workspace: string, ref: string | undefined) =>
   Effect.gen(function* () {
     if (!ref) return yield* new UsageError({ message: "Name the queue item to remove." });
-    const found = yield* modifyQueue(workspace, (queue) => {
+    const removed = yield* changeQueue(workspace, (queue): Effect.Effect<QueueItem, NotFoundError | UsageError> => {
       const item = findItem(queue, ref);
-      if (item?.status === "queued") queue.items = queue.items.filter((i) => i !== item);
-      return item;
+      if (!item) return Effect.fail(new NotFoundError({ message: `No queue item matches "${ref}".` }));
+      if (item.status !== "queued") return Effect.fail(new UsageError({ message: `Item ${item.id} is ${item.status}; only queued items can be removed.` }));
+      queue.items = queue.items.filter((i) => i !== item);
+      return Effect.succeed(item);
     });
-    if (!found) return yield* new NotFoundError({ message: `No queue item matches "${ref}".` });
-    if (found.status !== "queued") return yield* new UsageError({ message: `Item ${found.id} is ${found.status}; only queued items can be removed.` });
-    yield* Console.log(`Removed ${found.id}: ${found.title}`);
+    yield* Console.log(`Removed ${removed.id}: ${removed.title}`);
     return EXIT.OK;
   });
 
