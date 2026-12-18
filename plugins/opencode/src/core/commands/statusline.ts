@@ -2,13 +2,14 @@
 // only local job state and the audit log, never the OpenCode server, so it
 // stays fast.
 
-import { Console, Duration, Effect, Layer, Option, Schema } from "effect";
+import { Clock, Console, Duration, Effect, Layer, Option, Schema } from "effect";
 import { totalCostUSD } from "../../lib/audit.ts";
 import { EXIT, type ExitCode } from "../../lib/errors.ts";
-import { isActiveJob } from "../../lib/jobs.ts";
+import { formatDuration, isActiveJob } from "../../lib/jobs.ts";
 import { isRecord } from "../../lib/json.ts";
 import { commandInput } from "../cli.ts";
 import type { AuditFilter } from "../domain/audit.ts";
+import { longestEta } from "../domain/control.ts";
 import { StatuslineOptions } from "../domain/flags.ts";
 import type { CompanionFailure } from "../errors.ts";
 import { AuditLog, AuditLogLive } from "../services/AuditLog.ts";
@@ -26,9 +27,11 @@ export interface StatuslineSummary {
   readonly stale: number;
   readonly today: { readonly jobs: number; readonly failed: number; readonly costUSD: number };
   readonly dailyBudgetUSD: number | null;
+  /** The longest time a running job has left, from similar finished jobs; null without enough history. */
+  readonly etaMs: number | null;
 }
 
-export type StatuslineView = Pick<StatuslineSummary, "running" | "today" | "dailyBudgetUSD"> & { readonly stale?: number };
+export type StatuslineView = Pick<StatuslineSummary, "running" | "today" | "dailyBudgetUSD"> & { readonly stale?: number; readonly etaMs?: number | null };
 
 /** The standard input the status line reads. */
 export interface StatusInputStream extends NodeJS.ReadableStream {
@@ -107,9 +110,11 @@ export const summarize = (workspace: string, all: boolean) =>
     const entries = yield* audit.read(filter);
     const jobs = entries.filter((entry) => entry.jobId);
 
-    const active = (all ? states.flatMap((entry) => entry.jobs) : states[0]?.jobs ?? []).filter(isActiveJob);
+    const stored = all ? states.flatMap((entry) => entry.jobs) : states[0]?.jobs ?? [];
+    const active = stored.filter(isActiveJob);
     const alive = yield* Effect.forEach(active, (job) => (job.pid ? processes.isAlive(job.pid) : Effect.succeed(true)));
     const stale = alive.filter((live) => !live).length;
+    const etaMs = longestEta(stored, active.filter((_, i) => alive[i]), yield* Clock.currentTimeMillis);
     const summary: StatuslineSummary = {
       workspace: all ? null : workspace,
       running: active.length - stale,
@@ -120,14 +125,16 @@ export const summarize = (workspace: string, all: boolean) =>
         costUSD: totalCostUSD(entries),
       },
       dailyBudgetUSD: budget ?? null,
+      etaMs,
     };
     return summary;
   });
 
 const usd = (value: number): string => (value > 0 && value < 0.005 ? "<$0.01" : `$${value.toFixed(2)}`);
 
-export function formatStatusline({ running, stale = 0, today, dailyBudgetUSD }: StatuslineView): string {
-  const activity = [running > 0 ? `${running} running` : "idle", ...(stale > 0 ? [`${stale} stale`] : [])].join(", ");
+export function formatStatusline({ running, stale = 0, today, dailyBudgetUSD, etaMs = null }: StatuslineView): string {
+  const eta = running > 0 && etaMs !== null ? [`eta ${formatDuration(etaMs)}`] : [];
+  const activity = [running > 0 ? `${running} running` : "idle", ...eta, ...(stale > 0 ? [`${stale} stale`] : [])].join(", ");
   if (today.jobs === 0) return `OpenCode: ${activity}`;
   const spend = dailyBudgetUSD === null ? usd(today.costUSD) : `${usd(today.costUSD)}/${usd(dailyBudgetUSD)}`;
   const failed = today.failed > 0 ? `, ${today.failed} failed` : "";

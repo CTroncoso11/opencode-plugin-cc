@@ -48,6 +48,7 @@ export const BestOfOptions = defineOptions({ ...PARENT, models: List });
 export const CostOptions = defineOptions({ json: Flag, all: Flag, days: Value, since: Value });
 export const DiscardOptions = defineOptions({ json: Flag });
 export const FanoutOptions = defineOptions({ ...PARENT, apply: Flag, "tasks-file": Value, concurrency: Value, task: List });
+export const HistoryOptions = defineOptions({ json: Flag, patch: Flag, "dry-run": Flag, rollback: Value });
 export const ModelsOptions = defineOptions({ json: Flag, all: Flag, provider: Value, search: Value });
 export const PruneOptions = defineOptions({ "dry-run": Flag, all: Flag, json: Flag, days: Value, "max-jobs": Value });
 export const QueueOptions = defineOptions({

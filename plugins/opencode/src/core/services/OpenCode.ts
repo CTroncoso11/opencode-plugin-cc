@@ -130,7 +130,10 @@ export type EventType = NonNullable<NonNullable<SubscribeInput>["types"]>[number
 const sessionEvents = (connected: CompanionClient, sessionId: string, types: ReadonlyArray<EventType>): Stream.Stream<ServerEvent, OpenCodeError> => {
   const subscribe = connected.subscribeEvents?.bind(connected);
   if (!subscribe) return Stream.empty;
-  return Stream.fromAsyncIterable(subscribe({ types: [...types] }), toOpenCodeError).pipe(
+  // The signal closes the connection when the stream ends; an open one would keep the process alive.
+  const connection = Effect.acquireRelease(Effect.sync(() => new AbortController()), (controller) => Effect.sync(() => controller.abort()));
+  return Stream.unwrap(Effect.map(connection, (controller) =>
+    Stream.fromAsyncIterable(subscribe({ types: [...types], signal: controller.signal }), toOpenCodeError))).pipe(
     Stream.filter((event) => eventSessionId(event) === sessionId),
   );
 };

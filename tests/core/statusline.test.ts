@@ -49,7 +49,7 @@ test("summarize counts live and stale jobs and today's audit entries against the
   const { layer, recorder } = makeWorld({ states, audit, alivePids: [11, 21], settings: { [GLOBAL_SCOPE]: { budgets: { dailyUSD: 3 } } } });
   const { value } = await run(at(summarize(WORKSPACE, false)), layer);
   assert.deepEqual(value, {
-    workspace: WORKSPACE, running: 2, stale: 1, today: { jobs: 3, failed: 1, costUSD: 1.875 }, dailyBudgetUSD: 3,
+    workspace: WORKSPACE, running: 2, stale: 1, today: { jobs: 3, failed: 1, costUSD: 1.875 }, dailyBudgetUSD: 3, etaMs: null,
   } satisfies StatuslineSummary);
   assert.deepEqual(recorder.auditReads, [{ sinceMs: new Date(2026, 2, 1).getTime() }]);
 });

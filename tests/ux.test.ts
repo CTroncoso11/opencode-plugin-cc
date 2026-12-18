@@ -378,7 +378,7 @@ test("statusline reads the workspace from Claude Code's JSON and sums today's sp
   const viaStdin = await run.exec({ input: JSON.stringify({ workspace: { current_dir: other } }) }, "statusline", "--json");
   assert.equal(viaStdin.exitCode, 0, viaStdin.stderr);
   assert.deepEqual(jsonField(viaStdin.stdout), {
-    workspace: other, running: 0, stale: 0, today: { jobs: 1, failed: 0, costUSD: 0 }, dailyBudgetUSD: 2,
+    workspace: other, running: 0, stale: 0, today: { jobs: 1, failed: 0, costUSD: 0 }, dailyBudgetUSD: 2, etaMs: null,
   });
   assert.equal((await run.exec({ input: "not json" }, "statusline")).stdout, "OpenCode: idle | today $0.00/$2.00 (1 job)\n");
 
