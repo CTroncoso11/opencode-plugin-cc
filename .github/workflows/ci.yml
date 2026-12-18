@@ -21,8 +21,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -38,17 +39,21 @@ jobs:
           cache: npm
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.3
+          bun-version: 1.4.5
       - run: npm ci --ignore-scripts
       - run: npm run version:check
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
-      - run: set -o pipefail; npm test 2>&1 | tee test.log
+      - name: Test with Node.js
+        run: set -o pipefail; npm test --ignore-scripts 2>&1 | tee test.log
+      - name: Test with Bun
+        run: npm run test:bun -- --reporter=junit --reporter-outfile=bun-junit.xml
       - name: Annotate failed tests
-        if: failure() && hashFiles('test.log') != ''
-        run: node scripts/test-annotations.mjs test.log
-      - run: npm run test:bun
+        if: failure()
+        run: |
+          [ ! -f test.log ] || node scripts/test-annotations.mjs test.log
+          [ ! -f bun-junit.xml ] || node scripts/test-annotations.mjs bun-junit.xml
       - name: Build and check the release artifact
         run: node scripts/release-dry-run.mjs --skip-build --out "$RUNNER_TEMP/release"
       - name: Check shell syntax
@@ -57,6 +62,7 @@ jobs:
   client:
     name: node ${{ matrix.node }} / client ${{ matrix.client }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     continue-on-error: ${{ matrix.client == 'latest' && (github.event_name == 'push' || github.event_name == 'pull_request') }}
     strategy:
       fail-fast: false
@@ -80,7 +86,7 @@ jobs:
           cache: npm
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.3
+          bun-version: 1.4.5
       - run: npm ci --ignore-scripts
       - name: Install the latest @opencode/client
         if: matrix.client == 'latest'

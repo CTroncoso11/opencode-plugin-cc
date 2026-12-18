@@ -1,7 +1,7 @@
 // @ts-check
 // Turns the failed tests of a node --test log (TAP, or the spec reporter that
-// Node 23+ uses by default) into GitHub Actions error annotations, so a failed
-// CI run names each failing test without its log.
+// Node 23+ uses by default) or of a bun test JUnit report into GitHub Actions
+// error annotations, so a failed CI run names each failing test without its log.
 
 import { readFileSync } from "node:fs";
 
@@ -60,9 +60,40 @@ function specFailures(lines) {
   return failures;
 }
 
-const lines = readFileSync(logFile, "utf8").split(/\r?\n/);
+/** @param {string} text */
+const decodeXml = (text) =>
+  text
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)))
+    .replaceAll("&quot;", "\"")
+    .replaceAll("&apos;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+
+/** @param {string} xml @returns {Failure[]} */
+function junitFailures(xml) {
+  /** @type {Failure[]} */
+  const failures = [];
+  for (const testcase of xml.matchAll(/<testcase\b([^>]*?)(\/?)>/g)) {
+    if (testcase[2] === "/") continue;
+    const start = (testcase.index ?? 0) + testcase[0].length;
+    const body = xml.slice(start, xml.indexOf("</testcase>", start));
+    const failure = /<(failure|error)\b[^>]*>([\s\S]*?)<\/\1>/.exec(body);
+    if (!failure) continue;
+    /** @param {string} name */
+    const attribute = (name) => decodeXml(new RegExp(`\\b${name}="([^"]*)"`).exec(testcase[1] ?? "")?.[1] ?? "");
+    const title = [attribute("classname"), attribute("name")].filter(Boolean).join(" > ");
+    const location = attribute("file") && attribute("line") ? `${attribute("file")}:${attribute("line")}:1` : "";
+    failures.push({ title, location, detail: decodeXml(failure[2] ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean) });
+  }
+  return failures;
+}
+
+const text = readFileSync(logFile, "utf8");
+const lines = text.split(/\r?\n/);
 const tap = tapFailures(lines);
-const failures = tap.length > 0 ? tap : specFailures(lines);
+const failures = text.trimStart().startsWith("<?xml") ? junitFailures(text) : tap.length > 0 ? tap : specFailures(lines);
 for (const { title, location, detail } of failures) {
   const where = /^(.*):(\d+):\d+$/.exec(location);
   const file = where?.[1]?.replace(/^.*?[\\/]+(tests[\\/])/, "$1").replace(/[\\/]+/g, "/") ?? "";

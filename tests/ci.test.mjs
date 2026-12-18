@@ -131,3 +131,39 @@ test("the CI workflow runs weekly and on PRs with a pinned and a latest client o
   assert.match(workflow, /- run: set -o pipefail; npm test 2>&1 \| tee test.log/);
   assert.match(workflow, /run: node scripts\/test-annotations.mjs test.log/);
 });
+
+const readFile = (file) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+const jobs = (workflow) => workflow.split(/^  (?=[a-z-]+:\n)/m).slice(1);
+
+test("every pipeline job has a timeout, and the check job runs on Linux, Windows and macOS with annotated Node and Bun tests", () => {
+  for (const file of [".github/workflows/ci.yml", ".github/workflows/release.yml"]) {
+    for (const job of jobs(readFile(file).split(/^jobs:\n/m)[1] ?? "")) assert.match(job, /^    timeout-minutes: \d+$/m, `${file}: ${job.split("\n")[0]}`);
+  }
+  const ci = readFile(".github/workflows/ci.yml");
+  assert.match(ci, /os: \[ubuntu-latest, windows-latest, macos-latest\]/);
+  assert.match(ci, /npm test --ignore-scripts 2>&1 \| tee test.log/);
+  assert.match(ci, /npm run test:bun -- --reporter=junit --reporter-outfile=bun-junit.xml/);
+  assert.match(ci, /node scripts\/test-annotations.mjs bun-junit.xml/);
+  const bunVersions = new Set([...readFile(".github/workflows/ci.yml").matchAll(/bun-version: (\S+)/g), ...readFile(".github/workflows/release.yml").matchAll(/bun-version: (\S+)/g)].map((match) => match[1]));
+  assert.equal(bunVersions.size, 1, "one Bun version everywhere");
+});
+
+test("a release stays a draft until its tag is tested, built and its files are attached", () => {
+  const config = JSON.parse(readFile("release-please-config.json"));
+  assert.equal(config.draft, true);
+  assert.equal(config["force-tag-creation"], true);
+  assert.match(config["pull-request-title-pattern"], /\$\{component\}/);
+  const release = readFile(".github/workflows/release.yml");
+  assert.match(release, /^  workflow_dispatch:$/m);
+  const publish = release.slice(release.indexOf("  publish:"));
+  const order = ["run: npm run check", "run: npm run test:bun", "release-dry-run.mjs", "gh release upload", "--draft=false"].map((step) => publish.indexOf(step));
+  assert.ok(order.every((index) => index > 0), String(order));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "the release is made public last");
+});
+
+test("Dependabot keeps the pinned actions and the npm dependencies up to date", () => {
+  const dependabot = readFile(".github/dependabot.yml");
+  assert.match(dependabot, /package-ecosystem: github-actions/);
+  assert.match(dependabot, /package-ecosystem: npm/);
+  assert.match(dependabot, /dependency-name: typescript/);
+});

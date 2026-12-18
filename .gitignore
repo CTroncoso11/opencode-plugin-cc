@@ -6,3 +6,4 @@ node_modules/
 plugins/opencode/dist/
 /.bench/
 test.log
+bun-junit.xml
