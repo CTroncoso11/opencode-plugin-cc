@@ -44,7 +44,10 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
-      - run: npm test
+      - run: set -o pipefail; npm test 2>&1 | tee test.log
+      - name: Annotate failed tests
+        if: failure() && hashFiles('test.log') != ''
+        run: node scripts/test-annotations.mjs test.log
       - run: npm run test:bun
       - name: Build and check the release artifact
         run: node scripts/release-dry-run.mjs --skip-build --out "$RUNNER_TEMP/release"
@@ -87,4 +90,7 @@ jobs:
           npm install --no-save --no-audit --no-fund --ignore-scripts --workspace plugins/opencode "@opencode/client@$version"
       - name: Check the @opencode/client version
         run: node .github/scripts/opencode-client.mjs check --channel ${{ matrix.client }}
-      - run: npm test
+      - run: set -o pipefail; npm test 2>&1 | tee test.log
+      - name: Annotate failed tests
+        if: failure() && hashFiles('test.log') != ''
+        run: node scripts/test-annotations.mjs test.log
