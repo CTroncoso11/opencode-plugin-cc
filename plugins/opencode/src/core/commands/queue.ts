@@ -205,7 +205,7 @@ const runQueue = (workspace: string, runnerId: string) =>
 export const queue = (argv: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     yield* loadPacks;
-    const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, QueueOptions, withTaskOptions(TASK_SCHEMA, QueueOptions), "queue");
+    const { options, raw, positional, workspace } = yield* extendedCommandInput(argv, QueueOptions, withTaskOptions(TASK_SCHEMA, QueueOptions, 1), "queue");
     if (options["job-id"]) return yield* runQueue(workspace, options["job-id"]);
     const [action = "list", ...rest] = positional;
     if (!ACTIONS.includes(action)) return yield* new UsageError({ message: `Unknown queue action "${action}". Use ${ACTIONS.join(", ")}.` });

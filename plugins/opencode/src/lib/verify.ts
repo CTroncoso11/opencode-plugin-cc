@@ -89,8 +89,8 @@ export interface VerifyCommandOptions {
 
 /** Run a verify command through a shell in `cwd`. */
 export function runVerifyCommand(cmd: string, { cwd, signal, timeoutMs = VERIFY_TIMEOUT_MS }: VerifyCommandOptions): Promise<VerifyRun> {
-  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const spec = verifyShell(cmd);
     let output = "";
     let timedOut = false;
