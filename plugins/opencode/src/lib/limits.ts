@@ -35,7 +35,7 @@ export function parseDuration(text: string): number | null {
   return Math.round(total) || null;
 }
 
-const isWhole = (value: unknown): boolean => /^\d+$/.test(String(value)) && Number(value) > 0;
+export const isWhole = (value: unknown): boolean => /^\d+$/.test(String(value)) && Number(value) > 0;
 
 /** Reject bad watchdog flag values at parse time. */
 export function validateLimitFlags(options: Readonly<Record<string, unknown>>): void {

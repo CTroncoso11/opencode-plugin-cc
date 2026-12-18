@@ -111,6 +111,10 @@ export const CORE_COMMANDS = {
     const { followup, layer } = await import("./commands/followup.ts");
     return runCommand("followup", followup(argv), layer);
   },
+  history: async (argv) => {
+    const { history, layer } = await import("./commands/history.ts");
+    return runCommand("history", history(argv), layer);
+  },
   statusline: async (argv) => {
     const { statusline, layer } = await import("./commands/statusline.ts");
     return runCommand("statusline", statusline(argv), layer);

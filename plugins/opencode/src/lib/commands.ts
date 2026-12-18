@@ -12,8 +12,8 @@ export const COMMANDS: ReadonlyArray<CoreCommand> = [
   "setup", "review", "task", "task-worker", "task-resume-candidate", "status", "result", "wait-and-result", "cancel",
   "heal", "doctor", "config",
   // v3 commands (alphabetical)
-  "answer", "apply", "approve", "best-of", "cost", "costs", "discard", "fanout", "followup", "models", "prune", "queue",
-  "route", "run", "statusline", "sync-rules", "undo", "verify-related",
+  "answer", "apply", "approve", "best-of", "cost", "costs", "discard", "fanout", "followup", "history", "models", "prune",
+  "queue", "route", "run", "statusline", "sync-rules", "undo", "verify-related",
 ];
 
 export const isCommand = (name: string | undefined): name is CoreCommand => COMMANDS.some((command) => command === name);

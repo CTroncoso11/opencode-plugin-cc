@@ -4,6 +4,7 @@
 // name; tests/extensions.test.ts checks the list against the folders.
 
 export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
+  "report-sections/control.ts": () => import("./report-sections/control.ts"),
   "report-sections/cost-limits.ts": () => import("./report-sections/cost-limits.ts"),
   "report-sections/flows-parallel.ts": () => import("./report-sections/flows-parallel.ts"),
   "report-sections/flows-verify.ts": () => import("./report-sections/flows-verify.ts"),
@@ -16,6 +17,7 @@ export const EXTENSIONS: Readonly<Record<string, () => Promise<unknown>>> = {
   "report-sections/safety.ts": () => import("./report-sections/safety.ts"),
   "report-sections/ux.ts": () => import("./report-sections/ux.ts"),
   "job-hooks/claude-efficiency.ts": () => import("./job-hooks/claude-efficiency.ts"),
+  "job-hooks/control.ts": () => import("./job-hooks/control.ts"),
   "job-hooks/cost-limits.ts": () => import("./job-hooks/cost-limits.ts"),
   "job-hooks/costs.ts": () => import("./job-hooks/costs.ts"),
   "job-hooks/flows-verify.ts": () => import("./job-hooks/flows-verify.ts"),
