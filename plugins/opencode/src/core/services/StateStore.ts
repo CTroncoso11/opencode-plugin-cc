@@ -31,9 +31,10 @@ export class StateStore extends Context.Service<StateStore, {
   readonly readLogTail: (workspace: string, jobId: string, lines: number) => Effect.Effect<ReadonlyArray<string>>;
   /**
    * Read, change and write state.json under the state lock: `f` returns its
-   * result and the new state. The lock is released on interruption too.
+   * result and the new state, or null to leave the file as it is. The lock is
+   * released on interruption too.
    */
-  readonly modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) => Effect.Effect<A, StateError | LockTimeoutError>;
+  readonly modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData | null]) => Effect.Effect<A, StateError | LockTimeoutError>;
   /** Insert a job record, or merge fields into it, under the state lock. */
   readonly upsertJob: (workspace: string, job: JobData) => Effect.Effect<void, StateError | LockTimeoutError>;
 }>()("opencode/StateStore") {}
@@ -46,12 +47,12 @@ const stateError = (cause: unknown) => new StateError({ message: messageOf(cause
 export const StateStoreLive = Layer.effect(StateStore, Effect.gen(function* () {
   const locks = yield* FileLock;
 
-  const modify = <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>
+  const modify = <A>(workspace: string, f: (state: StateData) => readonly [A, StateData | null]) =>
     Effect.scoped(Effect.gen(function* () {
       const file = stateFilePath(workspace);
       yield* locks.lock(`${file}.lock`);
       const [result, next] = yield* Effect.try({ try: () => f(readStateForUpdate(workspace)), catch: stateError });
-      yield* Effect.uninterruptible(writeJsonAtomic(file, withWorkspace(next, workspace)));
+      if (next) yield* Effect.uninterruptible(writeJsonAtomic(file, withWorkspace(next, workspace)));
       return result;
     }));
 

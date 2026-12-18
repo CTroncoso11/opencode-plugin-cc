@@ -26,9 +26,9 @@ function memoryStore(initial: ReadonlyArray<JobData>) {
     jobLogPath: () => notInTests("jobLogPath"),
     stateRoot: () => notInTests("stateRoot"),
     readLogTail: () => notInTests("readLogTail"),
-    modify: <A>(_workspace: string, f: (current: StateData) => readonly [A, StateData]) => Effect.sync(() => {
+    modify: <A>(_workspace: string, f: (current: StateData) => readonly [A, StateData | null]) => Effect.sync(() => {
       const [result, next] = f(structuredClone(state));
-      state = next;
+      if (next) state = next;
       return result;
     }),
     upsertJob: () => notInTests("upsertJob"),

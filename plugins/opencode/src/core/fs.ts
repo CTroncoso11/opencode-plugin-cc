@@ -1,10 +1,10 @@
-// File writes for the Effect core: atomic JSON writes whose transient
+// File writes for the Effect core: atomic JSON writes and line appends whose transient
 // Windows errors are retried on a Schedule, so TestClock drives the waits.
 
 import fs from "node:fs";
 import path from "node:path";
 import { Effect, Schedule } from "effect";
-import { isTransientFileError, jsonText, RETRY_ATTEMPTS, RETRY_DELAY_MS, temporaryPath } from "../lib/fs.ts";
+import { appendLine, isTransientFileError, jsonText, RETRY_ATTEMPTS, RETRY_DELAY_MS, temporaryPath } from "../lib/fs.ts";
 import { messageOf, StateError } from "./errors.ts";
 
 const TRANSIENT_RETRY = Schedule.spaced(`${RETRY_DELAY_MS} millis`).pipe(Schedule.upTo({ times: RETRY_ATTEMPTS - 1 }));
@@ -26,3 +26,7 @@ export const writeJsonAtomic = (filePath: string, data: unknown): Effect.Effect<
       Effect.tapError(() => Effect.sync(() => fs.rmSync(tmp, { force: true }))),
     );
   });
+
+/** Append one line to a file, creating its folder. */
+export const appendFileLine = (filePath: string, line: string): Effect.Effect<void, StateError> =>
+  fileOperation(() => appendLine(filePath, line));

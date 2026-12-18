@@ -4,6 +4,7 @@ import { Duration, Effect, Fiber, Layer, Option } from "effect";
 import { TestClock, TestConsole } from "effect/testing";
 import type { AuditFilter, AuditLine } from "../../plugins/opencode/src/core/domain/audit.ts";
 import type { Activity, JobRecord, WorkspaceConfig, WorkspaceState } from "../../plugins/opencode/src/core/domain/job.ts";
+import type { InboxItem } from "../../plugins/opencode/src/core/domain/inbox.ts";
 import type { BackgroundJob } from "../../plugins/opencode/src/core/domain/progress.ts";
 import { CONFIG_DEFAULTS, GLOBAL_SCOPE, type Config, type ModelChoice } from "../../plugins/opencode/src/core/domain/config.ts";
 import type { ModelCatalog } from "../../plugins/opencode/src/core/domain/models.ts";
@@ -13,6 +14,7 @@ import type {
 } from "../../plugins/opencode/src/core/domain/worktree.ts";
 import { AuditLog } from "../../plugins/opencode/src/core/services/AuditLog.ts";
 import { CompanionConfig } from "../../plugins/opencode/src/core/services/CompanionConfig.ts";
+import { Inbox } from "../../plugins/opencode/src/core/services/Inbox.ts";
 import { Git } from "../../plugins/opencode/src/core/services/Git.ts";
 import { JobHealer, type HealEntry } from "../../plugins/opencode/src/core/services/JobHealer.ts";
 import { JobPruner, type PruneReport, type PruneRequest } from "../../plugins/opencode/src/core/services/JobPruner.ts";
@@ -25,6 +27,7 @@ import { Workspace } from "../../plugins/opencode/src/core/services/Workspace.ts
 import type { JsonRecord } from "../../plugins/opencode/src/lib/json.ts";
 import { readJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import { Worktree } from "../../plugins/opencode/src/core/services/Worktree.ts";
+import type { InboxReply } from "../../plugins/opencode/src/lib/inbox.ts";
 import type { ConnectedClient, SessionMessage } from "../../plugins/opencode/src/lib/opencode-server.ts";
 import type { JobData, StateData } from "../../plugins/opencode/src/lib/state.ts";
 
@@ -84,6 +87,8 @@ export interface World {
   /** What JobPruner.prune reports; defaults to an empty report that keeps every job. */
   readonly prune?: (workspace: string, request: PruneRequest) => PruneReport;
   readonly worktree?: WorktreeWorld;
+  /** What every session waits on (Inbox.pending); without it Inbox.pending fails. */
+  readonly inbox?: ReadonlyArray<InboxItem>;
 }
 
 /** Job worktrees and snapshots as the Worktree service sees them. */
@@ -131,10 +136,13 @@ export interface Recorder {
   readonly unpinned: Array<ReadonlyArray<string>>;
   readonly ignoreChecks: Array<ReadonlyArray<string>>;
   readonly auditReads: AuditFilter[];
+  readonly inboxReads: Array<{ readonly directory: string; readonly sessionId: string }>;
+  readonly inboxReplies: Array<{ readonly sessionId: string; readonly itemId: string; readonly reply: InboxReply }>;
+  readonly inboxSaves: Array<{ readonly workspace: string; readonly jobId: string; readonly items: ReadonlyArray<InboxItem>; readonly answered: ReadonlyArray<string> }>;
 }
 
 export type TestServices =
-  | AuditLog | CompanionConfig | Git | JobHealer | JobPruner | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace | Worktree;
+  | AuditLog | CompanionConfig | Git | Inbox | JobHealer | JobPruner | OpenCode | Process | ReviewGate | Settings | StateStore | Workspace | Worktree;
 
 const AGENT_DEFAULT: ModelChoice = { model: undefined, source: "agent default", profile: null };
 
@@ -145,6 +153,7 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     healed: [], configs: new Map(), gateResets: [], providerCalls: [], backgroundRequests: [], upserts: [], sessions: [], prompts: [], commands: [], killed: [], audited: [], appended: [],
     modelRequests: [], checkedModels: [], settingWrites: [], healRequests: [], pruned: [], swept: [], processRuns: [],
     states: [], patches: [], patchRequests: [], discarded: [], pinned: [], unpinned: [], ignoreChecks: [], auditReads: [],
+    inboxReads: [], inboxReplies: [], inboxSaves: [],
   };
   const trees = world.worktree ?? {};
   const gitFailure = (message: string) => Effect.fail(new GitError({ message }));
@@ -186,6 +195,21 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
     }),
     Layer.succeed(CompanionConfig, {
       claudeSessionId: world.claudeSessionId, setupRetry: SETUP_RETRY, pluginDataEnv: world.pluginDataEnv, platform: world.platform ?? "linux",
+    }),
+    Layer.succeed(Inbox, {
+      pending: (directory, sessionId) => Effect.suspend(() => {
+        recorder.inboxReads.push({ directory, sessionId });
+        const items = world.inbox;
+        if (!items) return Effect.fail(new OpenCodeError({ message: "no OpenCode inbox in unit tests" }));
+        return Effect.succeed({
+          items,
+          send: (itemId: string, reply: InboxReply) => Effect.sync(() => void recorder.inboxReplies.push({ sessionId, itemId, reply })),
+        });
+      }),
+      save: (workspace, jobId, items, answered = []) => Effect.sync(() => {
+        recorder.inboxSaves.push({ workspace, jobId, items, answered });
+        return true;
+      }),
     }),
     Layer.succeed(JobHealer, {
       heal: (workspace, jobIds) => Effect.sync(() => void recorder.healed.push({ workspace, jobIds })),
@@ -293,10 +317,10 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
       stateRoot: (workspace) => Effect.succeed(`${workspace}/.state`),
       jobLogPath: (workspace, jobId) => Effect.succeed(logPath(workspace, jobId)),
       readLogTail: (_workspace, jobId, lines) => Effect.succeed((world.logs?.[jobId] ?? []).slice(-lines)),
-      modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData]) =>
+      modify: <A>(workspace: string, f: (state: StateData) => readonly [A, StateData | null]) =>
         Effect.sync(() => {
           const [result, state] = f(stateDataOf(workspace));
-          recorder.states.push({ workspace, state });
+          if (state) recorder.states.push({ workspace, state });
           return result;
         }),
       upsertJob: (workspace, job) => Effect.sync(() => void recorder.upserts.push({ workspace, job })),

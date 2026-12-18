@@ -115,6 +115,10 @@ const COMMANDS = {
     const { syncRules, layer } = await import("./commands/sync-rules.ts");
     return runCommand("sync-rules", syncRules(argv), layer);
   },
+  answer: async (argv) => {
+    const { answer, layer } = await import("./commands/answer.ts");
+    return runCommand("answer", answer(argv), layer);
+  },
 } as const satisfies Record<string, Run>;
 
 export type CoreCommand = keyof typeof COMMANDS;

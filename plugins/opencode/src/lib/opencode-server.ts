@@ -327,7 +327,10 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
   const headers: Record<string, string> = { ...opts.headers };
   if (opts.directory) headers["x-opencode-directory"] = opts.directory;
   const native = OpenCode.make({ baseUrl, headers });
-  const requestOptions = () => ({ signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  const requestOptions = (signal?: AbortSignal, timeoutMs = REQUEST_TIMEOUT_MS) => {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    return { signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+  };
   const location = opts.directory ? { directory: opts.directory } : undefined;
 
   const listAgents = () => native.agent.list({ location }, requestOptions());
@@ -351,8 +354,7 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
   // Only an idle SESSION completes a job. A completed assistant tool-call
   // message is an intermediate step, not a terminal result in V2.
   const readSessionResult = async (sessionID: string, startedAt = 0, signal?: AbortSignal): Promise<SessionResult> => {
-    const timeout = AbortSignal.timeout(10_000);
-    const request = { signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+    const request = requestOptions(signal, 10_000);
     const [session, active, messages, inbox] = await Promise.all([
       native.session.get({ sessionID }, request), native.session.active(request),
       native.session.context({ sessionID }, request),
@@ -458,13 +460,15 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
     subscribeEvents: (options: Input<Native["event"]["subscribe"]> = {}) => native.event.subscribe(options),
     sessionStats: (input: Input<Native["experimental"]["session"]["stats"]> = {}) => native.experimental.session.stats(input, requestOptions()),
     listProjects: () => native.project.list({}, requestOptions()),
-    listForms: (sessionID: string) => native.session.form.list({ sessionID }, requestOptions()),
-    replyForm: (sessionID: string, formID: string, answer: Input<Native["session"]["form"]["reply"]>["answer"]) =>
-      native.session.form.reply({ sessionID, formID, answer }, requestOptions()),
-    cancelForm: (sessionID: string, formID: string, message?: string) => native.session.form.cancel({ sessionID, formID, message }, requestOptions()),
-    listPermissions: (sessionID: string) => native.permission.list({ sessionID }, requestOptions()),
-    replyPermission: (sessionID: string, requestID: string, decision: Input<Native["permission"]["reply"]>["decision"], message?: string) =>
-      native.permission.reply({ sessionID, requestID, decision, message }, requestOptions()),
+    listForms: (sessionID: string, signal?: AbortSignal) => native.session.form.list({ sessionID }, requestOptions(signal)),
+    replyForm: (sessionID: string, formID: string, answer: Input<Native["session"]["form"]["reply"]>["answer"], signal?: AbortSignal) =>
+      native.session.form.reply({ sessionID, formID, answer }, requestOptions(signal)),
+    cancelForm: (sessionID: string, formID: string, message?: string, signal?: AbortSignal) =>
+      native.session.form.cancel({ sessionID, formID, message }, requestOptions(signal)),
+    listPermissions: (sessionID: string, signal?: AbortSignal) => native.permission.list({ sessionID }, requestOptions(signal)),
+    replyPermission: (
+      sessionID: string, requestID: string, decision: Input<Native["permission"]["reply"]>["decision"], message?: string, signal?: AbortSignal,
+    ) => native.permission.reply({ sessionID, requestID, decision, message }, requestOptions(signal)),
     readSessionResult,
     prepareSession,
     sendPromptAsync,

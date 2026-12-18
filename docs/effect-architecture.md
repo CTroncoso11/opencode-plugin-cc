@@ -3,7 +3,7 @@
 The companion moves from plain JavaScript to TypeScript and
 [Effect](https://effect.website) 4.1.0, the version `@opencode/client` already
 depends on. This document is the target design and the plan to get there. The
-`setup`, `status` and the task path (`task`, `task-worker`,
+`setup`, `status`, `answer` and the task path (`task`, `task-worker`,
 `task-resume-candidate`, `cancel`, the task runner and job cancel) already run
 on it (`plugins/opencode/src/core/`); the other subcommands are still JavaScript.
 
@@ -469,9 +469,11 @@ no Effect import, and the JavaScript modules re-export them: `src/lib/jobs.ts`
 `inferPhase`, `formatDuration`) is used by `job-control.mjs` and by
 `domain/job.ts`. The JavaScript subcommands and hooks load it without Effect.
 
-One helper still has a twin that reads files directly. Delete the plain side
-when its last caller is migrated:
+Two helpers still have a twin that reads files directly. Both sides share the
+messages of `jobReferenceMiss` in `src/lib/jobs.ts`. Delete the plain side when
+its last caller is migrated:
 
 | Effect | Plain TypeScript |
 | --- | --- |
-| `locateJob` in `commands/status.ts` (on `StateStore`) | `locateJob` in `src/lib/job-control.ts` (used by `requireJob`) |
+| `locateJob` in `src/core/job-lookup.ts` (on `StateStore`) | `locateJob` in `src/lib/job-control.ts` |
+| `requireJob` in `src/core/job-lookup.ts` (`NotFoundError`; used by `answer`) | `requireJob` in `src/lib/cli.ts` (the JavaScript subcommands, and `cancel` and `task` through `legacy()`) |

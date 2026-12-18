@@ -55,6 +55,10 @@ export function matchJobReference<J extends { readonly id: string }>(jobs: Reado
   return { job: matches[0] ?? null, ambiguous: false };
 }
 
+/** Why a reference found no single job. */
+export const jobReferenceMiss = (ref: string, ambiguous: boolean): string =>
+  ambiguous ? `Job reference "${ref}" matches more than one job. Use a longer ID.` : `No job found for "${ref}".`;
+
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`;
   const s = Math.floor(ms / 1000);

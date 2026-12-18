@@ -6,11 +6,12 @@ import { renderStatus } from "../../lib/render.ts";
 import { commandInput } from "../cli.ts";
 import { StatusOptions } from "../domain/flags.ts";
 import {
-  breadcrumbOf, buildSnapshot, enrichJob, isActiveJob, matchJobReference, PHASE_LOG_LINES, sortNewestFirst,
-  STATUS_SCHEMA_VERSION, toJobView, type EnrichedJob, type JobMatch, type JobRecord, type StatusSnapshot,
+  breadcrumbOf, buildSnapshot, enrichJob, isActiveJob, PHASE_LOG_LINES, sortNewestFirst,
+  STATUS_SCHEMA_VERSION, toJobView, type EnrichedJob, type JobRecord, type StatusSnapshot,
 } from "../domain/job.ts";
 import type { BackgroundJob } from "../domain/progress.ts";
 import { fromLegacy } from "../errors.ts";
+import { locateJob } from "../job-lookup.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
 import { JobHealer, JobHealerLive } from "../services/JobHealer.ts";
 import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
@@ -22,23 +23,6 @@ export { STATUS_SCHEMA_VERSION };
 /** Breadcrumb lookups for running jobs share the service; a slow one is left out. */
 export const BREADCRUMB_TIMEOUT = "5 seconds";
 const BREADCRUMB_CONCURRENCY = 4;
-
-interface LocatedJob extends JobMatch<JobRecord> {
-  readonly workspace: string;
-}
-
-/** Find a job by ID or prefix in `workspace`, then in every other workspace with state. */
-const locateJob = (ref: string, workspace: string) =>
-  Effect.gen(function* () {
-    const store = yield* StateStore;
-    const local = matchJobReference((yield* store.load(workspace)).jobs, ref);
-    if (local.job || local.ambiguous) return { ...local, workspace } satisfies LocatedJob;
-    const others = (yield* store.listWorkspaces)
-      .filter((entry) => entry.workspace !== workspace)
-      .flatMap((entry) => entry.jobs.map((job) => ({ job, owner: entry.workspace })));
-    const found = matchJobReference(others.map((entry) => ({ ...entry, id: entry.job.id })), ref);
-    return { job: found.job?.job ?? null, ambiguous: found.ambiguous, workspace: found.job?.owner ?? workspace } satisfies LocatedJob;
-  });
 
 const ownerOf = (job: EnrichedJob, fallback: string): string => job.workspace ?? fallback;
 

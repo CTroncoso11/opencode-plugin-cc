@@ -22,7 +22,7 @@ free.
 Migrated so far (`src/lib/`): `args`, `attachments`, `audit`, `auto-heal`, `change-output`,
 `claude-session`, `cli`, `command-name`, `commands` (the subcommand registry),
 `config`, `cost`, `cross-review`, `errors`, `extensions` (the pack list),
-`file-lock`, `fs`, `git`, `git-state`, `hook-input`, `isolation`,
+`file-lock`, `fs`, `git`, `git-state`, `hook-input`, `inbox`, `inbox-state`, `isolation`,
 `job-control`, `job-filters`, `job-hooks`, `job-wait` (loads
 `src/core/job-wait.ts` on its first wait), `jobs`, `json`, `limits`,
 `local-day`, `model-routing`, `notify`, `opencode-server`, `orphan-launcher`, `parallel`,
@@ -33,8 +33,8 @@ Migrated so far (`src/lib/`): `args`, `attachments`, `audit`, `auto-heal`, `chan
 `src/core/task-runner.ts` on its first run), `tracked-jobs`, `usage`,
 `verify`, `version-check`, `workspace`, `worktree`; the `claude-efficiency`,
 `cost-limits`, `flows-parallel`, `flows-verify` (its verify loop loads `src/core/verify.ts` once
-a task run has finished), `model-routing`, `review`, `runtime`, `safety`
-and `ux` packs.
+a task run has finished), `model-routing`, `review`, `interactive`, `runtime`,
+`safety` and `ux` packs.
 
 In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 (`src/core/job-cancel.ts`, with promise wrappers for JavaScript), job waits
@@ -45,7 +45,7 @@ In the Effect core: the task runner (`src/core/task-runner.ts`), job cancel
 `review`, `heal`, `doctor`, `prune`, `apply`, `discard` and `undo` (on
 `src/core/isolation.ts`), `approve` (plan approval in `src/core/approval.ts`), `fanout`, `best-of` and
 `queue` (their coordination in `src/core/parallel.ts`), `followup`,
-`statusline`, `sync-rules`, the stop gate's review run
+`statusline`, `sync-rules`, `answer` (on the `Inbox` service), the stop gate's review run
 (`src/core/stop-gate.ts`, loaded by the Stop hook only when a stop needs a
 review), and the entry points `src/opencode-companion.ts`,
 `src/session-lifecycle-hook.ts`, `src/stop-review-gate-hook.ts` and
@@ -98,12 +98,14 @@ chunk stays small.
 | `OpenCode` | `serverRunning`, `endpoint`, `serverVersion`, `providers`, `lastActivity`, `backgroundJobs`, `client`, `models`, `checkModel`, `serverUrl`, `createSession`, `prompt`, `command` (a server command such as `/review`; interruption interrupts the session) | promise client of `@opencode/client` |
 | `JobHealer` | `heal(workspace, jobIds?)`, `healable(workspace, include)` (the stuck records), `healEach(workspace, jobs, { dryRun })` (per-job actions; loads the packs first) | wraps the v3 `healJobs`, `healableJobs`, `autoHealJobs` |
 | `JobPruner` | `prune(workspace, retention)` (loads the packs first), `sweepSnapshots` | plans with `src/lib/prune.ts` and writes through `StateStore.modify` (time from `Clock`); `sweepSnapshots` of `isolation.mjs` |
+| `Inbox` | `pending(directory, sessionId)` (the waiting items and `send`), `save` | on `OpenCode` and `StateStore` (`InboxWithDeps`) |
 | `ReviewGate` | `resetBaseline` | on `src/lib/review-gate.ts` |
 | `Worktree` | `acquire` (scoped: discard on failure, apply or keep on success), `diff`, `apply`, `discard`, `present`, `exists`, `patch`, `applyPatch`, `pin`, `unpin`, `ignored` | on `src/lib/worktree.ts` |
 | `Notifier` | `notify` | `NotifierLive`, `NotifierSilent` |
 | `AuditLog` | `recordJob`, `append`, `read` | native on `src/lib/audit.ts` |
 
-Other helpers: `src/core/time.ts` (`nowIso`, `startOfDay`, `millisSince`, all on
+Other helpers: `src/core/job-lookup.ts` (`locateJob`, `requireJob` on
+`StateStore`), `src/core/time.ts` (`nowIso`, `startOfDay`, `millisSince`, all on
 `Clock`), `src/core/fs.ts` (`writeJsonAtomic` with `Schedule` retries of
 transient Windows errors), `src/core/errors.ts` (tagged errors with their exit
 codes, `fromLegacy`, `messageOf`).
