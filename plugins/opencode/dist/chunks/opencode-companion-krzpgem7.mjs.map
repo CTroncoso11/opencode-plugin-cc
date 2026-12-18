@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/lib/prompt-template.ts"],
+  "sourcesContent": [
+    "// The prompt templates in prompts/.\n\nimport fs from \"node:fs\";\nimport path from \"node:path\";\nimport { pluginRoot } from \"./plugin-paths.ts\";\n\n/** A file in prompts/ with its `{{KEY}}` placeholders filled in; `$` in a value stays literal. */\nexport function fillTemplate(name: string, values: Readonly<Record<string, string>>): string {\n  const template = fs.readFileSync(path.join(pluginRoot(), \"prompts\", name), \"utf8\").replace(/\\r\\n/g, \"\\n\");\n  return Object.entries(values).reduce((text, [key, value]) => text.replaceAll(`{{${key}}}`, () => value), template);\n}\n"
+  ],
+  "mappings": "kDAEA,uBACA,yBAIO,SAAS,EAAY,CAAC,EAAc,EAAkD,CAC3F,IAAM,EAAW,EAAG,aAAa,EAAK,KAAK,GAAW,EAAG,UAAW,CAAI,EAAG,MAAM,EAAE,QAAQ,QAAS;AAAA,CAAI,EACxG,OAAO,OAAO,QAAQ,CAAM,EAAE,OAAO,CAAC,GAAO,EAAK,KAAW,EAAK,WAAW,KAAK,MAAS,IAAM,CAAK,EAAG,CAAQ",
+  "debugId": "838A2798B355DAD664756E2164756E21",
+  "names": []
+}

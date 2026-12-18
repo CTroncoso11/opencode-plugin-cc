@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/lib/report-sections/interactive.ts"],
+  "sourcesContent": [
+    "// Report sections for jobs that wait for an answer, and for a run that ended\n// because its question was dismissed.\n\nimport type { ReportJob } from \"../../core/domain/report.ts\";\nimport { renderInbox } from \"../inbox.ts\";\nimport { registerReportSection } from \"../render.ts\";\n\nfunction dismissedLine(job: ReportJob): string | null {\n  if (!job.dismissedInput || job.status !== \"failed\") return null;\n  return `- **Stopped**: OpenCode's question was dismissed (answer --reject), which ends its step. Continue with: followup ${job.id} \"<message>\"`;\n}\n\nregisterReportSection({ id: \"inbox\", order: 150, render: renderInbox, summary: renderInbox });\nregisterReportSection({ id: \"dismissed-input\", order: 110, render: dismissedLine, summary: dismissedLine });\n"
+  ],
+  "mappings": "mGAOA,SAAS,CAAa,CAAC,EAA+B,CACpD,GAAI,CAAC,EAAI,gBAAkB,EAAI,SAAW,SAAU,OAAO,KAC3D,MAAO,oHAAoH,EAAI,iBAGjI,EAAsB,CAAE,GAAI,QAAS,MAAO,IAAK,OAAQ,GAAa,QAAS,EAAY,CAAC,EAC5F,EAAsB,CAAE,GAAI,kBAAmB,MAAO,IAAK,OAAQ,EAAe,QAAS,CAAc,CAAC",
+  "debugId": "98CECF51134797FC64756E2164756E21",
+  "names": []
+}

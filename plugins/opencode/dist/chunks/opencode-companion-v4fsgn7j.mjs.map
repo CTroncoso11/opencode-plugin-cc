@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/core/services/Workspace.ts"],
+  "sourcesContent": [
+    "import path from \"node:path\";\nimport { Context, Effect, Layer, Option } from \"effect\";\nimport { workspaceDirectory } from \"../../lib/workspace.ts\";\nimport { fromLegacy, type CompanionFailure } from \"../errors.ts\";\nimport { Git, GitLive } from \"./Git.ts\";\n\n/** Resolves the workspace a command works on. */\nexport class Workspace extends Context.Service<Workspace, {\n  /** The git root of `cwd` (default: the process directory), or `cwd` outside git. */\n  readonly resolve: (cwd: string | undefined) => Effect.Effect<string, CompanionFailure>;\n}>()(\"opencode/Workspace\") {}\n\nexport const WorkspaceLive = Layer.effect(Workspace, Effect.gen(function* () {\n  const git = yield* Git;\n  return {\n    resolve: (cwd) =>\n      Effect.gen(function* () {\n        const dir = yield* Effect.try({ try: () => workspaceDirectory(cwd), catch: fromLegacy });\n        const root = yield* git.root(dir);\n        return Option.match(root, { onNone: () => dir, onSome: (found) => path.resolve(found) });\n      }),\n  };\n}));\n\n/** Workspace resolution on git. */\nexport const WorkspaceOnGit = WorkspaceLive.pipe(Layer.provide(GitLive));\n"
+  ],
+  "mappings": "uNAAA,yBAOO,MAAM,WAAkB,EAG5B,EAAE,oBAAoB,CAAE,CAAC,CAErB,IAAM,EAAgB,GAAa,GAAW,EAAW,SAAU,EAAG,CAC3E,IAAM,EAAM,MAAO,GACnB,MAAO,CACL,QAAS,CAAC,IACR,EAAW,SAAU,EAAG,CACtB,IAAM,EAAM,MAAO,EAAW,CAAE,IAAK,IAAM,GAAmB,CAAG,EAAG,MAAO,EAAW,CAAC,EACjF,EAAO,MAAO,EAAI,KAAK,CAAG,EAChC,OAAO,GAAa,EAAM,CAAE,OAAQ,IAAM,EAAK,OAAQ,CAAC,IAAU,EAAK,QAAQ,CAAK,CAAE,CAAC,EACxF,CACL,EACD,CAAC,EAGW,EAAiB,EAAc,KAAK,GAAc,EAAO,CAAC",
+  "debugId": "CB985EF6F8B0953764756E2164756E21",
+  "names": []
+}

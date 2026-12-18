@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/lib/command-name.ts"],
+  "sourcesContent": [
+    "let current = \"\";\nlet entry: string | undefined;\n\n/** Remember the running subcommand, for messages that name it. */\nexport function setCommandName(name: string): void {\n  entry ??= name;\n  current = name;\n}\n\nexport function commandName(): string {\n  return current;\n}\n\n/** The subcommand the process was started with, also after another one took over (followup runs task). */\nexport function entryCommandName(): string {\n  return entry ?? current;\n}\n"
+  ],
+  "mappings": "AAAA,IAAI,EAAU,GACV,EAGG,SAAS,EAAc,CAAC,EAAoB,CACjD,IAAU,EACV,EAAU,EAGL,SAAS,EAAW,EAAW,CACpC,OAAO,EAIF,SAAS,EAAgB,EAAW,CACzC,OAAO,GAAS",
+  "debugId": "01F4DBF974209E6064756E2164756E21",
+  "names": []
+}

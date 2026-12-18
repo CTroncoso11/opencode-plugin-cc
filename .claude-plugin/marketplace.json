@@ -1,0 +1,25 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "ctroncoso-opencode-plugin-cc",
+  "version": "3.0.0",
+  "description": "OpenCode plugin for Claude Code (needs an OpenCode 2.x server): delegate tasks and run code reviews with OpenCode.",
+  "owner": {
+    "name": "Cristian Troncoso",
+    "url": "https://github.com/CTroncoso11"
+  },
+  "plugins": [
+    {
+      "name": "opencode",
+      "description": "Use OpenCode from Claude Code to review code or delegate tasks. Plugin 3.x; needs an OpenCode 2.x server.",
+      "author": {
+        "name": "Cristian Troncoso",
+        "url": "https://github.com/CTroncoso11"
+      },
+      "homepage": "https://github.com/CTroncoso11/opencode-plugin-cc",
+      "repository": "https://github.com/CTroncoso11/opencode-plugin-cc",
+      "license": "Apache-2.0",
+      "source": "./plugins/opencode",
+      "category": "development"
+    }
+  ]
+}

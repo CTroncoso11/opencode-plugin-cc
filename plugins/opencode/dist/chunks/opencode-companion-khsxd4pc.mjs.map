@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/lib/attempts.ts"],
+  "sourcesContent": [
+    "// The --escalate chain of a task job: the job, then each retry that replaced\n// it. Cancel, wait, result and the parallel flows read a chain through these helpers.\n\nimport { findJob, isActiveJob, type StoredJob } from \"./job-control.ts\";\nimport { escalationAttempts, escalationPending, latestAttempt } from \"./model-routing.ts\";\n\n/** The last attempt of the --escalate chain that starts at `job` (the job itself without one). */\nexport function lastAttempt(workspace: string, job: StoredJob): StoredJob {\n  return latestAttempt(workspace, job);\n}\n\n/** A job, or the last attempt of its --escalate chain. */\nexport function childAttempt(workspace: string, jobId: string): StoredJob | null {\n  const job = findJob(workspace, jobId);\n  return job ? lastAttempt(workspace, job) : null;\n}\n\n/** The IDs of the chain that starts at `job`, `job` first. */\nexport function attemptIds(workspace: string, job: StoredJob): string[] {\n  return escalationAttempts(workspace, job).map((attempt) => attempt.id);\n}\n\n/** Whether a job runs, or failed and its worker is about to start an --escalate retry. */\nexport function stillRuns(job: StoredJob | null | undefined): boolean {\n  return isActiveJob(job) || (job !== null && job !== undefined && escalationPending(job));\n}\n"
+  ],
+  "mappings": "2GAOO,SAAS,EAAW,CAAC,EAAmB,EAA2B,CACxE,OAAO,GAAc,EAAW,CAAG,EAI9B,SAAS,EAAY,CAAC,EAAmB,EAAiC,CAC/E,IAAM,EAAM,EAAQ,EAAW,CAAK,EACpC,OAAO,EAAM,GAAY,EAAW,CAAG,EAAI,KAItC,SAAS,EAAU,CAAC,EAAmB,EAA0B,CACtE,OAAO,GAAmB,EAAW,CAAG,EAAE,IAAI,CAAC,IAAY,EAAQ,EAAE,EAIhE,SAAS,EAAS,CAAC,EAA4C,CACpE,OAAO,EAAY,CAAG,GAAM,IAAQ,MAAQ,IAAQ,QAAa,GAAkB,CAAG",
+  "debugId": "7F30B6F90F1E6D4A64756E2164756E21",
+  "names": []
+}

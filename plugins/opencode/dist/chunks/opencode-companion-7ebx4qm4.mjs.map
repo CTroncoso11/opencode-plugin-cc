@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/core/domain/inbox.ts"],
+  "sourcesContent": [
+    "import { Schema } from \"effect\";\n\nexport { WAITING_STATUS } from \"../../lib/inbox.ts\";\n\nexport const InboxOption = Schema.Struct({ value: Schema.String, label: Schema.String, description: Schema.NullOr(Schema.String) });\n\nexport const InboxField = Schema.Struct({\n  key: Schema.String,\n  type: Schema.String,\n  title: Schema.NullOr(Schema.String),\n  description: Schema.NullOr(Schema.String),\n  required: Schema.Boolean,\n  options: Schema.Array(InboxOption),\n  custom: Schema.Boolean,\n  url: Schema.optional(Schema.String),\n});\nexport type InboxField = typeof InboxField.Type;\n\n/** A question or form OpenCode waits on. */\nexport const FormItem = Schema.Struct({\n  id: Schema.String,\n  kind: Schema.Literals([\"question\", \"form\"]),\n  title: Schema.String,\n  fields: Schema.Array(InboxField),\n});\nexport type FormItem = typeof FormItem.Type;\n\n/** A permission request OpenCode waits on. */\nexport const PermissionItem = Schema.Struct({\n  id: Schema.String,\n  kind: Schema.Literal(\"permission\"),\n  action: Schema.String,\n  resources: Schema.Array(Schema.String),\n  save: Schema.Array(Schema.String),\n  message: Schema.NullOr(Schema.String),\n});\nexport type PermissionItem = typeof PermissionItem.Type;\n\n/** One entry of `job.inbox`, answered with the `answer` subcommand. */\nexport const InboxItem = Schema.Union([FormItem, PermissionItem]);\nexport type InboxItem = typeof InboxItem.Type;\n"
+  ],
+  "mappings": "qEAIO,IAAM,EAAc,EAAc,CAAE,MAAO,EAAe,MAAO,EAAe,YAAa,EAAc,CAAa,CAAE,CAAC,EAErH,EAAa,EAAc,CACtC,IAAK,EACL,KAAM,EACN,MAAO,EAAc,CAAa,EAClC,YAAa,EAAc,CAAa,EACxC,SAAU,GACV,QAAS,EAAa,CAAW,EACjC,OAAQ,GACR,IAAK,EAAgB,CAAa,CACpC,CAAC,EAIY,EAAW,EAAc,CACpC,GAAI,EACJ,KAAM,GAAgB,CAAC,WAAY,MAAM,CAAC,EAC1C,MAAO,EACP,OAAQ,EAAa,CAAU,CACjC,CAAC,EAIY,EAAiB,EAAc,CAC1C,GAAI,EACJ,KAAM,GAAe,YAAY,EACjC,OAAQ,EACR,UAAW,EAAa,CAAa,EACrC,KAAM,EAAa,CAAa,EAChC,QAAS,EAAc,CAAa,CACtC,CAAC,EAIY,GAAY,GAAa,CAAC,EAAU,CAAc,CAAC",
+  "debugId": "E025FF8E24F992C864756E2164756E21",
+  "names": []
+}

@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/lib/job-hooks/claude-efficiency.ts"],
+  "sourcesContent": [
+    "// Report mode flags for every command that prints a job report. The run\n// subcommand shares the task options.\n\nimport { extendOptions } from \"../args.ts\";\nimport { usageError } from \"../errors.ts\";\n\nconst REPORT_COMMANDS = [\"task\", \"review\", \"result\", \"wait-and-result\"] as const;\n\nfor (const command of REPORT_COMMANDS) {\n  extendOptions(command, {\n    booleanOptions: [\"summary\", \"full\"],\n    validate: (options) => {\n      if (options[\"summary\"] && options[\"full\"]) throw usageError(\"Use only one of --summary and --full.\");\n    },\n  });\n}\n"
+  ],
+  "mappings": "mGAMA,IAAM,EAAkB,CAAC,OAAQ,SAAU,SAAU,iBAAiB,EAEtE,QAAW,KAAW,EACpB,GAAc,EAAS,CACrB,eAAgB,CAAC,UAAW,MAAM,EAClC,SAAU,CAAC,IAAY,CACrB,GAAI,EAAQ,SAAc,EAAQ,KAAS,MAAM,EAAW,uCAAuC,EAEvG,CAAC",
+  "debugId": "DEBBD15B2EE11CCA64756E2164756E21",
+  "names": []
+}

@@ -1,0 +1,5 @@
+import{ye,xt}from"./opencode-companion-4e21yttn.mjs";import{C}from"./opencode-companion-v4fsgn7j.mjs";import{q}from"./opencode-companion-zsweg47y.mjs";import{Xu}from"./opencode-companion-nppe6890.mjs";import{b,z,e,A}from"./opencode-companion-ddfac5p2.mjs";var s=(n,{model:i,source:o,profile:r})=>({command:n,model:i??null,source:o,profile:r}),Jo=(n)=>e(function*(){let i=yield*ye;return yield*z(Xu,(o)=>i.model(void 0,{workspace:n,command:o}).pipe(A((r)=>s(o,r))))});function Bo(n,i){let o=["### Model routing",""];for(let t of i){let l=t.profile?`profile ${t.profile}, `:"";o.push(`- ${t.command}: ${t.model??"(agent default)"} [${l}${t.source}]`)}let r=Object.entries(n.profiles);if(o.push("","Profiles:"),r.length===0)o.push("- (none) Add one with: config --set profiles.<name>=<provider/model>");for(let[t,l]of r)o.push(`- ${t} = ${l}`);return o.push("",`Escalate list: ${n.escalate.length>0?n.escalate.join(" -> "):"(none)"}`),o}var Zi=b(q,xt,C);
+export{Jo,Bo,Zi};
+
+//# debugId=0619BF5BAE26111464756E2164756E21
+//# sourceMappingURL=opencode-companion-7wx14vsn.mjs.map

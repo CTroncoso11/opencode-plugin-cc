@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/core/services/CompanionConfig.ts"],
+  "sourcesContent": [
+    "import { Context, Duration, Layer } from \"effect\";\nimport { getClaudeSessionId } from \"../../lib/claude-session.ts\";\n\nconst envMs = (name: string, fallback: number): Duration.Duration => Duration.millis(Number(process.env[name]) || fallback);\n\n/** Settings read once from the environment when the process starts. */\nexport class CompanionConfig extends Context.Service<CompanionConfig, {\n  /** The Claude Code session the companion runs for, when known. */\n  readonly claudeSessionId: string | undefined;\n  /** How long setup waits before it lists the providers again (OPENCODE_SETUP_RETRY_MS). */\n  readonly setupRetry: Duration.Duration;\n  /** CLAUDE_PLUGIN_DATA as Claude Code set it; the companion derives its own data folder. */\n  readonly pluginDataEnv: string | undefined;\n  readonly platform: NodeJS.Platform;\n}>()(\"opencode/CompanionConfig\") {}\n\nexport const CompanionConfigLive = Layer.sync(CompanionConfig, () => ({\n  claudeSessionId: getClaudeSessionId(),\n  setupRetry: envMs(\"OPENCODE_SETUP_RETRY_MS\", 1_500),\n  pluginDataEnv: process.env[\"CLAUDE_PLUGIN_DATA\"],\n  platform: process.platform,\n}));\n"
+  ],
+  "mappings": "yGAGA,IAAM,EAAQ,CAAC,EAAc,IAAwC,GAAgB,OAAO,QAAQ,IAAI,EAAK,GAAK,CAAQ,EAGnH,MAAM,WAAwB,EAQlC,EAAE,0BAA0B,CAAE,CAAC,CAE3B,IAAM,GAAsB,GAAW,GAAiB,KAAO,CACpE,gBAAiB,GAAmB,EACpC,WAAY,EAAM,0BAA2B,IAAK,EAClD,cAAe,QAAQ,IAAI,mBAC3B,SAAU,QAAQ,QACpB,EAAE",
+  "debugId": "3EA1E0216239FC1664756E2164756E21",
+  "names": []
+}

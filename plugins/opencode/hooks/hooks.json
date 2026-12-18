@@ -1,0 +1,55 @@
+{
+  "description": "Optional stop-time review gate and cross-review reminders for OpenCode Companion.",
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" session-lifecycle-hook.mjs SessionEnd",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*run.sh*)",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" cross-review-hook.mjs PostToolUse",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" cross-review-hook.mjs PostToolUse",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" stop-review-gate-hook.mjs",
+            "timeout": 900
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" cross-review-hook.mjs Stop",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

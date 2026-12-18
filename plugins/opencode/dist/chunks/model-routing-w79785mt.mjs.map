@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/lib/job-hooks/model-routing.ts"],
+  "sourcesContent": [
+    "import { extendOptions } from \"../args.ts\";\nimport { usageError } from \"../errors.ts\";\n\n// \"cheap,smart\" or \"cheap,vendor/model#high\": a list of profiles or models.\nconst MODEL_LIST = /^[\\w.-]+(\\/[^\\s,]+)?(,[\\w.-]+(\\/[^\\s,]+)?)+$/;\n\nextendOptions(\"task\", {\n  optionalValueOptions: [\"escalate\"],\n  validate: (options, positional) => {\n    if (options[\"escalate\"] === \"\") throw usageError(\"--escalate= needs a list of profiles, for example --escalate=cheap,smart.\");\n    const first = positional[0] ?? \"\";\n    if (options[\"escalate\"] === true && MODEL_LIST.test(first)) {\n      throw usageError(`--escalate takes its list only as --escalate=${first} (with \"=\"). Without \"=\", \"${first}\" would start the task text. To start the task text with it, use --prompt-file.`);\n    }\n  },\n});\n"
+  ],
+  "mappings": "mGAIA,IAAM,EAAa,+CAEnB,GAAc,OAAQ,CACpB,qBAAsB,CAAC,UAAU,EACjC,SAAU,CAAC,EAAS,IAAe,CACjC,GAAI,EAAQ,WAAgB,GAAI,MAAM,EAAW,2EAA2E,EAC5H,IAAM,EAAQ,EAAW,IAAM,GAC/B,GAAI,EAAQ,WAAgB,IAAQ,EAAW,KAAK,CAAK,EACvD,MAAM,EAAW,gDAAgD,+BAAmC,kFAAsF,EAGhM,CAAC",
+  "debugId": "120E7A48B2DC022E64756E2164756E21",
+  "names": []
+}

@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": ["../src/lib/job-wait.ts"],
+  "sourcesContent": [
+    "// Wait for jobs that other processes run: shared by run, task --wait,\n// wait-and-result and the parent jobs of fanout, best-of and queue. The\n// waiting runs in the Effect core (src/core/job-wait.ts), which loads on the\n// first wait, so the modules that import this one stay light.\n\nimport { usageError } from \"./errors.ts\";\nimport type { WaitWindow } from \"../core/job-wait.ts\";\nimport { runSignal } from \"./run-signal.ts\";\n\nexport type { WaitWindow };\n\nexport const MAX_WAIT_LIMIT = 600;\n// run also starts the server and the worker inside the Bash 600 s limit.\nexport const RUN_MAX_WAIT_LIMIT = 590;\nexport const BLOCKING_WAIT_SECONDS = 570;\nexport const HEAL_INTERVAL_MS = 30_000;\nexport const WAIT_POLL_MS = 250;\n\n/** The --max-wait seconds: `fallback` when the option is not given, at most `limit`. */\nexport function parseMaxWait(value: string | boolean | undefined, fallback: number, limit = MAX_WAIT_LIMIT): number {\n  const seconds = Number(value ?? fallback);\n  if (!Number.isInteger(seconds) || seconds < 1 || seconds > limit) {\n    throw usageError(`--max-wait must be a whole number of seconds between 1 and ${limit}.`);\n  }\n  return seconds;\n}\n\nconst core = () => import(\"../core/job-wait.ts\");\n\n/**\n * Wait until the job ends or the deadline passes, then print its report, or\n * one JSON line for a job still running. Resolves to the exit code.\n */\nexport async function awaitJobReport(workspace: string, jobId: string, window: WaitWindow): Promise<number> {\n  const wait = await core();\n  return wait.awaitJobReportPromise(workspace, jobId, window, runSignal());\n}\n"
+  ],
+  "mappings": "mGAWO,IAAM,EAAiB,IAEjB,GAAqB,IACrB,GAAwB,IACxB,GAAmB,MACnB,GAAe,IAGrB,SAAS,EAAY,CAAC,EAAqC,EAAkB,EAAQ,EAAwB,CAClH,IAAM,EAAU,OAAO,GAAS,CAAQ,EACxC,GAAI,CAAC,OAAO,UAAU,CAAO,GAAK,EAAU,GAAK,EAAU,EACzD,MAAM,EAAW,8DAA8D,IAAQ,EAEzF,OAAO,EAGT,IAAM,EAAO,IAAM,kCAMZ,eAAe,EAAc,CAAC,EAAmB,EAAe,EAAqC,CAE1G,OADa,MAAM,EAAK,GACZ,sBAAsB,EAAW,EAAO,EAAQ,GAAU,CAAC",
+  "debugId": "FD6EFD9AB2F8E10764756E2164756E21",
+  "names": []
+}

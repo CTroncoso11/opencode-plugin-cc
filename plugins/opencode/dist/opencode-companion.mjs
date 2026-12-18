@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+import{es}from"./chunks/opencode-companion-ctsze9vz.mjs";import{n,ee,s,Bt,d}from"./chunks/opencode-companion-35va5448.mjs";import t from"node:process";import p from"node:module";var m=["setup","review","task","task-worker","task-resume-candidate","status","result","wait-and-result","cancel","heal","doctor","config","answer","apply","approve","best-of","cost","discard","fanout","followup","models","prune","queue","run","statusline","sync-rules","undo"],a=(o)=>m.some((e)=>e===o);async function i(o,e){p.enableCompileCache?.();let{runCoreCommand:c}=await import("./chunks/main-n1kddh08.mjs");return c(o,e)}var[r,...C]=t.argv.slice(2);async function f(){if(!a(r))throw s(`Unknown subcommand "${r??""}". Available: ${m.join(", ")}.`);return es(r),i(r,C)}function u(o){t.exitCode=o,setTimeout(()=>t.exit(o),1000).unref()}f().then(u,(o)=>{console.error(`opencode-companion ${r??""}: ${Bt(d(o))}`);let e=o instanceof ee?o.exitCode:n.FAILED;u(e)});
+
+//# debugId=086D6A520CFFB2DC64756E2164756E21
+//# sourceMappingURL=opencode-companion.mjs.map
