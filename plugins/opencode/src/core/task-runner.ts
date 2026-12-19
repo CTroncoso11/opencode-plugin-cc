@@ -11,10 +11,7 @@ import { createJobContext, JobAbortError, listJobHooks, runAfterRunHooks, runJob
 import { watchdogStopKind } from "../lib/jobs.ts";
 import { extractResponseText, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import { jobDataPath } from "../lib/state.ts";
-import {
-  announceFinished, cancelledBeforeFinish, completeJobIn, failTrackedJob, jobCancelled, recordOutcome, startTrackedJob, summaryOf,
-  type JobLog, type RunOutcome, type TrackedResult,
-} from "../lib/tracked-jobs.ts";
+import type { JobLog, RunOutcome, TrackedResult } from "../lib/tracked-jobs.ts";
 import { planBudget, withBudgetWatch, type BudgetWatchInput } from "./budget-watch.ts";
 import { JobRequest } from "./domain/job.ts";
 import {
@@ -27,9 +24,11 @@ import { Git, GitLive } from "./services/Git.ts";
 import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { withStepEvents } from "./step-events.ts";
-import { nowIso } from "./time.ts";
+import { recordOutcome, trackedJob } from "./tracked-jobs.ts";
 
 const INTERRUPTED = "The task run was interrupted.";
+
+export { trackedJob };
 
 
 /** The failure of a run a hook aborted; a watchdog's stop reason picks the tag. */
@@ -55,41 +54,6 @@ const classify = (failure: CompanionFailure): CompanionFailure => {
   return failure;
 };
 
-/**
- * Run a job with its lifecycle: running, then completed with the body's
- * result, or failed with its error (a cancel wins over both). Finished
- * listeners see every ending, interruption included; so does the audit line,
- * except for a cancelled job, which the cancel audits.
- */
-export const trackedJob = <A extends TrackedResult, R>(
-  workspace: string,
-  jobId: string,
-  body: (log: JobLog) => Effect.Effect<A, CompanionFailure, R>,
-): Effect.Effect<A, CompanionFailure, R | StateStore | AuditLog> =>
-  Effect.gen(function* () {
-    const store = yield* StateStore;
-    const audit = yield* AuditLog;
-    const log = yield* attempt(() => startTrackedJob(workspace, jobId));
-    const finish = (cause: Cause.Cause<CompanionFailure>) =>
-      Effect.tryPromise(async () => {
-        failTrackedJob(workspace, jobId, legacyErrorOf(cause, INTERRUPTED), log);
-        await announceFinished(workspace, jobId);
-      }).pipe(Effect.ignore);
-    const run = Effect.gen(function* () {
-      yield* attempt(() => log.report("starting", `Job ${jobId} started`));
-      const result = yield* body(log);
-      yield* writeJsonAtomic(jobDataPath(workspace, jobId), result);
-      const now = yield* nowIso;
-      const completed = yield* store.modify(workspace, (state) => [completeJobIn(state, jobId, summaryOf(result), now), state] as const);
-      if (!completed) return yield* Effect.fail(commandFailed(cancelledBeforeFinish(jobId)));
-      yield* attempt(() => log.log(`[completed] Job ${jobId} completed`));
-      yield* Effect.promise(() => announceFinished(workspace, jobId));
-      return result;
-    });
-    const record = Effect.suspend(() => (jobCancelled(workspace, jobId) ? Effect.void : audit.recordJob(workspace, jobId)));
-    return yield* run.pipe(Effect.onError(finish), Effect.ensuring(record));
-  });
-
 /** What a task asks for; `worktreeBefore` (an escalation retry) counts changed files from an earlier snapshot. */
 export type TaskRequest = JobRequest;
 
@@ -113,10 +77,10 @@ interface Started {
 
 /** Record what a failed run used and changed, and let the onAfterRun hooks see the failure. Never fails. */
 const recordFailure = (workspace: string, jobId: string, { ctx, outcome }: Started, failure: CompanionFailure) =>
-  Effect.promise(async () => {
-    await recordOutcome(workspace, jobId, outcome(null)).catch(() => undefined);
-    await runAfterRunHooks(ctx, { ok: false, error: legacyErrorOfFailure(failure) }).catch(() => undefined);
-  });
+  recordOutcome(workspace, jobId, outcome(null)).pipe(
+    Effect.ignore,
+    Effect.andThen(Effect.promise(() => runAfterRunHooks(ctx, { ok: false, error: legacyErrorOfFailure(failure) }).catch(() => undefined))),
+  );
 
 const sessionOf = (client: CompanionClient, jobId: string, request: TaskRequest, log: JobLog) =>
   Effect.gen(function* () {
@@ -214,7 +178,7 @@ const taskBody = (workspace: string, jobId: string, request: TaskRequest, log: J
       Effect.tapError((failure) => recordFailure(workspace, jobId, started, failure)),
     );
     yield* attempt(() => log.report("finalizing", "Collecting results..."));
-    yield* attemptPromise(() => recordOutcome(workspace, jobId, started.outcome(response))).pipe(
+    yield* recordOutcome(workspace, jobId, started.outcome(response)).pipe(
       Effect.tapError((failure) => recordFailure(workspace, jobId, started, failure)),
     );
     const result: RunResult = { ok: true, text: extractResponseText("content" in response ? response : null), response };
@@ -232,15 +196,18 @@ export const runTask = (workspace: string, jobId: string, request: TaskRequest) 
 
 export const layer = Layer.mergeAll(AuditLogLive, GitLive, OpenCodeLive, StateStoreWithLock);
 
+/** runTask for a request that may not decode: it then fails the run. */
+export const runTaskFrom = (workspace: string, jobId: string, request: unknown) =>
+  isTaskRequest(request)
+    ? runTask(workspace, jobId, request)
+    : Effect.fail(commandFailed(new Error(`Task ${jobId} has no valid request.`)));
+
 /**
  * runTask for promise-based callers: resolves to the job's result, or rejects
  * with the error the run ended with. `signal` interrupts the run.
  */
 export function runTaskPromise(workspace: string, jobId: string, request: unknown, signal?: AbortSignal): Promise<TrackedResult> {
-  const program = isTaskRequest(request)
-    ? runTask(workspace, jobId, request)
-    : Effect.fail(commandFailed(new Error(`Task ${jobId} has no valid request.`)));
-  return Effect.runPromiseExit(program.pipe(Effect.provide(layer)), { signal }).then((exit) => {
+  return Effect.runPromiseExit(runTaskFrom(workspace, jobId, request).pipe(Effect.provide(layer)), { signal }).then((exit) => {
     if (exit._tag === "Success") return exit.value;
     throw legacyErrorOf(exit.cause, INTERRUPTED);
   });

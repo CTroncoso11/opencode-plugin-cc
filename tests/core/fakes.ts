@@ -185,13 +185,18 @@ export function makeWorld(world: World = {}): { readonly layer: Layer.Layer<Test
   const providers = (attempt: number) =>
     typeof world.providers === "function" ? world.providers(attempt) : world.providers ?? Effect.succeed([]);
 
+  /** A job is audited once, as the real log does with auditedAt. */
+  const auditOnce = (jobId: string): boolean => {
+    if (recorder.audited.includes(jobId)) return false;
+    recorder.audited.push(jobId);
+    return true;
+  };
+
   const layer = Layer.mergeAll(
     Layer.succeed(LocalServers, { detect: () => Effect.succeed([]) }),
     Layer.succeed(AuditLog, {
-      recordJob: (_workspace, jobId) => Effect.sync(() => {
-        recorder.audited.push(jobId);
-        return true;
-      }),
+      recordJob: (_workspace, jobId) => Effect.sync(() => auditOnce(jobId)),
+      recordJobIn: (_workspace, _state, jobId) => auditOnce(jobId),
       append: (workspace, record) => Effect.sync(() => {
         recorder.appended.push({ workspace, record });
         return true;

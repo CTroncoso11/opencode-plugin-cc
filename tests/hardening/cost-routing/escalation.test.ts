@@ -60,7 +60,7 @@ describe("routeModel", () => {
 });
 
 describe("escalateJob", () => {
-  it("creates no retry when the job is cancelled while the next model is chosen", (t) => {
+  it("creates no retry when the job is cancelled while the next model is chosen", async (t) => {
     dataDir(t);
     profiles(t);
     const workspace = tmpWorkspace(t);
@@ -73,33 +73,33 @@ describe("escalateJob", () => {
       },
     });
     t.after(() => unregisterEscalationGate("cancel-meanwhile"));
-    assert.equal(escalateJob(workspace, id, REQUEST, []), null);
+    assert.equal(await escalateJob(workspace, id, REQUEST, []), null);
     assert.deepEqual(storedJobs(workspace).map((job) => [job.id, job["status"]]), [[id, "cancelled"]]);
     assert.equal(escalationOf(workspace, id), undefined);
   });
 
-  it("records nothing and returns null for a job that is gone, but notes the model as tried", (t) => {
+  it("records nothing and returns null for a job that is gone, but notes the model as tried", async (t) => {
     dataDir(t);
     profiles(t);
     const tried: Array<string | null> = [];
-    assert.equal(escalateJob(tmpWorkspace(t), "task-missing", REQUEST, tried), null);
+    assert.equal(await escalateJob(tmpWorkspace(t), "task-missing", REQUEST, tried), null);
     assert.deepEqual(tried, ["vendor/cheap"]);
   });
 
-  it("notes a null model when neither the job nor the request has one", (t) => {
+  it("notes a null model when neither the job nor the request has one", async (t) => {
     dataDir(t);
     const tried: Array<string | null> = [];
-    escalateJob(tmpWorkspace(t), "task-missing", { taskText: "x" }, tried);
+    await escalateJob(tmpWorkspace(t), "task-missing", { taskText: "x" }, tried);
     assert.deepEqual(tried, [null]);
   });
 
-  it("creates the retry job for the next profile", (t) => {
+  it("creates the retry job for the next profile", async (t) => {
     dataDir(t);
     profiles(t);
     const workspace = tmpWorkspace(t);
     const id = failedJob(workspace, { title: "Fix it", files: ["a.ts"] });
     const tried: Array<string | null> = [];
-    const next = escalateJob(workspace, id, REQUEST, tried, { error: new Error("model overloaded"), spent: { costUSD: 0.1, steps: 2 } });
+    const next = await escalateJob(workspace, id, REQUEST, tried, { error: new Error("model overloaded"), spent: { costUSD: 0.1, steps: 2 } });
     assert.ok(next);
     assert.deepEqual(tried, ["vendor/cheap"]);
     assert.equal(field(next.request, "model"), "vendor/smart#high");
@@ -122,96 +122,96 @@ describe("escalateJob", () => {
     assert.deepEqual(escalationOf(workspace, id), { to: next.jobId, profile: "smart", model: "vendor/smart#high" });
   });
 
-  it("keeps the root of a chain and does not repeat a tried model", (t) => {
+  it("keeps the root of a chain and does not repeat a tried model", async (t) => {
     dataDir(t);
     profiles(t);
     const workspace = tmpWorkspace(t);
     const id = failedJob(workspace, { model: "vendor/smart#high", routing: { profile: "smart", source: "escalation", from: "task-root", root: "task-root" } });
     const request: JsonRecord = { ...REQUEST, model: "vendor/smart#high", profile: "smart" };
-    const next = escalateJob(workspace, id, request, ["vendor/cheap"]);
+    const next = await escalateJob(workspace, id, request, ["vendor/cheap"]);
     assert.ok(next);
     assert.equal(field(next.request, "profile"), "best");
     assert.equal(field(findJob(workspace, next.jobId), "routing", "root"), "task-root");
   });
 
-  it("starts the next attempt's usage window at the first attempt of a resumed session", (t) => {
+  it("starts the next attempt's usage window at the first attempt of a resumed session", async (t) => {
     dataDir(t);
     profiles(t);
     const workspace = tmpWorkspace(t);
     const createdAt = "2026-05-01T10:00:00.000Z";
     const id = failedJob(workspace, { createdAt });
-    const resumed = escalateJob(workspace, id, { ...REQUEST, resumeSessionId: "ses_old" }, []);
+    const resumed = await escalateJob(workspace, id, { ...REQUEST, resumeSessionId: "ses_old" }, []);
     assert.equal(field(resumed?.request, "chainSinceMs"), Date.parse(createdAt));
 
     const second = failedJob(workspace, { createdAt });
-    const kept = escalateJob(workspace, second, { ...REQUEST, resumeSessionId: "ses_old", chainSinceMs: 77 }, []);
+    const kept = await escalateJob(workspace, second, { ...REQUEST, resumeSessionId: "ses_old", chainSinceMs: 77 }, []);
     assert.equal(field(kept?.request, "chainSinceMs"), 77);
 
     const third = failedJob(workspace, { createdAt: "not a date" });
-    const unknown = escalateJob(workspace, third, { ...REQUEST, resumeSessionId: "ses_old" }, []);
+    const unknown = await escalateJob(workspace, third, { ...REQUEST, resumeSessionId: "ses_old" }, []);
     assert.equal(field(unknown?.request, "chainSinceMs"), 0);
   });
 
-  it("records why a retry is not allowed", (t) => {
+  it("records why a retry is not allowed", async (t) => {
     dataDir(t);
     profiles(t);
     const workspace = tmpWorkspace(t);
     const cancelled = failedJob(workspace, { status: "cancelled" });
-    assert.equal(escalateJob(workspace, cancelled, REQUEST, []), null);
+    assert.equal(await escalateJob(workspace, cancelled, REQUEST, []), null);
     assert.deepEqual(escalationOf(workspace, cancelled), { to: null, reason: "the job was cancelled" });
 
     const unstarted = failedJob(workspace, { opencodeSessionId: null });
-    escalateJob(workspace, unstarted, REQUEST, []);
+    await escalateJob(workspace, unstarted, REQUEST, []);
     assert.equal(field(escalationOf(workspace, unstarted), "reason"), "the run never reached OpenCode");
 
     const stopped = failedJob(workspace, { stopReason: "budget: too much" });
-    escalateJob(workspace, stopped, REQUEST, []);
+    await escalateJob(workspace, stopped, REQUEST, []);
     assert.equal(field(escalationOf(workspace, stopped), "reason"), "the job was stopped: budget: too much");
 
     const permission = failedJob(workspace);
-    escalateJob(workspace, permission, REQUEST, [], { error: new Error("OpenCode needs permission for edit: /x. Add a rule.") });
+    await escalateJob(workspace, permission, REQUEST, [], { error: new Error("OpenCode needs permission for edit: /x. Add a rule.") });
     assert.match(String(field(escalationOf(workspace, permission), "reason")), /needs a permission/);
   });
 
-  it("records the reason when there is no list, an unknown profile or nothing left", (t) => {
+  it("records the reason when there is no list, an unknown profile or nothing left", async (t) => {
     dataDir(t);
     useEnv(t, { [MODEL_ENV]: undefined });
     const workspace = tmpWorkspace(t);
     const id = failedJob(workspace);
-    escalateJob(workspace, id, REQUEST, []);
+    await escalateJob(workspace, id, REQUEST, []);
     assert.match(String(field(escalationOf(workspace, id), "reason")), /--escalate needs profiles to try/);
 
     profiles(t);
     const named = failedJob(workspace);
-    escalateJob(workspace, named, { ...REQUEST, flags: { escalate: "ghost" } }, []);
+    await escalateJob(workspace, named, { ...REQUEST, flags: { escalate: "ghost" } }, []);
     assert.match(String(field(escalationOf(workspace, named), "reason")), /"ghost", which is not a profile/);
 
     const last = failedJob(workspace, { model: "vendor/best" });
-    escalateJob(workspace, last, { ...REQUEST, model: "vendor/best", profile: "best" }, []);
+    await escalateJob(workspace, last, { ...REQUEST, model: "vendor/best", profile: "best" }, []);
     assert.equal(field(escalationOf(workspace, last), "reason"), "no untried profile after best in the escalate list (cheap, smart, best)");
   });
 
-  it("stops when the attempts used up the cost or step limit", (t) => {
+  it("stops when the attempts used up the cost or step limit", async (t) => {
     dataDir(t);
     profiles(t);
     const workspace = tmpWorkspace(t);
     const id = failedJob(workspace);
     const request: JsonRecord = { ...REQUEST, flags: { escalate: true, "max-cost": "1" } };
-    assert.equal(escalateJob(workspace, id, request, [], { spent: { costUSD: 1, steps: 3 } }), null);
+    assert.equal(await escalateJob(workspace, id, request, [], { spent: { costUSD: 1, steps: 3 } }), null);
     assert.match(String(field(escalationOf(workspace, id), "reason")), /the attempts used the whole --max-cost \(1 of 1 USD\)/);
 
     const withDefault = failedJob(workspace);
     setConfigValue(GLOBAL_SCOPE, "limits.maxSteps", 5);
-    escalateJob(workspace, withDefault, REQUEST, [], { spent: { costUSD: 0, steps: 5 } });
+    await escalateJob(workspace, withDefault, REQUEST, [], { spent: { costUSD: 0, steps: 5 } });
     assert.match(String(field(escalationOf(workspace, withDefault), "reason")), /the whole --max-steps \(5 of 5 steps\)/);
   });
 
-  it("passes on what is left of the limits", (t) => {
+  it("passes on what is left of the limits", async (t) => {
     dataDir(t);
     profiles(t);
     const workspace = tmpWorkspace(t);
     const id = failedJob(workspace);
-    const next = escalateJob(workspace, id, { ...REQUEST, flags: { escalate: true, "max-cost": "1", "max-steps": "10" } }, [], { spent: { costUSD: 0.25, steps: 4 } });
+    const next = await escalateJob(workspace, id, { ...REQUEST, flags: { escalate: true, "max-cost": "1", "max-steps": "10" } }, [], { spent: { costUSD: 0.25, steps: 4 } });
     assert.deepEqual(field(next?.request, "flags"), { escalate: true, "max-cost": "0.75", "max-steps": "6", model: "smart" });
   });
 });

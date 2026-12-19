@@ -1,18 +1,14 @@
 // Start a recorded task job: in the foreground with its report, or in a
 // detached worker, optionally waiting for it. Shared by the subcommands that
-// start task jobs.
+// start task jobs. The programs (src/core/task-launch.ts) load on first use;
+// what stays here is the blocking-wait window.
 
-import fs from "node:fs";
-import path from "node:path";
-import { awaitJobReport, BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "./job-wait.ts";
-import { runRoutedTask } from "./model-routing.ts";
-import { commandName, printJobReport } from "./cli.ts";
-import { asExitCode, CompanionError, EXIT, messageOf, usageError, type ExitCode } from "./errors.ts";
-import { isRecord, stringField, type JsonRecord } from "./json.ts";
+import { BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "./job-wait.ts";
+import { commandName } from "./cli.ts";
+import { usageError, type ExitCode } from "./errors.ts";
 import { progressEnabled } from "./progress-text.ts";
-import { entryArgs } from "./plugin-paths.ts";
-import { spawnOrphan } from "./process.ts";
-import { jobLogPath, upsertJob } from "./state.ts";
+
+const core = () => import("../core/task-launch.ts");
 
 /**
  * Run `<subcommand> --job-id <jobId> --cwd <workspace>` in a detached process
@@ -20,30 +16,14 @@ import { jobLogPath, upsertJob } from "./state.ts";
  * running when a blocking call is killed. The job is queued before the process
  * starts and gets its pid right after, so cancel can stop it. Resolves to the pid.
  */
-export async function spawnJobProcess(workspace: string, jobId: string, subcommand: string): Promise<number> {
-  const logFile = jobLogPath(workspace, jobId);
-  fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  upsertJob(workspace, { id: jobId, status: "queued", phase: "queued", logFile });
-  let pid: number;
-  try {
-    const args = entryArgs("opencode-companion.mjs", [subcommand, "--job-id", jobId, "--cwd", workspace]);
-    pid = await spawnOrphan(process.execPath, args, { cwd: workspace, logFile });
-  } catch (err) {
-    const errorMessage = `Worker did not start: ${messageOf(err)}`;
-    upsertJob(workspace, { id: jobId, status: "failed", phase: "failed", completedAt: new Date().toISOString(), errorMessage });
-    throw new CompanionError(errorMessage, EXIT.FAILED);
-  }
-  upsertJob(workspace, { id: jobId, pid });
-  return pid;
-}
+export const spawnJobProcess = async (workspace: string, jobId: string, subcommand: string): Promise<number> =>
+  (await core()).spawnJobProcessPromise(workspace, jobId, subcommand);
 
 /**
  * Start the background worker of a task job. The worker reads the prompt from
  * the job record, so the prompt never passes through a command line.
  */
-export function startTaskWorker(workspace: string, jobId: string): Promise<number> {
-  return spawnJobProcess(workspace, jobId, "task-worker");
-}
+export const startTaskWorker = (workspace: string, jobId: string): Promise<number> => spawnJobProcess(workspace, jobId, "task-worker");
 
 /** The window of a blocking wait, in epoch milliseconds. */
 export interface WaitWindow {
@@ -78,20 +58,5 @@ export interface LaunchOptions {
 }
 
 /** Start a task job recorded by createJobRecord with its request; resolves to the exit code. */
-export async function launchTask(workspace: string, job: { readonly id: string; readonly request?: unknown }, { background = false, wait = null }: LaunchOptions = {}): Promise<ExitCode> {
-  if (background || wait) {
-    await startTaskWorker(workspace, job.id);
-    if (wait) {
-      console.error(`OpenCode task started: ${job.id}`);
-      const code: unknown = await awaitJobReport(workspace, job.id, wait);
-      return asExitCode(code);
-    }
-    console.log(`OpenCode task started in background: ${job.id}`);
-    console.log(`Workspace: ${workspace}`);
-    return EXIT.OK;
-  }
-
-  const request: JsonRecord = isRecord(job.request) ? job.request : {};
-  const last: unknown = await runRoutedTask(workspace, job.id, request);
-  return printJobReport(workspace, stringField(last, "jobId") ?? job.id);
-}
+export const launchTask = async (workspace: string, job: { readonly id: string; readonly request?: unknown }, options: LaunchOptions = {}): Promise<ExitCode> =>
+  (await core()).launchTaskPromise(workspace, job, options);
