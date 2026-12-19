@@ -2,7 +2,7 @@
 // worker died; the waits repeat on a Schedule, so TestClock drives them, and
 // the fanout of runJobs is bounded by its concurrency.
 
-import { Clock, Console, Effect, Exit, FiberSet, Layer, Option, Schedule, Schema } from "effect";
+import { Clock, Console, Effect, FiberSet, Layer, Option, Schedule, Schema } from "effect";
 import { refreshInbox } from "../lib/inbox-state.ts";
 import { printJobReport } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
@@ -12,9 +12,10 @@ import { formatProgressLine, PROGRESS_INTERVAL_MS, progressDue } from "../lib/pr
 import type { WaitWindow } from "../lib/task-launch.ts";
 import { WAITING_STATUS } from "./domain/inbox.ts";
 import { JobProgress } from "./domain/progress.ts";
-import { legacyErrorOf, type CompanionFailure } from "./errors.ts";
+import type { CompanionFailure } from "./errors.ts";
 import { lastAttempt, stillRuns } from "../lib/attempts.ts";
 import { legacy, legacyPromise } from "./legacy.ts";
+import { toPromise } from "./promise.ts";
 import { JobHealer, JobHealerLive } from "./services/JobHealer.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
@@ -193,16 +194,9 @@ export const awaitJobReport = (workspace: string, jobId: string, window: WaitWin
 
 export const layer = Layer.mergeAll(JobHealerLive, ProcessLive, StateStoreWithLock);
 
-const signalOptions = (signal: AbortSignal | undefined) => (signal ? { signal } : undefined);
-
-const legacyResult = <A>(exit: Exit.Exit<A, CompanionFailure>): A => {
-  if (Exit.isSuccess(exit)) return exit.value;
-  throw legacyErrorOf(exit.cause);
-};
-
 /** Run a wait for promise-based callers: a failure rejects with the error they expect. */
 const runWait = <A>(program: Effect.Effect<A, CompanionFailure, JobWaitServices>, signal?: AbortSignal): Promise<A> =>
-  Effect.runPromiseExit(program.pipe(Effect.provide(layer)), signalOptions(signal)).then(legacyResult);
+  toPromise(program.pipe(Effect.provide(layer)), signal);
 
 export const awaitJobReportPromise = (workspace: string, jobId: string, window: WaitWindow, signal?: AbortSignal) =>
   runWait(awaitJobReport(workspace, jobId, window), signal);

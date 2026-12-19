@@ -1,21 +1,20 @@
 // --verify: run a shell command after a task and, with --verify-retries,
 // send its failure back to the same OpenCode session.
 
-import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { VerifyRun } from "../core/domain/verify.ts";
 import { usageError } from "./errors.ts";
-import { killProcessTree, mergeEnv, resolveExecutable } from "./process.ts";
+import { resolveExecutable } from "./process.ts";
 
 export type { VerifyRun };
 
 const IS_WINDOWS = process.platform === "win32";
 export const MAX_VERIFY_RETRIES = 10;
-const VERIFY_TIMEOUT_MS = Number(process.env["OPENCODE_VERIFY_TIMEOUT_MS"]) || 900_000;
-const OUTPUT_LIMIT = 8_000;
-const PIPE_DRAIN_MS = 1_000;
-const TERMINATING: ReadonlyArray<NodeJS.Signals> = ["SIGTERM", "SIGINT"];
+export const VERIFY_TIMEOUT_MS = Number(process.env["OPENCODE_VERIFY_TIMEOUT_MS"]) || 900_000;
+export const OUTPUT_LIMIT = 8_000;
+export const PIPE_DRAIN_MS = 1_000;
+export const TERMINATING: ReadonlyArray<NodeJS.Signals> = ["SIGTERM", "SIGINT"];
 
 export interface VerifyValidation {
   /** false when the command may come from elsewhere, as an approval inherits its plan's --verify. */
@@ -85,70 +84,16 @@ export function verifyDirectory({ workspace, directory, flags = {} }: VerifyLoca
 export interface VerifyCommandOptions {
   readonly cwd: string;
   readonly signal?: AbortSignal | undefined;
-  readonly timeoutMs?: number;
+  readonly timeoutMs?: number | undefined;
 }
 
-/** Run a verify command through a shell in `cwd`. */
-export function runVerifyCommand(cmd: string, { cwd, signal, timeoutMs = VERIFY_TIMEOUT_MS }: VerifyCommandOptions): Promise<VerifyRun> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted();
-    const spec = verifyShell(cmd);
-    let output = "";
-    let timedOut = false;
-    let child: ChildProcess;
-    try {
-      child = spawn(spec.command, spec.args, {
-        cwd, env: mergeEnv({ CI: process.env["CI"] ?? "1" }), shell: spec.shell,
-        stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: !IS_WINDOWS,
-      });
-    } catch (err) {
-      resolve({ passed: false, exitCode: null, timedOut: false, output: String(err) });
-      return;
-    }
-    const append = (chunk: Buffer | string) => {
-      output += String(chunk);
-      if (output.length > OUTPUT_LIMIT * 4) output = output.slice(-OUTPUT_LIMIT * 2);
-    };
-    child.stdout?.on("data", append);
-    child.stderr?.on("data", append);
-    const killChild = () => killProcessTree(child.pid, "SIGKILL");
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killChild();
-    }, timeoutMs);
-    signal?.addEventListener("abort", killChild, { once: true });
-    // The command runs in its own process group and would outlive a worker
-    // stopped by cancel (SIGTERM) or Ctrl+C. The process itself is left to
-    // the command runtime, which interrupts the run so its finalizers run.
-    for (const name of TERMINATING) process.once(name, killChild);
-    const done = (exitCode: number | null, error?: Error) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", killChild);
-      for (const name of TERMINATING) process.removeListener(name, killChild);
-      if (signal?.aborted) {
-        reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason)));
-        return;
-      }
-      if (error) append(`\n${error.message}`);
-      if (timedOut) append(`\nTimed out after ${Math.round(timeoutMs / 1000)}s.`);
-      resolve({ passed: exitCode === 0 && !timedOut, exitCode, timedOut, output: tailText(output) });
-    };
-    child.on("error", (err) => done(null, err));
-    let drain: NodeJS.Timeout | undefined;
-    // A background process the command started can keep the pipes open after
-    // the command exits; stop reading them so the run still ends.
-    child.once("exit", () => {
-      drain = setTimeout(() => {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }, PIPE_DRAIN_MS);
-    });
-    child.on("close", (code) => {
-      clearTimeout(drain);
-      done(code);
-    });
-  });
-}
+/**
+ * Run a verify command through a shell in `cwd`; the program is in
+ * src/core/verify.ts, which loads on the first run. An aborted `signal`
+ * kills the command and rejects with its reason.
+ */
+export const runVerifyCommand = async (cmd: string, options: VerifyCommandOptions): Promise<VerifyRun> =>
+  (await import("../core/verify.ts")).runVerifyCommandPromise(cmd, options);
 
 /** One line that says how a verify run failed. */
 export function describeVerifyFailure(cmd: string, run: VerifyRun): string {

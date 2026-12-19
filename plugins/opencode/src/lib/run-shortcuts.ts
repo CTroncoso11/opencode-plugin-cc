@@ -1,5 +1,5 @@
 // Run shortcuts: a pack may finish a task job without running it (a reused
-// result). runRoutedTask asks them before it starts a run. No Effect import:
+// result). runRoutedTask (src/core/model-routing.ts) asks them before it starts a run. No Effect import:
 // a shortcut loads its own code when it applies.
 
 import type { JsonRecord } from "./json.ts";
@@ -22,10 +22,5 @@ export function unregisterRunShortcut(id: string): boolean {
   return shortcuts.delete(id);
 }
 
-/** Whether a shortcut finished the job; the first that does wins. */
-export async function takeRunShortcut(workspace: string, jobId: string, request: Readonly<JsonRecord>): Promise<boolean> {
-  for (const shortcut of shortcuts.values()) {
-    if (await shortcut.run(workspace, jobId, request)) return true;
-  }
-  return false;
-}
+/** The registered shortcuts, in registration order. */
+export const listRunShortcuts = (): ReadonlyArray<RunShortcut> => [...shortcuts.values()];
