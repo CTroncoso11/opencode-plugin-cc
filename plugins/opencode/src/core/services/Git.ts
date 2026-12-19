@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Option } from "effect";
-import { diffSnapshots, getGitRoot, snapshotWorktree, worktreeChanges } from "../../lib/git.ts";
+import { diffSnapshots, getGitRoot, snapshotWorktree, worktreeChanges } from "../git.ts";
 import type { SnapshotDiff } from "../domain/worktree.ts";
+import { Process, ProcessLive } from "./Process.ts";
 
 export type { SnapshotDiff };
 
@@ -14,10 +15,16 @@ export class Git extends Context.Service<Git, {
   readonly changes: (directory: string, before: string) => Effect.Effect<Option.Option<SnapshotDiff>>;
 }>()("opencode/Git") {}
 
-export const GitLive = Layer.succeed(Git, {
-  root: (directory) => Effect.promise(() => getGitRoot(directory)).pipe(Effect.map(Option.fromNullishOr)),
-  snapshot: (directory) => Effect.promise(() => snapshotWorktree(directory)).pipe(Effect.map(Option.fromNullishOr)),
-  diff: (directory, before, after, paths) =>
-    Effect.promise(() => diffSnapshots(directory, before, after, paths)).pipe(Effect.map(Option.fromNullishOr)),
-  changes: (directory, before) => Effect.promise(() => worktreeChanges(directory, before)).pipe(Effect.map(Option.fromNullishOr)),
-});
+export const GitOnProcess = Layer.effect(Git, Effect.gen(function* () {
+  const proc = yield* Process;
+  const onProcess = <A>(program: Effect.Effect<A | null, never, Process>) =>
+    program.pipe(Effect.provideService(Process, proc), Effect.map(Option.fromNullishOr));
+  return {
+    root: (directory) => onProcess(getGitRoot(directory)),
+    snapshot: (directory) => onProcess(snapshotWorktree(directory)),
+    diff: (directory, before, after, paths) => onProcess(diffSnapshots(directory, before, after, paths)),
+    changes: (directory, before) => onProcess(worktreeChanges(directory, before)),
+  };
+}));
+
+export const GitLive = GitOnProcess.pipe(Layer.provide(ProcessLive));

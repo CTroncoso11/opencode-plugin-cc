@@ -1,5 +1,6 @@
 // Best-effort desktop notifications: a Windows toast through Windows
 // PowerShell, osascript on macOS, notify-send elsewhere.
+// Plain on purpose: it only starts a detached process and nothing waits for it, so there is nothing to interrupt or clean up.
 
 import { spawnDetached, type DetachedOptions } from "./process.ts";
 

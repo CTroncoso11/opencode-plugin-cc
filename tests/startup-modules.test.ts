@@ -24,6 +24,8 @@ const MAX_BUNDLE_BYTES = 400 * 1024;
 const HOOK_MODULES = [
   "lib/errors.ts", "lib/file-lock.ts", "lib/fs.ts", "lib/git.ts", "lib/inbox.ts", "lib/job-control.ts", "lib/jobs.ts", "lib/json.ts",
   "lib/plugin-paths.ts", "lib/process.ts", "lib/state.ts", "lib/win-processes.ts", "lib/workspace.ts",
+  // Loaded on the first git or process call of the facades in lib/process.ts, git.ts, git-state.ts and workspace.ts.
+  "core/errors.ts", "core/git.ts", "core/lib-facades.ts", "core/promise.ts", "core/services/Git.ts", "core/services/Process.ts", "core/services/Workspace.ts", "lib/run-signal.ts",
 ];
 
 const COMMAND_MODULES = [
@@ -65,7 +67,7 @@ const STARTUPS: Readonly<Record<string, Startup>> = {
     args: ["statusline", "--json"],
     modules: [
       ...COMMAND_MODULES, "core/commands/statusline.ts", "core/domain/audit.ts", "core/domain/config.ts", "core/domain/control.ts", "core/services/AuditLog.ts",
-      "core/services/Process.ts", "core/services/Settings.ts", "core/time.ts", "lib/audit.ts", "lib/config.ts", "lib/local-day.ts", "lib/team-config.ts",
+      "core/services/Process.ts", "core/services/Settings.ts", "core/time.ts", "lib/audit.ts", "lib/audit-log-chain.ts", "lib/config.ts", "lib/local-day.ts", "lib/team-config.ts",
     ],
   },
   "Stop hook": { entry: "stop-review-gate-hook.mjs", args: [], modules: [...HOOK_MODULES, "stop-review-gate-hook.ts", "lib/hook-input.ts"] },

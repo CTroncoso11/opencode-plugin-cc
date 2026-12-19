@@ -5,7 +5,7 @@ import fs from "node:fs";
 import type { PlanApproval } from "../core/domain/job.ts";
 import { isActiveJob, requestFlags } from "./jobs.ts";
 import { isRecord, type JsonRecord } from "./json.ts";
-import { READ_ONLY_ACTIONS, type CompanionClient } from "./opencode-server.ts";
+import type { CompanionClient } from "./opencode-server.ts";
 import { loadState, updateState, upsertJob } from "./state.ts";
 
 export type { PlanApproval };
@@ -152,14 +152,11 @@ export function supersedePlans(workspace: string, sessionId: string, byJobId: st
   });
 }
 
-type SessionAccess = Pick<CompanionClient, "getSession" | "setSessionPermissions">;
+export type SessionAccess = Pick<CompanionClient, "getSession" | "setSessionPermissions">;
 
 /**
  * Remove the read-only denies the plan run left on the session, so the build
- * run of an approval may edit. Other rules stay.
+ * run of an approval may edit. Other rules stay. The program is in src/core/plan-first.ts.
  */
-export async function liftPlanRestrictions(client: SessionAccess, sessionId: string): Promise<void> {
-  const rules = (await client.getSession(sessionId)).permissions ?? [];
-  const kept = rules.filter((rule) => !(rule.effect === "deny" && rule.resource === "*" && READ_ONLY_ACTIONS.includes(rule.action)));
-  if (kept.length !== rules.length) await client.setSessionPermissions(sessionId, kept);
-}
+export const liftPlanRestrictions = async (client: SessionAccess, sessionId: string): Promise<void> =>
+  (await import("../core/plan-first.ts")).liftPlanRestrictionsPromise(client, sessionId);

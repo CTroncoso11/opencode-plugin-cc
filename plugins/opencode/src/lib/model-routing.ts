@@ -1,23 +1,17 @@
 // Model routing: per-command models, profiles, and escalation to the next
-// profile after a failed task. No Effect import: the extension packs load it.
+// profile after a failed task. The chain, the prompts and the limits are pure
+// and live here. The programs that run a task and retry it (src/core/model-routing.ts)
+// load on first use. No Effect import: the extension packs load this module.
 
-import process from "node:process";
-import { escalationAttempts } from "./attempts.ts";
-import { worktreeChanges } from "./git.ts";
-import { usageForSession } from "./usage.ts";
 import type { Config, ModelChoice } from "../core/domain/config.ts";
 import type { Usage } from "../core/domain/usage.ts";
 import { configuredModel, getConfig, resolveProfile } from "./config.ts";
 import { escalationVeto } from "./escalation-gates.ts";
 import { EXIT, messageOf, usageError } from "./errors.ts";
-import { findJob, type StoredJob } from "./job-control.ts";
+import type { StoredJob } from "./job-control.ts";
 import { isRecord, recordField, stringField, type JsonRecord } from "./json.ts";
-import { connect, parseModel } from "./opencode-server.ts";
-import { takeRunShortcut } from "./run-shortcuts.ts";
+import { parseModel } from "./opencode-server.ts";
 import { runSignal } from "./run-signal.ts";
-import { jobLogPath, updateState, upsertJob, upsertJobIn } from "./state.ts";
-import { runTask } from "./task-runner.ts";
-import { newJobRecord } from "./tracked-jobs.ts";
 
 const VERIFY_OUTPUT_CHARS = 4000;
 
@@ -208,9 +202,9 @@ export function escalationPrompt(job: Readonly<JsonRecord>, request: Readonly<Js
   ].join("\n");
 }
 
-type Decision = { readonly reason: string } | { readonly step: EscalationStep; readonly flags: JsonRecord };
+export type Decision = { readonly reason: string } | { readonly step: EscalationStep; readonly flags: JsonRecord };
 
-interface EscalationInput {
+export interface EscalationInput {
   readonly job: StoredJob;
   readonly request: Readonly<JsonRecord>;
   readonly model: string | null;
@@ -218,7 +212,8 @@ interface EscalationInput {
   readonly config: Config;
 }
 
-function decideEscalation({ job, request, model, tried, config }: EscalationInput, { error, spent = null }: AttemptEnd): Decision {
+/** The step a failed job moves up to, or why there is none. */
+export function decideEscalation({ job, request, model, tried, config }: EscalationInput, { error, spent = null }: AttemptEnd): Decision {
   const blocker = escalationBlocker(job, error);
   if (blocker) return { reason: blocker };
   const flags = recordField(request, "flags") ?? {};
@@ -236,127 +231,28 @@ function decideEscalation({ job, request, model, tried, config }: EscalationInpu
 }
 
 /**
- * Create the job that retries `jobId` with the next model, or record why
- * there is none. `tried` collects the models already used; the failed model
- * is added.
- */
-export function escalateJob(workspace: string, jobId: string, request: Readonly<JsonRecord>, tried: Array<string | null>, attempt: AttemptEnd = {}): EscalatedJob | null {
-  const job = findJob(workspace, jobId);
-  const model = job?.model ?? stringField(request, "model") ?? null;
-  tried.push(model);
-  if (!job) return null;
-  const routing = recordField(job, "routing");
-  const record = (escalation: JsonRecord) => upsertJob(workspace, { id: jobId, routing: { ...routing, escalation } });
-  const decision = decideEscalation({ job, request, model, tried, config: getConfig(workspace) }, attempt);
-  if ("reason" in decision) {
-    record({ to: null, reason: decision.reason });
-    return null;
-  }
-
-  const { step, flags } = decision;
-  const childRequest: JsonRecord = {
-    ...request,
-    model: step.model,
-    profile: step.profile,
-    resumeSessionId: job.opencodeSessionId,
-    chainSinceMs: chainSince(job, request),
-    worktreeBefore: job.worktreeBefore ?? null,
-    originalTaskText: request["originalTaskText"] ?? request["taskText"],
-    taskText: escalationPrompt(job, request, step.model),
-    flags: { ...flags, model: step.ref },
-  };
-  const child = newJobRecord(workspace, "task", {
-    sessionId: job.sessionId,
-    agent: request["agentName"],
-    model: step.model,
-    resumeSessionId: job.opencodeSessionId,
-    request: childRequest,
-    parentJobId: jobId,
-    title: job.title,
-    recipe: job["recipe"],
-    files: job["files"],
-    worktree: job.worktree,
-    routing: { profile: step.profile, source: "escalation", from: jobId, root: stringField(routing, "root") ?? jobId },
-    pid: process.pid,
-  });
-  // One write: a cancel that stops this worker finds either no retry, or a
-  // retry the failed job already points to.
-  let created = false;
-  updateState(workspace, (state) => {
-    if (state.jobs?.find((stored) => stored.id === jobId)?.["status"] === "cancelled") return;
-    const now = new Date().toISOString();
-    upsertJobIn(state, { ...child, logFile: jobLogPath(workspace, child.id) }, now);
-    upsertJobIn(state, { id: jobId, routing: { ...routing, escalation: { to: child.id, profile: step.profile, model: step.model } } }, now);
-    created = true;
-  });
-  return created ? { jobId: child.id, request: childRequest } : null;
-}
-
-/**
  * When the chain of attempts started, on the session's clock: a new session
  * counts whole, a resumed one from the first attempt's start.
  */
-function chainSince(job: StoredJob, request: Readonly<JsonRecord>): number {
+export function chainSince(job: StoredJob, request: Readonly<JsonRecord>): number {
   const since = request["chainSinceMs"];
   if (typeof since === "number") return since;
   return request["resumeSessionId"] ? Date.parse(job.createdAt ?? "") || 0 : 0;
 }
 
-/** Tokens, cost and steps of every attempt so far; they share one session. */
-async function chainUsage(workspace: string, jobId: string, request: Readonly<JsonRecord>): Promise<Usage | null> {
-  const job = findJob(workspace, jobId);
-  if (!job?.opencodeSessionId) return null;
-  try {
-    const client = await connect({ start: false, cwd: job.worktree?.path ?? workspace });
-    return await usageForSession(client, job.opencodeSessionId, chainSince(job, request));
-  } catch {
-    return null;
-  }
-}
+const core = () => import("../core/model-routing.ts");
 
 /**
- * Record the chain on the last attempt of an escalated task: the files
- * changed since the first attempt (when the attempt failed, so its own
- * outcome was not recorded) and the usage of all attempts.
+ * Create the job that retries `jobId` with the next model, or record why
+ * there is none. `tried` collects the models already used; the failed model
+ * is added.
  */
-async function recordChain(workspace: string, jobId: string, request: Readonly<JsonRecord>): Promise<void> {
-  const job = findJob(workspace, jobId);
-  const routing = recordField(job, "routing");
-  const rootId = stringField(routing, "root");
-  if (!job || !rootId) return;
-  if (!job["filesChanged"] && job.worktreeBefore) {
-    const changes = await worktreeChanges(job.worktree?.path ?? workspace, job.worktreeBefore).catch(() => null);
-    if (changes) upsertJob(workspace, { id: jobId, filesChanged: changes });
-  }
-  const usage = await chainUsage(workspace, jobId, request);
-  const attempts = escalationAttempts(workspace, findJob(workspace, rootId)).length;
-  upsertJob(workspace, { id: jobId, routing: { ...routing, chain: { attempts, usage } } });
-}
+export const escalateJob = async (workspace: string, jobId: string, request: Readonly<JsonRecord>, tried: Array<string | null>, attempt: AttemptEnd = {}): Promise<EscalatedJob | null> =>
+  (await core()).escalateJobPromise(workspace, jobId, request, tried, attempt);
 
 /**
  * Run a task; with --escalate, retry a failed run with the next profile until
  * one succeeds or the list ends. An interrupted run is not retried.
  */
-export async function runRoutedTask(workspace: string, jobId: string, request: Readonly<JsonRecord>): Promise<RoutedRun> {
-  if (await takeRunShortcut(workspace, jobId, request)) return { jobId, ok: true };
-  const tried: Array<string | null> = [];
-  let current: EscalatedJob = { jobId, request };
-  for (;;) {
-    let failed = false;
-    let error: unknown;
-    try {
-      await runTask(workspace, current.jobId, current.request);
-    } catch (err) {
-      failed = true;
-      error = err;
-    }
-    const escalate = failed && !runSignal()?.aborted && Boolean(recordField(current.request, "flags")?.["escalate"]);
-    const spent = escalate ? await chainUsage(workspace, current.jobId, current.request) : null;
-    const next = escalate ? escalateJob(workspace, current.jobId, current.request, tried, { error, spent }) : null;
-    if (!next) {
-      await recordChain(workspace, current.jobId, current.request);
-      return failed ? { jobId: current.jobId, ok: false, error } : { jobId: current.jobId, ok: true };
-    }
-    current = next;
-  }
-}
+export const runRoutedTask = async (workspace: string, jobId: string, request: Readonly<JsonRecord>): Promise<RoutedRun> =>
+  (await core()).runRoutedTaskPromise(workspace, jobId, request, runSignal());

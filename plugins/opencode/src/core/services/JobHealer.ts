@@ -1,6 +1,6 @@
 import { Context, Effect, Layer } from "effect";
 import type { HealAction } from "../../lib/auto-heal.ts";
-import { healableJobs, healJobs, workspaceJobs, type StoredJob } from "../../lib/job-control.ts";
+import { healableJobs, workspaceJobs, type StoredJob } from "../../lib/job-control.ts";
 import { commandFailed, type CommandFailedError } from "../errors.ts";
 
 export type { HealAction, StoredJob };
@@ -29,17 +29,22 @@ export class JobHealer extends Context.Service<JobHealer, {
 const jobsOf = (workspace: string, jobIds: ReadonlyArray<string> | undefined): StoredJob[] =>
   workspaceJobs(workspace).filter((job) => jobIds === undefined || jobIds.includes(job.id));
 
+/** The healing programs load on first use, so the commands that never heal stay light. */
+const healing = Effect.tryPromise({ try: () => import("../auto-heal.ts"), catch: commandFailed });
 
 export const JobHealerLive = Layer.succeed(JobHealer, {
-  heal: (workspace, jobIds) => Effect.tryPromise({ try: () => healJobs(workspace, jobsOf(workspace, jobIds)), catch: commandFailed }),
+  heal: (workspace, jobIds) =>
+    Effect.gen(function* () {
+      const stuck = healableJobs(jobsOf(workspace, jobIds));
+      if (stuck.length === 0) return;
+      const { autoHealJobs, layer } = yield* healing;
+      yield* autoHealJobs(workspace, stuck).pipe(Effect.provide(layer));
+    }),
   healable: (workspace, include) => Effect.sync(() => healableJobs(workspaceJobs(workspace).filter(include))),
   healEach: (workspace, jobs, { dryRun }) =>
-    Effect.tryPromise({
-      try: async () => {
-        if (jobs.length > 0) await (await import("../../lib/extensions.ts")).loadExtensions();
-        const { autoHealJobs } = await import("../../lib/auto-heal.ts");
-        return (await autoHealJobs(workspace, jobs, { dryRun })).actions;
-      },
-      catch: commandFailed,
+    Effect.gen(function* () {
+      if (jobs.length > 0) yield* Effect.tryPromise({ try: async () => (await import("../../lib/extensions.ts")).loadExtensions(), catch: commandFailed });
+      const { autoHealJobs, layer } = yield* healing;
+      return (yield* autoHealJobs(workspace, jobs, { dryRun }).pipe(Effect.provide(layer))).actions;
     }),
 });

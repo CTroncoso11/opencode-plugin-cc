@@ -10,7 +10,7 @@ import { withFileLock } from "./file-lock.ts";
 import { ensureDir } from "./fs.ts";
 import { isRecord, isStringArray, numberOrNull, stringOrNull, type JsonRecord } from "./json.ts";
 import { startOfDay } from "./local-day.ts";
-import { stateBase, stateRoot, updateState } from "./state.ts";
+import { stateBase, stateRoot, updateState, type StateData } from "./state.ts";
 
 export { startOfDay };
 export type { AuditEntry, AuditFilter };
@@ -76,19 +76,35 @@ export function appendAudit(workspace: string, record: Readonly<JsonRecord>): bo
 }
 
 /**
+ * Audit a finished job inside a state update: the job gets `auditedAt` and its
+ * line is appended, once per job, before the update is written. A job whose
+ * final status and audit line are written together is never seen finished
+ * without its line. The audit lock is taken inside the state lock, never the
+ * other way round. Never throws: the audit log must not fail a job. Whether a
+ * line was written.
+ */
+export function auditJobIn(workspace: string, state: StateData, jobId: string): boolean {
+  try {
+    const found = state.jobs?.find((j) => j.id === jobId);
+    if (!found || found["auditedAt"]) return false;
+    found["auditedAt"] = new Date().toISOString();
+    return appendAudit(workspace, { ...found });
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Append a finished job to its workspace's audit log, once per job. Never
  * throws: the audit log must not fail a job. Whether a line was written.
  */
 export function recordAudit(workspace: string, jobId: string): boolean {
   try {
-    let job: JsonRecord | null = null;
+    let written = false;
     updateState(workspace, (state) => {
-      const found = state.jobs?.find((j) => j.id === jobId);
-      if (!found || found["auditedAt"]) return;
-      found["auditedAt"] = new Date().toISOString();
-      job = { ...found };
+      written = auditJobIn(workspace, state, jobId);
     });
-    return job ? appendAudit(workspace, job) : false;
+    return written;
   } catch {
     return false;
   }
