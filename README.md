@@ -48,6 +48,18 @@ This is a **Claude Code plugin**, not a native OpenCode plugin. It uses the
 released `@opencode/client` V2 API to connect to OpenCode's background service.
 Do not add it to OpenCode's `plugins` configuration.
 
+## What's new in 3.3
+
+- **Simpler install**: `/plugin marketplace add CTroncoso11/opencode-plugin-cc`, with
+  no branch name. The old `#release` address still works.
+- **Cancel is cleaner**: a cancelled task stops its OpenCode requests and child
+  processes, and removes a worktree that was only half made.
+- **Apply is all or nothing**: a cancel in the middle of `apply` or `undo` no longer
+  leaves part of the files changed.
+- **Costs always count**: a task's cost is recorded before the task shows as finished.
+- **Effect everywhere it matters**: everything that waits, retries, locks or starts a
+  process now runs on [Effect](https://effect.website).
+
 ## What's new in 3.2
 
 - **Your model stays**: routing no longer replaces a model you name for a

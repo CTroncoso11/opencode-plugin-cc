@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Exit } from "effect";
-import { makeWorld, run, WORKSPACE } from "./fakes.ts";
+import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
+import { makeWorld, run } from "./fakes.ts";
 import { liftPlanRestrictions } from "../../plugins/opencode/src/core/plan-first.ts";
 import { spawnJobProcess } from "../../plugins/opencode/src/core/task-launch.ts";
 import type { CompanionClient } from "../../plugins/opencode/src/lib/opencode-server.ts";
 
-test("a worker that does not start marks the job failed and fails the program with the reason", async () => {
+test("a worker that does not start marks the job failed and fails the program with the reason", async (t) => {
+  const workspace = createTmpDir("task-launch");
+  t.after(() => cleanupTmpDir(workspace));
   const { layer, recorder } = makeWorld();
-  const exit = await Effect.runPromise(Effect.exit(spawnJobProcess(WORKSPACE, "task-1", "task-worker").pipe(Effect.provide(layer))));
+  const exit = await Effect.runPromise(Effect.exit(spawnJobProcess(workspace, "task-1", "task-worker").pipe(Effect.provide(layer))));
 
   assert.ok(Exit.isFailure(exit));
   assert.deepEqual(recorder.upserts.map((entry) => entry.job["status"]), ["queued", "failed"]);
