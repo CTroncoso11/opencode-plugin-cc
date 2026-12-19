@@ -1,5 +1,4 @@
 import { Effect, Exit } from "effect";
-import { runSignal } from "../lib/run-signal.ts";
 import { legacyErrorOf, type CompanionFailure } from "./errors.ts";
 
 /**
@@ -15,11 +14,12 @@ export const settledPromise = <A, E>(run: (signal: AbortSignal) => Promise<A>, o
   });
 
 /**
- * Run a program for a promise-based caller. The run signal of the command (or
- * `signal`) interrupts it, and the promise settles after its finalizers ran.
+ * Run a program for a promise-based caller. `signal` interrupts it, and the
+ * promise settles after its finalizers ran. The run signal of the command is
+ * not used unless it is given: the cleanup of a cancelled run calls this too.
  * A failure rejects with the error such a caller expects (see legacyErrorOf).
  */
-export const toPromise = async <A>(self: Effect.Effect<A, CompanionFailure>, signal: AbortSignal | undefined = runSignal()): Promise<A> => {
+export const toPromise = async <A>(self: Effect.Effect<A, CompanionFailure>, signal?: AbortSignal): Promise<A> => {
   const exit = await Effect.runPromiseExit(self, signal ? { signal } : {});
   if (Exit.isSuccess(exit)) return exit.value;
   throw legacyErrorOf(exit.cause);
