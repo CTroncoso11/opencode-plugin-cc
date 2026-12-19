@@ -12,7 +12,8 @@ import { Writable } from "node:stream";
 import { Clock, Console, Data, Deferred, Duration, Effect, Exit, Layer } from "effect";
 import type { ExitCode } from "../lib/errors.ts";
 import { isRecord } from "../lib/json.ts";
-import { pingWarm, WARM_COMMANDS, type WarmReply, type WarmRequest } from "../lib/warm-client.ts";
+import { WARM_COMMANDS, type WarmReply, type WarmRequest } from "../lib/warm-client.ts";
+import { pingWarm } from "./warm-client.ts";
 import { outcomeOf, type CompanionFailure } from "./errors.ts";
 import { Logging, runCommand } from "./runtime.ts";
 import { Workspace, WorkspaceOnGit } from "./services/Workspace.ts";
@@ -126,7 +127,7 @@ export const idleWatch = (lastActive: () => number, idle: Duration.Duration): Ef
     }
   });
 
-const alive = (socket: string): Effect.Effect<boolean> => Effect.promise(() => pingWarm(socket).then((pong) => pong !== null));
+const alive = (socket: string): Effect.Effect<boolean> => pingWarm(socket).pipe(Effect.map((pong) => pong !== null));
 
 const isNamedPipe = (socket: string): boolean => socket.startsWith("\\\\.\\pipe\\");
 
