@@ -1,0 +1,4 @@
+{
+  "prompt": "Remove dead code from the part of the project below.\n- Remove only code that nothing uses: search for every name first, in tests, scripts and configuration too.\n- Keep public exports and anything loaded by name at run time.\n- Do not rename, reformat or refactor the rest.\n- List what you removed and how you checked that it is not used.\n\nPart to clean:\n{{task}}",
+  "agent": "build"
+}

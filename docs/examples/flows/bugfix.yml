@@ -1,0 +1,18 @@
+# Fix a bug: build with a regression test, check it, review it, apply it.
+# Change `task` and `verify`, then run: /opencode:flow run <this file>
+name: bugfix
+task: |
+  Describe the bug here: what happens, what should happen, and how to see it.
+verify: npm test
+steps:
+  - step: implement
+    prompt: |
+      Find the cause first. Add a test that fails because of the bug, then fix the code.
+      Change as little as possible.
+    retries: 2
+    budget: { cost: 1, timeout: 1200 }
+  - step: verify
+  - step: review
+    prompt: Check that the fix removes the cause and that the new test covers the bug.
+    budget: { cost: 0.25 }
+  - step: apply

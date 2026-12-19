@@ -707,6 +707,7 @@ Every setting below already has a default; set it with
 
 - `flow run|validate <file.yml>`: a YAML flow with `plan`, `implement`,
   `verify`, `review` and `apply` steps, each with its own model and budget.
+  Files to copy: [docs/examples](docs/examples/README.md).
 - `tdd --verify "<cmd>" <task>`: tests first (they must fail), then the code in
   the same session (they must pass).
 - `fanout-split <goal>`: a planner splits the goal into tasks with disjoint

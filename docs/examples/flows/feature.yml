@@ -1,0 +1,18 @@
+# Build a feature: plan, build, test, review. It does not apply the change:
+# it stays in its worktree until you run `apply <job-id>` or `discard <job-id>`.
+# Give a step its own model with, for example, `model: provider/name`.
+name: feature
+task: |
+  Describe the feature here: who uses it, what it does, and what is out of scope.
+verify: npm test
+steps:
+  - step: plan
+    prompt: Look for existing code to reuse before you plan new files.
+    budget: { cost: 0.25, steps: 30 }
+  - step: implement
+    prompt: Follow the style of the files next to the ones you change. Add tests.
+    retries: 2
+    budget: { cost: 2, timeout: 1800 }
+  - step: verify
+  - step: review
+    budget: { cost: 0.5 }

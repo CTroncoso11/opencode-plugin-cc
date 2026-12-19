@@ -1,0 +1,4 @@
+{
+  "prompt": "Look for security problems in the code below. Do not edit any file.\n- Follow the data from where it enters to where it is used.\n- Check input validation, authentication, secrets, file paths, SQL and shell commands.\n- Report only problems you can explain with a file, a line and an example of misuse.\n- Order them by severity. Say so if you find none.\n\nCode to check:\n{{task}}",
+  "agent": "plan"
+}

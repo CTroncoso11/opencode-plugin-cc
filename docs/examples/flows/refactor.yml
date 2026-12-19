@@ -1,0 +1,18 @@
+# Refactor without a change in behavior. The limits on files and lines stop a
+# run that grows past what you can review.
+name: refactor
+task: |
+  Name the code to refactor and the goal, for example: split src/orders.ts by responsibility.
+verify: npm test
+steps:
+  - step: plan
+    budget: { cost: 0.25, steps: 30 }
+  - step: implement
+    prompt: Keep the behavior and the public API the same. Do not change the existing tests.
+    retries: 1
+    budget: { cost: 1.5, files: 15, lines: 600, timeout: 1800 }
+  - step: verify
+  - step: review
+    prompt: Look for any change in behavior or in the public API.
+    budget: { cost: 0.5 }
+  - step: apply

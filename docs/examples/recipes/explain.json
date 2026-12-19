@@ -1,0 +1,4 @@
+{
+  "prompt": "Explain the code below to a developer who is new to this project. Do not edit any file.\n- Start with what it is for, in two sentences.\n- Then list the main files and what each one does.\n- Then follow one real request or call from start to end, with files and lines.\n- End with the parts that are easy to break.\n\nCode to explain:\n{{task}}",
+  "agent": "plan"
+}
