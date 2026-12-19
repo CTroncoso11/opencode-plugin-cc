@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it, type TestContext } from "node:test";
 import { Effect, Exit, Layer } from "effect";
-import { TestClock, TestConsole } from "effect/testing";
+import { TestConsole } from "effect/testing";
 import { layer as queueLayer, queue } from "../../../plugins/opencode/src/core/commands/queue.ts";
 import { setCommandName } from "../../../plugins/opencode/src/lib/command-name.ts";
 import { EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
@@ -22,7 +22,7 @@ const runQueue = (...argv: string[]): Promise<Executed<number>> => {
   return Effect.runPromise(Effect.gen(function* () {
     const exit = yield* Effect.exit(queue(argv));
     return { exit, stdout: (yield* TestConsole.logLines).map(String) };
-  }).pipe(Effect.provide(Layer.mergeAll(queueLayer, TestConsole.layer, TestClock.layer()))));
+  }).pipe(Effect.provide(Layer.mergeAll(queueLayer, TestConsole.layer))));
 };
 
 const codeOf = (executed: Executed<number>): number => {

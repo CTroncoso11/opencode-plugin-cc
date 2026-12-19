@@ -1,7 +1,7 @@
 // Runs the flows' Effect programs against live stores and a fake Worktree.
 
 import { Cause, Effect, Exit, Layer, Option } from "effect";
-import { TestClock, TestConsole } from "effect/testing";
+import { TestConsole } from "effect/testing";
 import type { CompanionFailure } from "../../../plugins/opencode/src/core/errors.ts";
 import { layer as waitLayer, type JobWaitServices } from "../../../plugins/opencode/src/core/job-wait.ts";
 import { AuditLogLive, type AuditLog } from "../../../plugins/opencode/src/core/services/AuditLog.ts";
@@ -29,12 +29,12 @@ export interface Executed<A> {
   readonly stdout: ReadonlyArray<string>;
 }
 
-/** Run a program with the test console and clock; the lines it printed come back with its exit. */
+/** Run a program with the test console; the clock is the real one, as the programs wait for real servers; the lines it printed come back with its exit. */
 export const exec = <A>(program: Effect.Effect<A, CompanionFailure, Needs>, layer: Layer.Layer<Needs>): Promise<Executed<A>> =>
   Effect.runPromise(Effect.gen(function* () {
     const exit = yield* Effect.exit(program);
     return { exit, stdout: (yield* TestConsole.logLines).map(String) };
-  }).pipe(Effect.provide(Layer.mergeAll(layer, TestConsole.layer, TestClock.layer()))));
+  }).pipe(Effect.provide(Layer.mergeAll(layer, TestConsole.layer))));
 
 /** The value of a successful exit; fails the test otherwise. */
 export function succeeded<A>(exit: Exit.Exit<A, CompanionFailure>): A {

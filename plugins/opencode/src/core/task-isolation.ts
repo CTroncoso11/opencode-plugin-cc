@@ -80,7 +80,7 @@ export const taskIsolation = (workspace: string, request: TaskIsolationRequest) 
       return yield* usage(`Worktree isolation (--isolate, --isolation worktree) needs a git repository; ${workspace} is not one.`);
     }
     const worktree = yield* createJobWorktree(workspace, id).pipe(
-      Effect.mapError((error) => new CommandFailedError({ message: `Worktree isolation could not create a worktree: ${error.message}`, cause: error })),
+      Effect.mapError((error) => new CommandFailedError({ message: `Worktree isolation could not create a worktree: ${error.message}` })),
     );
     return { id, worktree } satisfies TaskIsolation;
   });

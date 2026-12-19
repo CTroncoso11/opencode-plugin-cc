@@ -148,8 +148,9 @@ test("a review that crosses its per-job budget mid-run is aborted, exits 6 and k
 test("the adversarial pass is held to the budget the first review left", async (t) => {
   const answer = await finalAnswer(t);
   const used = (costUSD: number) => ({ ...emptyUsage(), costUSD, steps: 1 });
+  const challenging = Deferred.makeUnsafe<void>();
   const { repo, layer, recorder } = await setup(t, {
-    prompt: (sessionId) => (sessionId === "session-1" ? Effect.succeed(answer) : Effect.never),
+    prompt: (sessionId) => (sessionId === "session-1" ? Effect.succeed(answer) : Deferred.succeed(challenging, undefined).pipe(Effect.andThen(Effect.never))),
     usages: [used(0.3), used(0.5)],
     partialOutput: "a challenge so far",
   });
@@ -158,6 +159,7 @@ test("the adversarial pass is held to the budget the first review left", async (
 
   const code = await Effect.runPromise(Effect.gen(function* () {
     const fiber = yield* Effect.forkChild(runReview(["--cwd", repo, "--no-cache", "--adversarial"]));
+    yield* Effect.raceFirst(Deferred.await(challenging), Fiber.await(fiber));
     for (let step = 0; step < 400 && fiber.pollUnsafe() === undefined; step++) {
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
       yield* TestClock.adjust("10 seconds");

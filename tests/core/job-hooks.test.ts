@@ -13,7 +13,7 @@ import { createClient } from "../../plugins/opencode/src/lib/opencode-server.ts"
 import {
   createJobContext, listJobHooks, registerJobHook, runAfterRunHooks, runJobHooks, unregisterJobHook,
 } from "../../plugins/opencode/src/lib/job-hooks.ts";
-import { withRunSignal } from "../../plugins/opencode/src/lib/run-signal.ts";
+import { toPromise } from "../../plugins/opencode/src/core/promise.ts";
 import { listStepHooks, registerStepHook, runStepHooks, unregisterStepHook } from "../../plugins/opencode/src/lib/step-hooks.ts";
 
 afterEach(() => {
@@ -98,13 +98,13 @@ test("interrupting a run interrupts the Effect hook that runs and starts no late
   assert.deepEqual(events, ["interrupted"]);
 });
 
-test("the run signal of a promise caller interrupts the hook that runs", async (t) => {
+test("the signal of a promise caller interrupts the hook that runs", async (t) => {
   const { ctx } = context(t);
   const events: string[] = [];
   registerJobHook({ id: "a", onAfterRun: () => Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => void events.push("interrupted")))) });
   registerJobHook({ id: "b", onAfterRun: () => void events.push("later") });
   const controller = new AbortController();
-  const running = withRunSignal(controller.signal, () => runAfterRunHooks(ctx, { ok: true }));
+  const running = toPromise(runAfterRun(ctx, { ok: true }), controller.signal);
   await new Promise((resolve) => setTimeout(resolve, 20));
   controller.abort();
   await assert.rejects(running, /interrupted/);

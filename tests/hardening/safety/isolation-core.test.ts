@@ -109,7 +109,9 @@ test("an apply that is interrupted mid-write completes the write and the records
   const { layer, recorder } = world([job()], {
     worktree: {
       folders: [WT.path], diff: DIFF,
-      applyPatch: (change) => Deferred.await(release).pipe(Effect.as({ applied: true, files: change.files, conflicts: [] })),
+      applyPatch: (change, options) => options.checkOnly
+        ? Effect.succeed({ applied: false, files: change.files, conflicts: [] })
+        : Deferred.await(release).pipe(Effect.as({ applied: true, files: change.files, conflicts: [] })),
     },
   });
   const program = Effect.gen(function* () {
