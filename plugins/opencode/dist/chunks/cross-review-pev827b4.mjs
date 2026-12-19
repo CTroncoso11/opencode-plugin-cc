@@ -1,0 +1,3 @@
+import"./opencode-companion-zbcs2c7f.mjs";import{Jl}from"./opencode-companion-br91ts02.mjs";import{w}from"./opencode-companion-4kx3m06z.mjs";import{Y}from"./opencode-companion-rm6sgkhe.mjs";import{U}from"./opencode-companion-gv700acc.mjs";import{A}from"./opencode-companion-1gv1svct.mjs";import{F}from"./opencode-companion-dpxnjw9z.mjs";import{e}from"./opencode-companion-zs3kakp5.mjs";var g=(t,o={})=>e(function*(){if(!(yield*F(()=>A(t))).crossReview)return[];let r=yield*Y,m=o.now??(yield*U);return yield*(yield*w).modify(t,(f)=>{let i={...f},n=Jl(i,t,{...o,now:m},r);return[n,n.length>0?i:null]})});export{g as claimCrossReviews};
+
+//# debugId=AED8870781968CFF64756E2164756E21

@@ -1,4 +1,0 @@
-import{US}from"./opencode-companion-ean6gvpc.mjs";import{l}from"./opencode-companion-5fwxndeb.mjs";import{s}from"./opencode-companion-q996yhg3.mjs";var a=/^[A-Za-z0-9][\w.-]{0,63}$/;function o(n,e){if(!a.test(n))throw l(`${e} needs letters, digits, '.', '_' or '-' (at most 64), not "${n}".`);return n}function i(n){if(n===void 0)return;let e=o(String(n).trim(),"--name");if(US(e))throw l(`--name "${e}" is reserved: @${e} already names a job.`);return e}function rp(n){if(n===void 0)return;let r=(Array.isArray(n)?n:[n]).flatMap((t)=>String(t).split(",")).map((t)=>t.trim()).filter(Boolean).map((t)=>o(t,"--tag"));return r.length>0?[...new Set(r)]:void 0}function Ar(n){if(!s(n))return{};let e=i(n.name),r=rp(n.tag);return{...e===void 0?{}:{name:e},...r===void 0?{}:{tags:r}}}function Ph(n,e){let r=Array.isArray(n.tags)?n.tags:[];return e.every((t)=>r.includes(t))}
-export{rp,Ar,Ph};
-
-//# debugId=C72D8CF5C95A8F2D64756E2164756E21

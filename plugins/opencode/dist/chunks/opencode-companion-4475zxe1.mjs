@@ -1,0 +1,4 @@
+import{Ce,we}from"./opencode-companion-anragexw.mjs";import{Ix}from"./opencode-companion-7phkeksd.mjs";import{o,ke}from"./opencode-companion-dpxnjw9z.mjs";import{se,ut,V,rt,Xe,e,j,k,J,no}from"./opencode-companion-zs3kakp5.mjs";import n from"node:path";class Yt extends V()("opencode/Workspace"){}var s=(r)=>j({try:()=>Ix(r),catch:ke}),c=(r)=>k(Ce,(t)=>t.root(r)),Oo=(r)=>e(function*(){let t=yield*s(r),i=yield*c(t);return ut(i,{onNone:()=>t,onSome:(p)=>n.resolve(p)})}),Qb=(r)=>e(function*(){if(r!==void 0)return yield*Oo(r);let t=yield*s(void 0),i=yield*c(t);if(se(i))return yield*new o({message:`No --cwd was given and ${t} is not inside a git repository; pass --cwd <folder>.`});return n.resolve(i.value)}),Xb=rt(Yt,e(function*(){let r=yield*Ce;return{resolve:(t)=>Oo(t).pipe(no(Ce,r))}})),h=Xb.pipe(Xe(we)),zE=(r)=>Oo(r).pipe(J(we)),YE=(r)=>Qb(r).pipe(J(we));
+export{Yt,Oo,Qb,Xb,h,zE,YE};
+
+//# debugId=1C15D0AEF4FEE8A964756E2164756E21

@@ -1,0 +1,4 @@
+import{Ht,So,ts}from"./opencode-companion-8np5frf4.mjs";import{wf,ko,sx,Ro}from"./opencode-companion-g7vjq2tb.mjs";import{r,Ne,t,E,a,C,c}from"./opencode-companion-kd63wp8e.mjs";import{Xr,V,Ge,u}from"./opencode-companion-zs3kakp5.mjs";var f=a({ts:t,jobId:c(t),type:c(t),title:r(c(t)),workspace:c(t),model:c(t),agent:c(t),outcome:c(t),stopReason:r(c(t)),costUSD:E,tokens:c(So),steps:c(E),files:C(t),durationMs:c(E),parentJobId:r(c(t)),opencodeSessionId:c(t)}),n=r(c(t)),i=a({ts:t,jobId:n,outcome:n,model:n,workspace:n,costUSD:r(Ne),tokens:r(c(ts))});class fn extends V()("opencode/AuditLog"){}var l=Ht(i.fields),Et=Ge(fn,{recordJob:(e,o)=>u(()=>sx(e,o)),recordJobIn:ko,append:(e,o)=>u(()=>wf(e,o)),read:(e={})=>u(()=>Ro(e).flatMap((o)=>Xr(l(o))))});
+export{fn,Et};
+
+//# debugId=5F8C767D797FA7AB64756E2164756E21

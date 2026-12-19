@@ -4,6 +4,20 @@ All notable changes to this project are listed here. Release entries are
 written by release-please from Conventional Commits; see
 [docs/release.md](docs/release.md). The 3.0.0 highlights are written by hand.
 
+## [3.3.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.2.0...source-v3.3.0) (2026-12-19)
+
+
+### Features
+
+* install from main without a branch name ([f65955c](https://github.com/CTroncoso11/opencode-plugin-cc/commit/f65955cdc2b310329566db0db464221db992b1bd))
+
+
+### Bug Fixes
+
+* a warm socket that closed early falls back at once ([22dcdd4](https://github.com/CTroncoso11/opencode-plugin-cc/commit/22dcdd4c8cda7824cb17ccb3a2da6647ff9a5bd6))
+* **audit:** a finished job's audit line is written in the same state update ([7cae5be](https://github.com/CTroncoso11/opencode-plugin-cc/commit/7cae5be352ef2e1ce308ad75b3ce88cf5765c783))
+* **effect:** do not interrupt the cleanup of a cancelled run ([02d51b7](https://github.com/CTroncoso11/opencode-plugin-cc/commit/02d51b74107df0ca3db634348b10431e511a6fd7))
+
 ## [3.2.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.1.0...source-v3.2.0) (2026-12-19)
 
 Known test limits: as for 3.1.0.

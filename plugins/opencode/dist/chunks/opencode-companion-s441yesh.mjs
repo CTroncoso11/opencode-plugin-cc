@@ -1,0 +1,7 @@
+import{St}from"./opencode-companion-8c9sqygb.mjs";import a from"node:crypto";import e from"node:fs";import i from"node:path";var c=new Set(["EPERM","EACCES","EBUSY"]),Pm=40,$m=25,u=new Int32Array(new SharedArrayBuffer(4));function Fm(t){Atomics.wait(u,0,0,t)}function _m(t){return c.has(St(t)??"")}function o(t){for(let r=1;;r++)try{return t()}catch(n){if(!_m(n)||r>=Pm)throw n;Fm($m)}}function ro(t){e.mkdirSync(t,{recursive:!0})}function qt(t){try{return JSON.parse(o(()=>e.readFileSync(t,"utf8")))}catch{return null}}function pb(t){let r;try{r=o(()=>e.readFileSync(t,"utf8"))}catch(n){if(St(n)==="ENOENT")return{exists:!1};throw n}try{return{exists:!0,data:JSON.parse(r)}}catch{return{exists:!0,invalid:!0}}}var Mm=(t)=>JSON.stringify(t,null,2)+`
+`,Ga=(t)=>`${t}.${process.pid}.${a.randomUUID()}.tmp`;function Dm(t,r){ro(i.dirname(t));let n=Ga(t);try{e.writeFileSync(n,r,"utf8"),o(()=>e.renameSync(n,t))}catch(s){throw e.rmSync(n,{force:!0}),s}}function oo(t,r){Dm(t,Mm(r))}function fb(t,r){ro(i.dirname(t)),e.appendFileSync(t,r+`
+`,"utf8")}function Ul(t,r=10){try{return e.readFileSync(t,"utf8").split(`
+`).filter(Boolean).slice(-r)}catch{return[]}}function bi(t,r){let n=i.relative(t,r);return n!==".."&&!n.startsWith(`..${i.sep}`)&&!i.isAbsolute(n)}function Ei(t,r){return(i.relative(t,r)||".").split(i.sep).join("/")}function Pt(t){try{return e.realpathSync.native(t)}catch{return i.resolve(t)}}
+export{Pm,$m,Fm,_m,ro,qt,pb,Mm,Ga,Dm,oo,fb,Ul,bi,Ei,Pt};
+
+//# debugId=C334EF8348AAED0D64756E2164756E21

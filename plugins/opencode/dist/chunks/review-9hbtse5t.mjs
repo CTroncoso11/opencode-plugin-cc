@@ -1,0 +1,4 @@
+import{le}from"./opencode-companion-05vsytez.mjs";import{s}from"./opencode-companion-5tngcgqr.mjs";var t=(e,n)=>typeof e==="string"?e:n;function o(e){if(!s(e))return null;if(e.hit){let n=e.savedUSD,r=typeof n==="number"?`, saved $${n.toFixed(4)}`:"";return`- **Review Cache**: hit, reused ${String(e.sourceJobId)} from ${String(e.createdAt)}${r} (--no-cache runs a fresh review)`}return e.bypassed?"- **Review Cache**: skipped (--no-cache)":null}function d(e){return[`- **Adversarial Model**: ${t(e.model,"agent default")} (${String(e.source)})`,`- **Adversarial Session**: ${t(e.sessionId,"none")}`]}function i(e){let n=e.type==="review"?e.review:null;if(!n)return null;let r=n.adversarial;return[o(n.cache),...s(r)?d(r):[]].filter(Boolean).join(`
+`)||null}le({id:"review",order:110,render:i,summary:i});
+
+//# debugId=B2DAB5AB01FD860964756E2164756E21

@@ -1,0 +1,4 @@
+import{p,z,yt,ci,ht,Yr,cn,u}from"./opencode-companion-zs3kakp5.mjs";var r="~effect/MutableRef",f={[r]:r,...cn,[ht](t){return this===t},[yt](){return ci(this)},toJSON(){return{_id:"MutableRef",current:Yr(this.current)}}},n=(t)=>{let e=Object.create(f);return e.current=t,e};var o=p(2,(t,e)=>(t.current=e,t));var d="~effect/Ref",i={[d]:{_A:z},...cn,[ht](t){return this===t},[yt](){return ci(this)},toJSON(){return{_id:"Ref",ref:this.ref}}},x=(t)=>{let e=Object.create(i);return e.ref=n(t),e},Mn=(t)=>u(()=>x(t)),Dn=(t)=>u(()=>t.ref.current),Tr=p(2,(t,e)=>u(()=>o(t.ref,e))),af=p(2,(t,e)=>u(()=>{let c=t.ref.current;return t.ref.current=e,c}));var ol=p(2,(t,e)=>u(()=>{t.ref.current=e(t.ref.current)})),Gb=p(2,(t,e)=>u(()=>t.ref.current=e(t.ref.current)));
+export{Mn,Dn,Tr,af,ol,Gb};
+
+//# debugId=1C3C24977FE02F9C64756E2164756E21

@@ -1,0 +1,4 @@
+import{L,ie}from"./opencode-companion-zmnbba35.mjs";import{w,O}from"./opencode-companion-4kx3m06z.mjs";import{$p,Fp,Wc,wh}from"./opencode-companion-1grb88w5.mjs";import{Y}from"./opencode-companion-rm6sgkhe.mjs";import{rS}from"./opencode-companion-0y0gkfe4.mjs";import{Ve}from"./opencode-companion-4706y4me.mjs";import{Xi}from"./opencode-companion-bvjtx4jr.mjs";import{V,rt,d,iE,e,ee}from"./opencode-companion-zs3kakp5.mjs";class Ds extends V()("opencode/Inbox"){}var l=(r)=>Xi(r.cause??r),y=rt(Ds,e(function*(){let r=yield*L,p=yield*w;return{pending:(n,o)=>e(function*(){let t=Ve(yield*r.client(n,{start:!1}));return{items:yield*Wc(t,o).pipe(ee(l)),send:(i,a)=>wh(t,o,i,a).pipe(ee(l))}}),save:(n,o,t,s=[])=>e(function*(){let i=yield*Y,m=(yield*p.modify(n,(f)=>{let c=$p(f,o,t,s,i);return[c,c?f:null]}))?.message;if(!m)return!1;return yield*rS(yield*p.jobLogPath(n,o),Fp(i,m)),!0})}})),yc=y.pipe(iE(d(ie,O)));
+export{Ds,yc};
+
+//# debugId=CA0EFC4321DF1AE564756E2164756E21

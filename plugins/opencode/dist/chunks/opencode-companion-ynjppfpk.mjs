@@ -1,0 +1,4 @@
+import{mn,on}from"./opencode-companion-8dhafv8t.mjs";import{De}from"./opencode-companion-0y0gkfe4.mjs";import{jS,wo,BS}from"./opencode-companion-vav609ha.mjs";import{ne}from"./opencode-companion-kd63wp8e.mjs";import{Qt}from"./opencode-companion-kmekwf6b.mjs";import{mt,V,rt,Xe,u,e,Ue,Ze}from"./opencode-companion-zs3kakp5.mjs";import a from"node:fs";import p from"node:path";var d="routing-stats.json",r=()=>p.join(Qt(),d);class tr extends V()("opencode/RoutingStats"){}var f=ne(jS),i=(t)=>{try{return mt(f(JSON.parse(a.readFileSync(t,"utf8"))),()=>wo)}catch{return wo}},m=rt(tr,e(function*(){let t=yield*mn;return{read:u(()=>i(r())),record:(n,s,c)=>Ue(e(function*(){let o=r();yield*t.lock(`${o}.lock`),yield*Ze(De(o,BS(i(o),n,s,c)))}))}})),Sn=m.pipe(Xe(on));
+export{tr,Sn};
+
+//# debugId=565AEBB3CFF3849C64756E2164756E21

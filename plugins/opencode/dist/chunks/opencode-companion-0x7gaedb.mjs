@@ -1,0 +1,4 @@
+import{bi,Ei,Pt}from"./opencode-companion-s441yesh.mjs";import{m}from"./opencode-companion-8c9sqygb.mjs";import n from"node:fs";import l from"node:path";import{pathToFileURL as f}from"node:url";var s=2097152;function hS(t,r,a){let p=n.realpathSync.native(a);return[...new Set(t.map((e)=>{let h=l.resolve(r,e),i;try{i=n.realpathSync.native(h)}catch{throw m(`--file ${e}: no such file or folder.`)}if(!bi(p,i))throw m(`--file ${e} is outside the workspace ${a}.`);let o=n.statSync(i);if(!o.isFile()&&!o.isDirectory())throw m(`--file ${e} is not a file or folder.`);if(o.isFile()&&o.size>s)throw m(`--file ${e} is larger than ${s/1024/1024} MiB; reference it by path in the prompt instead.`);return i}))]}function sl(t,r){return Ei(Pt(t),r)}function SS(t){return t.map((r)=>({uri:f(r).href,name:l.basename(r)}))}
+export{hS,sl,SS};
+
+//# debugId=BDACAF6A2F8ABDCD64756E2164756E21

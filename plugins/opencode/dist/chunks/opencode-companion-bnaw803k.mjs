@@ -1,0 +1,4 @@
+import{Ce}from"./opencode-companion-anragexw.mjs";import{dS,ef,uS,pS,gn,xn}from"./opencode-companion-pbksmq03.mjs";import{ce}from"./opencode-companion-bvjtx4jr.mjs";import{he,Ye,e,un,y,Se}from"./opencode-companion-zs3kakp5.mjs";var g=(n,s,{directory:t,sinceMs:r=0,messages:a}={})=>e(function*(){let i=a??Ye(yield*xn(gn(n),s,r).pipe(un));if(!i)return null;let o=uS(i);if(o&&"getSessionDiff"in n){let f=yield*ce(()=>n.getSessionDiff(s,o)).pipe(y(pS),Se(()=>[]));if(f.length)return{files:f.map((l)=>l.file),stat:dS(f),lines:f.reduce((l,d)=>l+(d.additions??0)+(d.deletions??0),0),source:"session"}}return{...ef(i,t),source:"tools"}}),Xc=({directory:n,before:s,client:t,sessionId:r,sinceMs:a=0,messages:i})=>e(function*(){if(s){let o=yield*(yield*Ce).changes(n,s);return he(o)?{...o.value,source:"git"}:null}if(!t||!r)return null;return yield*g(t,r,{directory:n,sinceMs:a,messages:i})});
+export{Xc};
+
+//# debugId=06CF195D5638AC5364756E2164756E21

@@ -1,4 +1,0 @@
-import u from"node:fs";import t from"node:path";var e=t.join(".claude-plugin","plugin.json"),s="dist";function g(r){for(let n=r;;n=t.dirname(n)){if(u.existsSync(t.join(n,e)))return n;if(t.dirname(n)===n)throw Error(`No ${e} at or above ${r}.`)}}function p(r,n){let i=t.relative(t.join(r,s),n);return!i.startsWith("..")&&!t.isAbsolute(i)}function l(r,n,i){return n?t.join(r,s,t.basename(i)):t.join(r,"src",i.replace(/\.mjs$/,".ts"))}var o;function cn(){return o??=g(import.meta.dirname),o}function a(){return p(cn(),import.meta.dirname)}function c(r){return l(cn(),a(),r)}function mt(r,n){return[...!a()&&process.versions.bun===void 0?["--experimental-strip-types","--disable-warning=ExperimentalWarning"]:[],c(r),...n]}
-export{cn,mt};
-
-//# debugId=89B30672515073C264756E2164756E21

@@ -1,0 +1,3 @@
+import"./opencode-companion-zbcs2c7f.mjs";import{rf,of,rl,Qi}from"./opencode-companion-4706y4me.mjs";import"./opencode-companion-mvzppfte.mjs";import{ot,Tt,jn}from"./opencode-companion-dpxnjw9z.mjs";import{he,Fa,He,hi}from"./opencode-companion-zs3kakp5.mjs";var n=(e)=>e instanceof ot?e.cause??Error(e.message):Tt(e),s=(e,o)=>hi(e,o?{signal:o}:{}).then((r)=>{if(He(r))return r.value;let t=Fa(r.cause);if(he(t))return Promise.reject(n(t.value));return Promise.reject(o?.aborted?o.reason:jn(r.cause))}),E=(e,o,r,t)=>s(r(rf(e,o)),t),d=(e,o,r,t,i)=>of(e,o,r,Qi(t,i)),l=(e,o,r,t,i)=>rl(e,o,r,Qi(t,i));export{s as runClientCall,E as runWith,l as sendPrompt,d as waitForSession};
+
+//# debugId=960C970EE77F02A664756E2164756E21

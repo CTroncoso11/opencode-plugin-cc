@@ -1,0 +1,4 @@
+import{pe,Bf}from"./opencode-companion-a081tc1h.mjs";import{re}from"./opencode-companion-dpxnjw9z.mjs";import{V,Ge,Ae,u,e,J}from"./opencode-companion-zs3kakp5.mjs";class ze extends V()("opencode/JobHealer"){}var i=(r,o)=>pe(r).filter((t)=>o===void 0||o.includes(t.id)),l=Ae({try:()=>import("./auto-heal-7act16cc.mjs"),catch:re}),Le=Ge(ze,{heal:(r,o)=>e(function*(){let t=Bf(i(r,o));if(t.length===0)return;let{autoHealJobs:a,layer:n}=yield*l;yield*a(r,t).pipe(J(n))}),healable:(r,o)=>u(()=>Bf(pe(r).filter(o))),healEach:(r,o,{dryRun:t})=>e(function*(){if(o.length>0)yield*Ae({try:async()=>(await import("./extensions-x7qq4mxm.mjs")).loadExtensions(),catch:re});let{autoHealJobs:a,layer:n}=yield*l;return(yield*a(r,o,{dryRun:t}).pipe(J(n))).actions})});
+export{ze,Le};
+
+//# debugId=9C55A7291991B2DE64756E2164756E21

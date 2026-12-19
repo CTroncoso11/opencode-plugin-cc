@@ -1,0 +1,4 @@
+import{Tl}from"./opencode-companion-dpxnjw9z.mjs";import{mu,mm,Ge,d,J,Ba}from"./opencode-companion-zs3kakp5.mjs";var l=mu;var L=mm;var u=["All","Fatal","Error","Warn","Info","Debug","Trace","None"];var E="OPENCODE_COMPANION_LOG_LEVEL";function T(){let r=process.env[E]?.toLowerCase();return u.find((o)=>o.toLowerCase()===r)??"Warn"}var wi=d(Ge(L,!0),Ge(l,T())),x=["SIGINT","SIGTERM"];function Z(r,o,i){let c=Ba(o.pipe(J(d(i,wi)))),n,a=x.map((e)=>[e,()=>{n=e,c.interruptUnsafe()}]);for(let[e,t]of a)process.once(e,t);return new Promise((e)=>{c.addObserver((t)=>{for(let[f,p]of a)process.off(f,p);if(n!==void 0){process.kill(process.pid,n);return}let s=Tl(t);if(s.message!==void 0)console.error(`opencode-companion ${r}: ${s.message}`);e(s.exitCode)})})}
+export{wi,Z};
+
+//# debugId=9B7C7B70B6F2B15A64756E2164756E21

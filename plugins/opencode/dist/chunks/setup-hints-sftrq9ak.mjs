@@ -1,0 +1,4 @@
+import"./opencode-companion-zbcs2c7f.mjs";import{jo,oc}from"./opencode-companion-7nw12h78.mjs";import{Dg}from"./opencode-companion-f8fgfga0.mjs";import{T,_}from"./opencode-companion-sktyzptd.mjs";import"./opencode-companion-1gv1svct.mjs";import{l}from"./opencode-companion-6y1jer5v.mjs";import{he,e,J}from"./opencode-companion-zs3kakp5.mjs";var i=(r)=>e(function*(){let{routing:t}=yield*(yield*T).get(r);if(t.localModel)return;let[o]=yield*(yield*jo).detect();if(!o)return;yield*l(["",`- **Local Model Server**: ${o.name} at ${o.baseUrl} (${o.models.length} model${o.models.length===1?"":"s"})`,"- **Local Tier**: run `route local --configure` to use it for trivial tasks at $0"].join(`
+`))});var y=(r)=>e(function*(){yield*i(r).pipe(J(oc));let t=yield*Dg(r);if(he(t))yield*l(t.value)}).pipe(J(_));export{y as printSetupHints};
+
+//# debugId=A218F3C20E8D02D264756E2164756E21

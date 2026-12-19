@@ -1,0 +1,4 @@
+import{ot}from"./opencode-companion-dpxnjw9z.mjs";import{We,Ae,Wn,b,ja,Rn}from"./opencode-companion-zs3kakp5.mjs";import{Cu}from"./opencode-companion-8c9sqygb.mjs";class n extends We("TimedOut"){}var s=(e)=>(r)=>new ot({message:e(r),cause:r}),rr=s(Cu),Xi=s((e)=>e instanceof Error?e.message:Cu(e)),ce=(e,r=rr)=>Ae({try:e,catch:r}),E=(e,r)=>{let o=new n({message:`${e} timed out after ${r} ms.`});return new ot({message:o.message,cause:o})},rs=(e,r="OpenCode request")=>(o)=>o.pipe(ja({duration:e,orElse:()=>b(E(r,e))})),gS=(e)=>e.cause instanceof n,c=(e)=>Wn((r,o)=>{let t=()=>r(b(new ot({message:Cu(e.reason),cause:e.reason})));if(e.aborted){t();return}e.addEventListener("abort",t,{once:!0}),o.addEventListener("abort",()=>e.removeEventListener("abort",t),{once:!0})}),yS=(e)=>(r)=>e?Rn(r,c(e)):r;
+export{rr,Xi,ce,rs,gS,yS};
+
+//# debugId=23DFE8FEACDBD4C664756E2164756E21

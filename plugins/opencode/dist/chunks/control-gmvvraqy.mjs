@@ -1,0 +1,4 @@
+import{le}from"./opencode-companion-05vsytez.mjs";import{bn}from"./opencode-companion-v0kmh1z4.mjs";import{Ct}from"./opencode-companion-kmekwf6b.mjs";function l(o){let t=o.time;if(!t)return null;let r=[["model",t.modelMs],["tools",t.toolsMs],["waiting",t.waitingMs],["verify",t.verifyMs]];return`${Ct(t.totalMs+t.verifyMs)} (${r.map(([s,e])=>`${s} ${Ct(e)}`).join(", ")})`}function a(o){let t=bn(o),r=l(t),s=t.timeline?.length??0,e=t.pause;return[r&&`- **Time**: ${r}`,s>0&&`- **Steps**: ${s} (each step's diff: /opencode:history ${o.id})`,t.stall&&`- **Stall**: ${t.stall.message} at step ${t.stall.step}. ${t.stall.handoff}`,e&&`- **Paused**: ${e.reason} after step ${e.step} (${e.state})`,t.rolledBackTo!==void 0&&`- **Rolled back to**: step ${t.rolledBackTo}`].filter((i)=>typeof i==="string")}var n=(o)=>a(o).join(`
+`)||null;le({id:"control",order:270,render:n,summary:n});export{l as timeLine};
+
+//# debugId=FDD49BD401573E6F64756E2164756E21

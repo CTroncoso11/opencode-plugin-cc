@@ -1,0 +1,4 @@
+import{Vr}from"./opencode-companion-8j60c7sa.mjs";import{re,gt,Tt}from"./opencode-companion-dpxnjw9z.mjs";import{xu,Ae,u,Q,e,j,k,Nt,D,ee}from"./opencode-companion-zs3kakp5.mjs";var i=(o)=>xu(o),s=(o)=>typeof o==="object"&&o!==null&&("then"in o)&&typeof o.then==="function",c=(o)=>{if(i(o))return o;if(s(o))return Ae({try:()=>Promise.resolve(o),catch:(n)=>n});return Q},Uc=(o)=>j({try:o,catch:(n)=>n}).pipe(k(c),Nt,ee(re),gt),r=(o)=>j({try:()=>o.signal.throwIfAborted(),catch:re}),xh=(o)=>e(function*(){for(let n of Vr("onBeforePrompt"))yield*Uc(()=>n.onBeforePrompt?.(o));yield*r(o)}),Jc=(o,n)=>e(function*(){for(let t of Vr("onProgress"))yield*Uc(()=>t.onProgress?.(o,n));yield*r(o)}),Pp=(o,n)=>e(function*(){for(let t of Vr("onAfterRun"))yield*Uc(()=>t.onAfterRun?.(o,n)).pipe(D((f)=>u(()=>{n.error??=Tt(f),n.ok=!1})));yield*r(o)});
+export{Uc,xh,Jc,Pp};
+
+//# debugId=0E1E9A4B8615DB9764756E2164756E21
