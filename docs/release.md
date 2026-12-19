@@ -130,7 +130,8 @@ repository setting), start **Release** by hand from the Actions tab
 
 - Every job in `ci.yml` and `release.yml` has `timeout-minutes`, so a test that
   hangs stops the run within minutes instead of after GitHub's 6-hour limit.
-- `ci.yml` runs the `check` job on Linux, Windows and macOS. When tests fail,
+- `ci.yml` runs the `check` job on Linux and Windows, and also on macOS in the
+  weekly and manual runs (GitHub often has no free macOS runner). When tests fail,
   `scripts/test-annotations.mjs` turns the Node.js test log and the Bun JUnit
   report into error annotations that name each failed test, its file and line.
 - `.github/dependabot.yml` opens weekly pull requests for the pinned actions and

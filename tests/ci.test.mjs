@@ -140,7 +140,7 @@ test("every pipeline job has a timeout, and the check job runs on Linux, Windows
     for (const job of jobs(readFile(file).split(/^jobs:\n/m)[1] ?? "")) assert.match(job, /^    timeout-minutes: \d+$/m, `${file}: ${job.split("\n")[0]}`);
   }
   const ci = readFile(".github/workflows/ci.yml");
-  assert.match(ci, /os: \[ubuntu-latest, windows-latest, macos-latest\]/);
+  assert.match(ci, /\|\| '\["ubuntu-latest", "windows-latest", "macos-latest"\]'/);
   assert.match(ci, /npm test --ignore-scripts 2>&1 \| tee test.log/);
   assert.match(ci, /npm run test:bun -- --reporter=junit --reporter-outfile=bun-junit.xml/);
   assert.match(ci, /node scripts\/test-annotations.mjs bun-junit.xml/);
@@ -168,9 +168,10 @@ test("Dependabot keeps the pinned actions and the npm dependencies up to date", 
   assert.match(dependabot, /dependency-name: typescript/);
 });
 
-test("a macOS check failure does not fail CI: GitHub often has no free macOS runner", () => {
+test("pushes and pull requests do not wait for a macOS runner: GitHub often has none free", () => {
   const check = jobs(readFile(".github/workflows/ci.yml").split(/^jobs:\n/m)[1] ?? "").find((job) => job.startsWith("check:")) ?? "";
-  assert.match(check, /^    continue-on-error: \$\{\{ matrix\.os == 'macos-latest' \}\}$/m);
+  assert.match(check, /\(github\.event_name == 'push' \|\| github\.event_name == 'pull_request'\) && '\["ubuntu-latest", "windows-latest"\]'/);
+  assert.doesNotMatch(check, /^    continue-on-error:/m);
 });
 
 test("source maps ship as their own release asset, never in the release zip or on the release branch", () => {
