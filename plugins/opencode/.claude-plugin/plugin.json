@@ -1,6 +1,6 @@
 {
   "name": "opencode",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "displayName": "OpenCode for Claude Code",
   "description": "Multi-model agent orchestration for Claude Code through OpenCode V2. Delegate coding, research and code reviews to local or cloud-based LLMs with parallel execution, persistent sessions, adaptive routing and cost controls.",
   "author": {
