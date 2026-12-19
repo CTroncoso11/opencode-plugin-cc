@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { pingPong } from "../../ping-pong-support.ts";
 import { ALT_MODEL, expectCode, LIVE, LIVE_TIMEOUT_MS, MODEL, readRepoFile, repoFileExists, sandbox } from "./live-support.ts";
 
 const WORD = (file: string, word: string): string => `Create a file named ${file} containing exactly the word ${word}. Reply with the word done.`;
@@ -28,6 +29,21 @@ describe("live E2E: flows", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS * 3 }, () =>
     const out = await sb.run(["tdd", "--model", MODEL, "--verify", "sh check.sh", "--prompt-file", task, "--apply"]);
     assert.ok(out.code === 0 || out.code === 1, out.stdout + out.stderr);
     assert.match(out.stdout, /TDD (passed|failed)/);
+  });
+
+  it("repeats a ping-pong build in one worktree until the review passes", async (t) => {
+    const sb = await sandbox(t, "ping-pong");
+    const result = await pingPong({
+      repo: sb.repo, scratchpad: path.dirname(sb.repo), env: { ...process.env, OPENCODE_COMPANION_DATA: sb.dataDir }, model: MODEL,
+      plan: WORD("pong.txt", "draft"), verify: "test -f pong.txt", rounds: 3,
+      review: (worktree) => (/^final\s*$/.test(fs.readFileSync(path.join(worktree, "pong.txt"), "utf8"))
+        ? [] : ["pong.txt: the review changed the requirement; the file must now contain exactly the word final. Replace its content."]),
+    });
+    assert.equal(result.passed, true, result.findings.join("\n"));
+    assert.ok(result.jobs.length >= 2);
+    assert.equal(repoFileExists(sb, "pong.txt"), false);
+    await result.finish("apply");
+    assert.match(readRepoFile(sb, "pong.txt"), /^final\s*$/);
   });
 
   it("splits a goal with fanout-split and judges a best-of", async (t) => {

@@ -33,8 +33,8 @@ Wait with the loop of the `opencode:opencode-runtime` skill: `wait-and-result <j
 
 ## Each round: check and review
 
-1. Verify: run the verify command yourself in the worktree. Find it with `git -C "<repo>" worktree list --porcelain` (the entry on `refs/heads/opencode/<job-id>`). Run it as `sh -c 'cd "<worktree>" && <cmd>'`: the command allows only `sh` and `git`, so a bare `npm test` or `cd` would stop to ask the user. Or read `verify` in the build report.
-2. Diff: `git -C "<worktree>" status --short` and `git -C "<worktree>" diff <base>`, where `<base>` is `git -C "<repo>" merge-base HEAD opencode/<job-id>`. Read new untracked files too.
+1. Verify: run the verify command yourself in the worktree. All rounds share the worktree and branch of round 1. Find it with `git -C "<repo>" worktree list --porcelain` (the entry on `refs/heads/opencode/<round-1-job-id>`). Run it as `sh -c 'cd "<worktree>" && <cmd>'`: the command allows only `sh` and `git`, so a bare `npm test` or `cd` would stop to ask the user. Or read `verify` in the build report.
+2. Diff: `git -C "<worktree>" status --short` and `git -C "<worktree>" diff <base>`, where `<base>` is `git -C "<repo>" merge-base HEAD opencode/<round-1-job-id>`. Read new untracked files too.
 3. Review as Claude, against the plan and the acceptance criteria. Look for bugs, missing requirements, broken edge cases, unrelated changes. Ignore style.
 4. Decide:
    - Pass: verify passed and nothing blocks. Stop the loop.
