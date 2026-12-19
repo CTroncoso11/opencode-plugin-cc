@@ -7,7 +7,7 @@ import { routeModel, type EscalationStep } from "../../lib/model-routing.ts";
 import { getConfig } from "../../lib/config.ts";
 import { usageForSession } from "../../lib/usage.ts";
 import { readPrompt } from "../../lib/args.ts";
-import { connectChecked, printJobReport } from "../../lib/cli.ts";
+import { printJobReport } from "../../lib/cli.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { findJob } from "../../lib/job-control.ts";
 import {
@@ -25,6 +25,7 @@ import { ReviewOptions, type ReviewFlags } from "../domain/flags.ts";
 import type { AdversarialRecord, AdversarialResult, AdversaryChoice, ReviewRecord, ReviewTarget } from "../domain/review.ts";
 import { emptyUsage, usageOrNull } from "../domain/usage.ts";
 import { verdictRecord } from "../domain/verdict.ts";
+import { connectChecked } from "../connect.ts";
 import { attempt, attemptPromise, defectsAsFailures, legacyErrorOfFailure, UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { AuditLog, AuditLogLive } from "../services/AuditLog.ts";
@@ -251,9 +252,7 @@ export const runReview = (
     const adversary = settings.adversarial ? yield* legacy(() => adversarialModel(workspace, model)) : null;
     const adversaryModel = adversary?.model;
     const fallbacks = yield* legacy(() => reviewFallbacks(workspace));
-    if (adversaryModel) yield* legacy(() => parseModel(adversaryModel));
-    const client = yield* legacyPromise(() => connectChecked(workspace, model));
-    if (adversaryModel && adversaryModel !== model) yield* legacyPromise(() => validateModel(client, adversaryModel));
+    const client = yield* connectChecked(workspace, { models: [model, adversaryModel] });
 
     let record: ReviewRecord = { scope: settings.scope, focus: settings.focus, cache: null, adversarial: null };
     const job = yield* legacy(() => createJobRecord(workspace, "review", {

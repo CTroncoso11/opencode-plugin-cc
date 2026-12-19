@@ -7,12 +7,10 @@
 import fs from "node:fs";
 import { Clock, Console, Effect, Layer } from "effect";
 import { runVerifyCommand } from "../lib/verify.ts";
-import { connectChecked } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { childAttempt } from "../lib/attempts.ts";
 import { findJob, isActiveJob, type StoredJob } from "../lib/job-control.ts";
 import { isRecord, isStringArray, numberValue, recordField, type JsonRecord } from "../lib/json.ts";
-import { parseModel, validateModel } from "../lib/opencode-server.ts";
 import {
   createChildJob, describeApply, entryFromJob, entryNumbers, isApplicable, markOverlaps, parentEntries, requireParent, statTotals,
 } from "../lib/parallel.ts";
@@ -22,6 +20,7 @@ import { createJobRecord, jobCancelled, type JobLog } from "../lib/tracked-jobs.
 import type { ParallelApplyOutcome, ChildSpec, ParallelEntry } from "./domain/parallel.ts";
 import type { WorktreeInfo } from "./domain/worktree.ts";
 import { CommandFailedError, fromLegacy, NotFoundError, UsageError, type CompanionFailure } from "./errors.ts";
+import { connectChecked } from "./connect.ts";
 import { awaitJobReport, runJobs, type JobWaitServices } from "./job-wait.ts";
 import { legacy, legacyPromise } from "./legacy.ts";
 import { AuditLogLive } from "./services/AuditLog.ts";
@@ -41,12 +40,7 @@ const REFRESH_CONCURRENCY = 4;
 
 /** Connect once and reject any unknown model before a job is created. */
 export const checkModels = (workspace: string, models: ReadonlyArray<string | null>): Effect.Effect<void, CompanionFailure> =>
-  legacyPromise(async () => {
-    const unique = [...new Set(models.filter((model): model is string => !!model))];
-    for (const model of unique) parseModel(model);
-    const client = await connectChecked(workspace, undefined);
-    for (const model of unique) await validateModel(client, model);
-  });
+  Effect.asVoid(connectChecked(workspace, { models }));
 
 export interface Base {
   readonly base: string;

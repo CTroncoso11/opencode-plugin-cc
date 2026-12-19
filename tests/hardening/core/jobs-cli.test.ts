@@ -4,7 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
-import { commandContext, connectChecked, printJobReport, requireJob } from "../../../plugins/opencode/src/lib/cli.ts";
+import { connectChecked, type ConnectNames } from "../../../plugins/opencode/src/core/connect.ts";
+import { toPromise } from "../../../plugins/opencode/src/core/promise.ts";
+import { commandContext, printJobReport, requireJob } from "../../../plugins/opencode/src/lib/cli.ts";
 import { setCommandName } from "../../../plugins/opencode/src/lib/command-name.ts";
 import {
   activeChildJobs, enrichJob, findJob, isFlowChild, latestTaskSession, locateJob, readJob, resolveCancelableJob, toStoredJob, workspaceJobs,
@@ -151,14 +153,15 @@ test("a command context parses options, resolves the workspace and runs the vali
 });
 
 test("connectChecked validates the model and agent before returning a client", async (t) => {
+  const connect = (names?: ConnectNames) => toPromise(connectChecked("/workspace", names));
   const { baseUrl } = await serveV2(t);
   withEnv(t, { OPENCODE_SERVER_URL: baseUrl, OPENCODE_SERVER_PASSWORD: "fixture" });
-  const client = await connectChecked("/workspace", undefined);
+  const client = await connect();
   assert.equal(client.serverInfo.url, baseUrl);
-  await assert.rejects(connectChecked("/workspace", "not-a-model"), isCompanionError(EXIT.USAGE, /Invalid model/));
-  await assert.rejects(connectChecked("/workspace", "nobody/x"), isCompanionError(EXIT.USAGE, /Unknown (provider|model)/));
-  await assert.rejects(connectChecked("/workspace", undefined, { agent: "no-such-agent" }), isCompanionError(EXIT.USAGE, /Unknown agent/));
-  await connectChecked("/workspace", undefined, { agent: "build" });
+  await assert.rejects(connect({ models: ["not-a-model"] }), isCompanionError(EXIT.USAGE, /Invalid model/));
+  await assert.rejects(connect({ models: ["nobody/x"] }), isCompanionError(EXIT.USAGE, /Unknown (provider|model)/));
+  await assert.rejects(connect({ agent: "no-such-agent" }), isCompanionError(EXIT.USAGE, /Unknown agent/));
+  await connect({ agent: "build" });
 });
 
 test("a tracked job moves through pending, running and completed, and tells its listeners", async (t) => {

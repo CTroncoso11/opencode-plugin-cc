@@ -4,7 +4,7 @@
 
 import { Effect, Layer } from "effect";
 import { readPrompt, type ParsedOptions } from "../lib/args.ts";
-import { connectChecked, requireJob } from "../lib/cli.ts";
+import { requireJob } from "../lib/cli.ts";
 import type { ExitCode } from "../lib/errors.ts";
 import { readJob, type StoredJob } from "../lib/job-control.ts";
 import { stringField } from "../lib/json.ts";
@@ -13,6 +13,7 @@ import { generateJobId, type StateData } from "../lib/state.ts";
 import { launchTask, type WaitWindow } from "../lib/task-launch.ts";
 import { createJobRecord } from "../lib/tracked-jobs.ts";
 import { validateVerifyOptions } from "../lib/verify.ts";
+import { connectChecked } from "./connect.ts";
 import { UsageError, type CompanionFailure } from "./errors.ts";
 import { legacy, legacyPromise } from "./legacy.ts";
 import { Settings, SettingsLive } from "./services/Settings.ts";
@@ -82,7 +83,7 @@ export const startApproval = ({ workspace: cwdWorkspace, ref, options, noteWords
     const model = explicit
       ? (yield* (yield* Settings).model(String(explicit), { workspace, command: "task" })).model ?? null
       : stringField(plan["request"], "model") ?? null;
-    yield* legacyPromise(() => connectChecked(workspace, model ?? undefined));
+    yield* connectChecked(workspace, { models: [model] });
 
     const id = generateJobId("task");
     const request = { taskText: notes, agentName: "build", isWrite: true, resumeSessionId: plan.opencodeSessionId, model, flags };

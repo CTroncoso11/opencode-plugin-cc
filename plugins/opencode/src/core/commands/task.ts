@@ -2,7 +2,7 @@ import { Clock, Effect, Layer } from "effect";
 import { escalationChain, routeModel } from "../../lib/model-routing.ts";
 import { isolateLateWriter, isolationMode, taskIsolation } from "../../lib/isolation.ts";
 import { readPrompt } from "../../lib/args.ts";
-import { connectChecked, requireJob } from "../../lib/cli.ts";
+import { requireJob } from "../../lib/cli.ts";
 import { getConfig } from "../../lib/config.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { isActiveJob, latestTaskSession, workspaceJobs } from "../../lib/job-control.ts";
@@ -13,6 +13,7 @@ import { createJobRecord } from "../../lib/tracked-jobs.ts";
 import { previewRun } from "../costs/preview-gate.ts";
 import { layer as approvalLayer, startApproval } from "../approval.ts";
 import { TaskOptions, type TaskFlags } from "../domain/flags.ts";
+import { connectChecked } from "../connect.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks, type ExtendedInput } from "../legacy.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
@@ -78,7 +79,7 @@ const createTaskJob = ({ options, raw, positional, workspace }: TaskInput): Effe
       });
     }
     const resumeSessionId = yield* resumeSessionOf(options, workspace);
-    yield* legacyPromise(() => connectChecked(workspace, model, { agent: options.agent }));
+    yield* connectChecked(workspace, { models: [model], agent: options.agent });
 
     const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, profile: routing["profile"] ?? null, flags: raw };
     const isolationRequest = { mode: isolationMode(raw), isWrite, resumeSessionId };

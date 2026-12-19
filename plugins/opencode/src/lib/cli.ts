@@ -9,7 +9,6 @@ import { readJson } from "./fs.ts";
 import { enrichJob, findJob, locateJob, type StoredJob } from "./job-control.ts";
 import { jobReferenceMiss, watchdogStopKind } from "./jobs.ts";
 import { isRecord, stringField, type JsonRecord } from "./json.ts";
-import { connect, parseModel, validateAgent, validateModel, type ConnectedClient } from "./opencode-server.ts";
 import { jobDataPath } from "./state.ts";
 import { resolveJobWorkspace, resolveWorkspace } from "./workspace.ts";
 
@@ -46,15 +45,6 @@ export async function commandContext(
   const workspace = await resolve(workspaceOption(options));
   for (const validate of full.validators) validate(options, positional, workspace);
   return { options, positional, workspace };
-}
-
-/** Connect to OpenCode and reject an unknown model or agent before any job is created. */
-export async function connectChecked(workspace: string, model: string | undefined, { agent }: { readonly agent?: string | undefined } = {}): Promise<ConnectedClient> {
-  if (model) parseModel(model);
-  const client = await connect({ cwd: workspace });
-  if (model) await validateModel(client, model);
-  if (agent) await validateAgent(client, agent);
-  return client;
 }
 
 /** A stored job and its data file, for a report. */
