@@ -8,7 +8,7 @@ import type {
   ApplyPatchOptions, ApplyResult, DiscardResult, JobWorktreeDiff, PatchChange, SnapshotObjects, SnapshotPatch, WorktreeInfo,
 } from "../domain/worktree.ts";
 import { GitError, WorktreeConflictError } from "../errors.ts";
-import { gitOutput, gitSucceeds, gitText } from "../git-command.ts";
+import { gitOutput, gitSucceeds, gitText } from "../git.ts";
 import { removeFolder } from "../remove-folder.ts";
 import { deleteRefs, ignoredFiles, pinnedRefs, pinSnapshots, unpinSnapshots } from "../snapshot-refs.ts";
 import { Git, GitLive } from "./Git.ts";

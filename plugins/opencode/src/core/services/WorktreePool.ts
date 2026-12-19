@@ -13,7 +13,7 @@ import {
   linkModules, poolPaths, poolSize, poolSlots, poolStatus, renameWorktree, SHARED_MODULES, unlinkSharedModules, type PoolPaths, type PoolStatus,
 } from "../../lib/worktree-pool-files.ts";
 import { GitError } from "../errors.ts";
-import { gitSucceeds } from "../git-command.ts";
+import { gitSucceeds } from "../git.ts";
 import { poolLock } from "../pool-lock.ts";
 import { removeFolder } from "../remove-folder.ts";
 import { Process, ProcessLive } from "./Process.ts";

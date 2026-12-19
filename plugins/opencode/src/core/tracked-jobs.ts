@@ -9,6 +9,7 @@ import type { StoredJob } from "../lib/job-control.ts";
 import { formatModel, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import { jobChanges } from "../lib/session-diff.ts";
 import { jobDataPath } from "../lib/state.ts";
+import { runSignal } from "../lib/run-signal.ts";
 import { sessionMessages } from "../lib/usage.ts";
 import {
   cancelledBeforeFinish, completeJobIn, failTrackedJob, finishedListeners, jobCancelled, jobUsageSince, settleTimeout, startTrackedJob, summaryOf,
@@ -182,5 +183,5 @@ export const announceWaitingPromise = (workspace: string, jobId: string): Promis
 
 /** runTrackedJob for a promise-based runner: rejects with the runner's own error. */
 export const runTrackedJobPromise = <R extends TrackedResult>(workspace: string, jobId: string, runner: (log: JobLog) => Promise<R>): Promise<R> =>
-  toPromise(trackedJob(workspace, jobId, (log) => attemptPromise(() => runner(log))).pipe(Effect.provide(layer)));
+  toPromise(trackedJob(workspace, jobId, (log) => attemptPromise(() => runner(log))).pipe(Effect.provide(layer)), runSignal());
 

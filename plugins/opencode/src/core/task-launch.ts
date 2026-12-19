@@ -10,6 +10,7 @@ import { printJobReport } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { isRecord, stringField, type JsonRecord } from "../lib/json.ts";
 import { entryArgs } from "../lib/plugin-paths.ts";
+import { runSignal } from "../lib/run-signal.ts";
 import type { LaunchOptions } from "../lib/task-launch.ts";
 import { attempt, CommandFailedError, type CompanionFailure } from "./errors.ts";
 import { awaitJobReport, layer as waitLayer, type JobWaitServices } from "./job-wait.ts";
@@ -26,7 +27,8 @@ export type LaunchServices = JobWaitServices | Process | RoutingServices;
  * Run `<subcommand> --job-id <jobId> --cwd <workspace>` in a detached process
  * that logs to the job's log. It is not a child of this process, so it keeps
  * running when a blocking call is killed. The job is queued before the process
- * starts and gets its pid right after, so cancel can stop it. Gives the pid.
+ * starts and gets its pid right after, so cancel can stop it: an interruption
+ * waits until the pid is stored. Gives the pid.
  */
 export const spawnJobProcess = (workspace: string, jobId: string, subcommand: string): Effect.Effect<number, CompanionFailure, Process | StateStore> =>
   Effect.gen(function* () {
@@ -44,7 +46,7 @@ export const spawnJobProcess = (workspace: string, jobId: string, subcommand: st
     );
     yield* store.upsertJob(workspace, { id: jobId, pid });
     return pid;
-  });
+  }).pipe(Effect.uninterruptible);
 
 /**
  * Start the background worker of a task job. The worker reads the prompt from
@@ -81,4 +83,4 @@ export const spawnJobProcessPromise = (workspace: string, jobId: string, subcomm
   toPromise(spawnJobProcess(workspace, jobId, subcommand).pipe(Effect.provide(layer)));
 
 export const launchTaskPromise = (workspace: string, job: { readonly id: string; readonly request?: unknown }, options?: LaunchOptions): Promise<ExitCode> =>
-  toPromise(launchTask(workspace, job, options).pipe(Effect.provide(layer)));
+  toPromise(launchTask(workspace, job, options).pipe(Effect.provide(layer)), runSignal());

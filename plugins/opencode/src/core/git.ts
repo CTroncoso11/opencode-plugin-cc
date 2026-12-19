@@ -7,6 +7,8 @@ import path from "node:path";
 import { Effect } from "effect";
 import { literalPathspec, type GitOptions, type PrivateIndexEnv } from "../lib/git.ts";
 import type { SnapshotDiff } from "./domain/worktree.ts";
+import type { RunOptions } from "../lib/process.ts";
+import { GitError } from "./errors.ts";
 import { Process } from "./services/Process.ts";
 
 /** Trimmed stdout, or null when git fails. */
@@ -14,6 +16,18 @@ export const gitOutput = (cwd: string, args: ReadonlyArray<string>, options: Git
   Effect.flatMap(Process, (proc) => proc.run("git", args, { cwd, ...options })).pipe(
     Effect.map(({ stdout, exitCode }) => (exitCode === 0 ? stdout.trim() : null)),
   );
+
+/** Run git and return stdout, or fail with git's own message. */
+export const gitText = (cwd: string, args: ReadonlyArray<string>, options: Omit<RunOptions, "cwd"> = {}) =>
+  Effect.gen(function* () {
+    const { stdout, stderr, exitCode } = yield* (yield* Process).run("git", args, { cwd, ...options });
+    if (exitCode !== 0) return yield* new GitError({ message: `git ${args[0]} failed: ${(stderr || stdout).trim()}` });
+    return stdout;
+  });
+
+/** Whether a git command succeeds. */
+export const gitSucceeds = (cwd: string, args: ReadonlyArray<string>) =>
+  Effect.map(gitOutput(cwd, args), (output) => output !== null);
 
 /** The git repository root of a directory, or null outside a repository. */
 export const getGitRoot = (cwd: string) => gitOutput(cwd, ["rev-parse", "--show-toplevel"]);
