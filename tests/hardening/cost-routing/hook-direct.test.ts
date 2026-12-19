@@ -1,3 +1,4 @@
+import { callHookPromise } from "../../../plugins/opencode/src/core/job-hooks.ts";
 import "./fixtures/fast-polling.ts";
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
@@ -90,7 +91,7 @@ describe("the cost-limits hook called directly", () => {
   it("sets a completion timeout with a grace period when --timeout is given", async (t) => {
     dataDir(t);
     const { ctx, updates } = await context(t, { flags: { timeout: "2m", "max-steps": "3" } });
-    await hook().onBeforePrompt?.(ctx);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
     assert.equal(ctx.timeoutMs, 120_000 + 60_000);
     assert.deepEqual(updates, [{ limits: { maxSteps: 3, timeoutMs: 120_000 } }]);
   });
@@ -98,7 +99,7 @@ describe("the cost-limits hook called directly", () => {
   it("leaves the completion timeout alone without --timeout, and records no limits", async (t) => {
     dataDir(t);
     const { ctx, updates } = await context(t);
-    await hook().onBeforePrompt?.(ctx);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
     assert.equal(ctx.timeoutMs, undefined);
     assert.deepEqual(updates, []);
   });
@@ -107,15 +108,15 @@ describe("the cost-limits hook called directly", () => {
     dataDir(t);
     const { ctx, aborts } = await context(t);
     const bare: JobContext = { ...ctx, options: {} };
-    await hook().onBeforePrompt?.(bare);
-    await hook().onProgress?.(bare, snapshot);
+    await callHookPromise(() => hook().onBeforePrompt?.(bare));
+    await callHookPromise(() => hook().onProgress?.(bare, snapshot));
     assert.deepEqual(aborts, []);
   });
 
   it("ignores progress for a run it did not see start", async (t) => {
     dataDir(t);
     const { ctx, aborts, logs } = await context(t, { failMessages: true });
-    await hook().onProgress?.(ctx, snapshot);
+    await callHookPromise(() => hook().onProgress?.(ctx, snapshot));
     assert.deepEqual([aborts, logs], [[], []]);
   });
 
@@ -123,8 +124,8 @@ describe("the cost-limits hook called directly", () => {
     dataDir(t);
     useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: undefined });
     const { ctx, aborts, logs } = await context(t, { flags: { "max-cost": "0.1" }, failMessages: true });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onProgress?.(ctx, snapshot);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
+    await callHookPromise(() => hook().onProgress?.(ctx, snapshot));
     assert.deepEqual([aborts, logs], [[], []]);
   });
 
@@ -133,9 +134,9 @@ describe("the cost-limits hook called directly", () => {
     useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: "0" });
     t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
     const { ctx, aborts, logs } = await context(t, { flags: { timeout: "1ms", "max-cost": "9" }, failMessages: true });
-    await hook().onBeforePrompt?.(ctx);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
     t.mock.timers.tick(5);
-    await hook().onProgress?.(ctx, snapshot);
+    await callHookPromise(() => hook().onProgress?.(ctx, snapshot));
     assert.deepEqual(aborts, ["timeout: the task ran longer than 1ms"]);
     assert.deepEqual(logs, []);
   });
@@ -144,8 +145,8 @@ describe("the cost-limits hook called directly", () => {
     dataDir(t);
     useEnv(t, { OPENCODE_WATCHDOG_INTERVAL_MS: "0" });
     const { ctx, aborts, logs } = await context(t, { flags: { timeout: "10m" }, failMessages: true });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onProgress?.(ctx, snapshot);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
+    await callHookPromise(() => hook().onProgress?.(ctx, snapshot));
     assert.deepEqual([aborts, logs], [[], []]);
   });
 
@@ -153,9 +154,9 @@ describe("the cost-limits hook called directly", () => {
     dataDir(t);
     const { ctx, updates, logs } = await context(t, { flags: { "max-steps": "1" } });
     upsertJob(ctx.workspace, { id: ctx.job.id, usage: usage(1, 5) });
-    await hook().onAfterRun?.(ctx, ok);
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onAfterRun?.(ctx, { ok: false });
+    await callHookPromise(() => hook().onAfterRun?.(ctx, ok));
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
+    await callHookPromise(() => hook().onAfterRun?.(ctx, { ok: false }));
     assert.deepEqual(warningsOf(updates), []);
     assert.deepEqual(logs, []);
   });
@@ -164,8 +165,8 @@ describe("the cost-limits hook called directly", () => {
     dataDir(t);
     const { ctx, updates, logs } = await context(t, { flags: { "max-steps": "1", "max-cost": "0.5" } });
     upsertJob(ctx.workspace, { id: ctx.job.id, usage: usage(1, 5) });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onAfterRun?.(ctx, ok);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
+    await callHookPromise(() => hook().onAfterRun?.(ctx, ok));
     const warnings = ["budget: job cost $1.00 passed the limit of $0.50", "budget: 5 steps passed the limit of 1"];
     assert.deepEqual(updates.at(-1), { limitWarnings: warnings });
     assert.deepEqual(logs, [`[watchdog] limits passed: ${warnings.join("; ")}`]);
@@ -174,18 +175,18 @@ describe("the cost-limits hook called directly", () => {
   it("does not warn about a run within its limits, or one without a stored usage", async (t) => {
     dataDir(t);
     const { ctx, updates } = await context(t, { flags: { "max-steps": "9" } });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onAfterRun?.(ctx, ok);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
+    await callHookPromise(() => hook().onAfterRun?.(ctx, ok));
     upsertJob(ctx.workspace, { id: ctx.job.id, usage: usage(1, 2) });
-    await hook().onAfterRun?.(ctx, ok);
+    await callHookPromise(() => hook().onAfterRun?.(ctx, ok));
     assert.deepEqual(warningsOf(updates), []);
   });
 
   it("measures the changes itself after the run when the job has none stored, and tolerates a failure", async (t) => {
     dataDir(t);
     const { ctx, updates } = await context(t, { flags: { "max-files": "1" } });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onAfterRun?.(ctx, ok);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
+    await callHookPromise(() => hook().onAfterRun?.(ctx, ok));
     assert.deepEqual(warningsOf(updates), []);
   });
 
@@ -193,8 +194,8 @@ describe("the cost-limits hook called directly", () => {
     dataDir(t);
     const { ctx, updates } = await context(t, { flags: { "max-files": "1", "max-lines": "5" }, failMessages: true });
     upsertJob(ctx.workspace, { id: ctx.job.id, filesChanged: { files: ["a", "b"], lines: 9 } });
-    await hook().onBeforePrompt?.(ctx);
-    await hook().onAfterRun?.(ctx, ok);
+    await callHookPromise(() => hook().onBeforePrompt?.(ctx));
+    await callHookPromise(() => hook().onAfterRun?.(ctx, ok));
     assert.deepEqual(updates.at(-1), { limitWarnings: ["size: 2 files changed, more than the limit of 1", "size: 9 lines changed, more than the limit of 5"] });
   });
 

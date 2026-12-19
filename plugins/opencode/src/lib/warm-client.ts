@@ -2,20 +2,19 @@
 // OPENCODE_COMPANION_WARM=1, a `statusline` call asks the warm process over
 // a local socket instead of loading the Effect core. Anything unexpected (no
 // daemon, another version, a timeout) falls back to the cold path; a missing
-// daemon is started in the background for the next call. No Effect here:
-// this runs before the core loads, and its whole point is a cold start that
-// loads almost nothing.
+// daemon is started in the background for the next call. The program is in
+// core/warm-client.ts; this file keeps the pure helpers and promise facades,
+// and loads the core only when the warm path is on.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExitCode } from "./errors.ts";
 import { isRecord } from "./json.ts";
-import { entryArgs, pluginRoot } from "./plugin-paths.ts";
-import { spawnOrphan } from "./process.ts";
+import type net from "node:net";
+import { pluginRoot } from "./plugin-paths.ts";
 import { dataRoot } from "./state.ts";
 
 export const WARM_ENV = "OPENCODE_COMPANION_WARM";
@@ -114,78 +113,29 @@ export function parseReply(line: string): WarmReply {
   return { kind: "fallback", reason: "malformed reply" };
 }
 
-/** Connect to the warm process; null when none answers in time. */
-export function connectWarm(socket: string, timeoutMs = CONNECT_TIMEOUT_MS): Promise<net.Socket | null> {
-  return new Promise((resolve) => {
-    const client = net.connect(socket);
-    const fail = () => {
-      client.destroy();
-      resolve(null);
-    };
-    const timer = setTimeout(fail, timeoutMs);
-    client.once("connect", () => {
-      clearTimeout(timer);
-      client.off("error", fail);
-      resolve(client);
-    });
-    client.once("error", () => {
-      clearTimeout(timer);
-      fail();
-    });
-  });
+const loadCore = () => Promise.all([import("../core/warm-client.ts"), import("../core/promise.ts")]);
+
+/** Connect to the warm process; null when none answers in time. The caller destroys the socket (exchange does). */
+export async function connectWarm(socket: string, timeoutMs = CONNECT_TIMEOUT_MS): Promise<net.Socket | null> {
+  const [core, { toPromise }] = await loadCore();
+  return toPromise(core.openWarm(socket, timeoutMs));
 }
 
-/** Send one JSON line and read the one-line reply. */
-export function exchange(client: net.Socket, message: unknown, timeoutMs = REPLY_TIMEOUT_MS): Promise<WarmReply> {
-  return new Promise((resolve) => {
-    let data = "";
-    const finish = (reply: WarmReply) => {
-      clearTimeout(timer);
-      client.destroy();
-      resolve(reply);
-    };
-    const timer = setTimeout(() => finish({ kind: "fallback", reason: "timeout" }), timeoutMs);
-    client.setEncoding("utf8");
-    client.on("data", (chunk: string) => {
-      data += chunk;
-      const end = data.indexOf("\n");
-      if (end >= 0) finish(parseReply(data.slice(0, end)));
-    });
-    client.once("error", () => finish({ kind: "fallback", reason: "connection lost" }));
-    client.once("close", () => finish(parseReply(data)));
-    client.write(`${JSON.stringify(message)}\n`);
-  });
+/** Send one JSON line and read the one-line reply; the socket is destroyed afterwards. */
+export async function exchange(client: net.Socket, message: unknown, timeoutMs = REPLY_TIMEOUT_MS): Promise<WarmReply> {
+  const [core, { toPromise }] = await loadCore();
+  return toPromise(core.exchange(client, message, timeoutMs));
 }
 
 /** What Claude Code pipes to the status line: JSON read until the stream ends or 300 ms pass; null otherwise. */
-export function readStdinJson(stdin: NodeJS.ReadStream = process.stdin): Promise<unknown> {
-  if (stdin.isTTY) return Promise.resolve(null);
-  return new Promise((resolve) => {
-    let data = "";
-    const done = () => {
-      clearTimeout(timer);
-      stdin.off("data", onData);
-      stdin.destroy();
-      try {
-        resolve(data.trim() ? JSON.parse(data) : null);
-      } catch {
-        resolve(null);
-      }
-    };
-    const onData = (chunk: string) => {
-      data += chunk;
-    };
-    const timer = setTimeout(done, STDIN_WAIT_MS);
-    stdin.setEncoding("utf8");
-    stdin.on("data", onData);
-    stdin.once("end", done);
-    stdin.once("error", done);
-  });
+export async function readStdinJson(stdin: NodeJS.ReadStream = process.stdin): Promise<unknown> {
+  const [core, { toPromise }] = await loadCore();
+  return toPromise(core.readStdinJson(stdin));
 }
 
-/** Start `daemon serve` outside the caller's process tree; errors are ignored. */
+/** Start `daemon serve` outside the caller's process tree in the background; errors are ignored. */
 export function startWarmDaemon(): void {
-  spawnOrphan(process.execPath, entryArgs("opencode-companion.mjs", ["daemon", "serve"]), { cwd: os.homedir() }).catch(() => undefined);
+  loadCore().then(([core, { toPromise }]) => toPromise(core.startWarmDaemon)).catch(() => undefined);
 }
 
 /** The marker of the last start attempt, in the temp folder: a status line never writes to the data folder. */
@@ -194,13 +144,19 @@ export function daemonStartMarker(root: string = dataRoot()): string {
   return path.join(os.tmpdir(), `opencode-companion-warm-${hash}.start`);
 }
 
-/** Start the daemon unless an attempt was made within the backoff, so a daemon that cannot start is not respawned by every call; whether it started. */
-export function startWarmDaemonBackoff(marker = daemonStartMarker(), start: () => void = startWarmDaemon, now = Date.now()): boolean {
+/** Whether no start attempt was made within the backoff. */
+export function daemonStartDue(marker: string, now: number): boolean {
   try {
-    if (now - fs.statSync(marker).mtimeMs < DAEMON_START_BACKOFF_MS) return false;
+    return now - fs.statSync(marker).mtimeMs >= DAEMON_START_BACKOFF_MS;
   } catch {
     // No marker: the daemon was never started from here.
+    return true;
   }
+}
+
+/** Start the daemon unless an attempt was made within the backoff, so a daemon that cannot start is not respawned by every call; whether it started. */
+export function startWarmDaemonBackoff(marker = daemonStartMarker(), start: () => void = startWarmDaemon, now = Date.now()): boolean {
+  if (!daemonStartDue(marker, now)) return false;
   try {
     fs.writeFileSync(marker, String(now));
   } catch {
@@ -218,23 +174,27 @@ export type WarmOutcome =
 
 /** Ping the warm process: its version and pid, or null when none answers. */
 export async function pingWarm(socket = warmSocketPath()): Promise<{ readonly version: string; readonly pid: number } | null> {
-  const client = await connectWarm(socket);
-  if (!client) return null;
-  const reply = await exchange(client, { control: "ping" });
-  return reply.kind === "pong" ? { version: reply.version, pid: reply.pid } : null;
+  const [core, { toPromise }] = await loadCore();
+  return toPromise(core.pingWarm(socket));
 }
 
 /** Ask the warm process to stop; whether one answered. */
 export async function stopWarm(socket = warmSocketPath()): Promise<boolean> {
-  const client = await connectWarm(socket);
-  if (!client) return false;
-  await exchange(client, { control: "stop" });
-  return true;
+  const [core, { toPromise }] = await loadCore();
+  return toPromise(core.stopWarm(socket));
+}
+
+/** Ask the warm process to run a command; the output is printed once, only for a complete reply. */
+export async function runWarm(name: string, argv: ReadonlyArray<string>, socket = warmSocketPath()): Promise<WarmOutcome> {
+  const [core, { toPromise }] = await loadCore();
+  return toPromise(core.runWarm(name, argv, socket));
 }
 
 /**
  * Run a command through the warm process when OPENCODE_COMPANION_WARM=1
- * allows it, else (or when it declines) with `cold`.
+ * allows it, else (or when it declines) with `cold`. The cold run is started
+ * at most once, and never after the warm output was printed. Without the
+ * opt-in nothing of Effect loads.
  */
 export async function warmOrCold(name: string, argv: ReadonlyArray<string>, cold: () => Promise<ExitCode>): Promise<ExitCode> {
   if (!warmEnabled(name)) return cold();
@@ -243,20 +203,4 @@ export async function warmOrCold(name: string, argv: ReadonlyArray<string>, cold
   if (outcome.kind === "cold") return cold();
   const { runColdWithInput } = await import("../core/warm.ts");
   return runColdWithInput(argv, outcome.input);
-}
-
-/** Ask the warm process to run a command. */
-export async function runWarm(name: string, argv: ReadonlyArray<string>, socket = warmSocketPath()): Promise<WarmOutcome> {
-  const client = await connectWarm(socket);
-  if (!client) {
-    startWarmDaemonBackoff();
-    return { kind: "cold" };
-  }
-  const input = await readStdinJson();
-  const request: WarmRequest = { version: warmVersion(), command: name, argv, cwd: process.cwd(), input };
-  const reply = await exchange(client, request);
-  if (reply.kind !== "done") return { kind: "cold-with-input", input };
-  if (reply.stdout) process.stdout.write(reply.stdout);
-  if (reply.stderr) process.stderr.write(reply.stderr);
-  return { kind: "done", exitCode: reply.exitCode };
 }

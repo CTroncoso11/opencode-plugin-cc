@@ -4,7 +4,7 @@
 import { getConfig } from "./config.ts";
 import { isFinishedJob, readJob, type StoredJob } from "./job-control.ts";
 import { isStringArray, recordField, type JsonRecord } from "./json.ts";
-import { loadState, updateState, type JobData } from "./state.ts";
+import { loadState, updateState, type JobData, type StateData } from "./state.ts";
 
 export const CROSS_REVIEW_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_FILES_LISTED = 15;
@@ -53,24 +53,36 @@ export function pendingCrossReviews(workspace: string, { sessionId, now = Date.n
 }
 
 /**
+ * Mark the jobs that need a cross-review as announced in `state`; the claimed
+ * entries, none when there is nothing to claim (the state is then unchanged).
+ */
+export function claimIn(state: StateData, workspace: string, { sessionId, now = Date.now() }: PendingOptions, notifiedAt: string): CrossReviewEntry[] {
+  const claimed: CrossReviewEntry[] = [];
+  const ids = new Set(pendingIn(state.jobs ?? [], sessionId, now).map((job) => job.id));
+  if (ids.size === 0) return claimed;
+  state.jobs = (state.jobs ?? []).map((job) => {
+    if (!ids.has(job.id)) return job;
+    claimed.push({ workspace, job: readJob(job) });
+    return { ...job, crossReview: { notifiedAt } };
+  });
+  return claimed;
+}
+
+/**
  * Take the jobs that need a cross-review and mark them as announced in one
  * locked update, so hooks that run together never announce the same job twice.
+ * The hook uses the program in core/cross-review.ts, which skips the write
+ * when nothing is claimed.
  */
 export function claimCrossReviews(
   workspace: string,
-  { sessionId, now = Date.now() }: PendingOptions = {},
+  options: PendingOptions = {},
   notifiedAt: string = new Date().toISOString(),
 ): CrossReviewEntry[] {
   if (!getConfig(workspace).crossReview) return [];
-  const claimed: CrossReviewEntry[] = [];
+  let claimed: CrossReviewEntry[] = [];
   updateState(workspace, (state) => {
-    const ids = new Set(pendingIn(state.jobs ?? [], sessionId, now).map((job) => job.id));
-    state.jobs = (state.jobs ?? []).map((job) => {
-      if (!ids.has(job.id)) return job;
-      const marked = { ...job, crossReview: { notifiedAt } };
-      claimed.push({ workspace, job: readJob(job) });
-      return marked;
-    });
+    claimed = claimIn(state, workspace, options, notifiedAt);
   });
   return claimed;
 }

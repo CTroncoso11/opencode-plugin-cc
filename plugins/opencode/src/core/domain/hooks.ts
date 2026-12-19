@@ -54,7 +54,11 @@ export interface RunResult {
   error?: Error;
 }
 
-/** A hook runs in registration order and is awaited; a hook that throws fails the job. */
+/**
+ * A hook runs in registration order and is awaited; a hook that throws fails
+ * the job. A callback may return a value, a promise or an Effect with no
+ * requirements (core/job-hooks.ts runs it); an Effect is interrupted with the run.
+ */
 export interface JobHook {
   readonly id: string;
   /** Run after every other hook of the event, for hooks that read the final model and prompt (the cost estimate). */

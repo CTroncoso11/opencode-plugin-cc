@@ -2,14 +2,14 @@
 // Packs register them from src/lib/job-hooks/*.ts; with no hook registered a
 // task runs as before.
 
-import type { JobContext, JobHook, JobHookEvent, ProgressSnapshot, RunResult } from "../core/domain/hooks.ts";
+import { JOB_HOOK_EVENTS, type JobContext, type JobHook, type JobHookEvent, type ProgressSnapshot, type RunResult } from "../core/domain/hooks.ts";
 import type { JobRecord } from "../core/domain/job.ts";
 import type { CompanionClient } from "./opencode-server.ts";
 import { upsertJob } from "./state.ts";
 
 export type { JobContext, JobHook, JobHookEvent, ProgressSnapshot, RunResult };
 
-const EVENTS: ReadonlyArray<JobHookEvent> = ["onBeforePrompt", "onProgress", "onAfterRun"];
+const EVENTS: ReadonlyArray<JobHookEvent> = JOB_HOOK_EVENTS;
 const hooks = new Map<string, JobHook>();
 
 /** Stops a task run on behalf of a hook. Its message is the stop reason. */
@@ -95,32 +95,25 @@ export function createJobContext({
   return ctx;
 }
 
-/** Run every hook registered for `event`, then stop if one of them aborted. */
-export async function runJobHooks(event: "onBeforePrompt", ctx: JobContext): Promise<void>;
-export async function runJobHooks(event: "onProgress", ctx: JobContext, snapshot: ProgressSnapshot): Promise<void>;
-export async function runJobHooks(event: "onAfterRun", ctx: JobContext, result: RunResult): Promise<void>;
-export async function runJobHooks(event: JobHookEvent, ctx: JobContext, payload?: ProgressSnapshot | RunResult): Promise<void> {
-  for (const hook of listJobHooks(event)) {
-    if (event === "onBeforePrompt") await hook.onBeforePrompt?.(ctx);
-    else if (event === "onProgress" && payload !== undefined && "terminal" in payload) await hook.onProgress?.(ctx, payload);
-    else if (event === "onAfterRun" && payload !== undefined && "ok" in payload) await hook.onAfterRun?.(ctx, payload);
-  }
-  ctx.signal.throwIfAborted();
+/**
+ * Run every hook registered for `event`, then stop if one of them aborted. A
+ * promise facade of the program in src/core/job-hooks.ts, loaded on first use.
+ */
+export function runJobHooks(event: "onBeforePrompt", ctx: JobContext): Promise<void>;
+export function runJobHooks(event: "onProgress", ctx: JobContext, snapshot: ProgressSnapshot): Promise<void>;
+export function runJobHooks(event: "onAfterRun", ctx: JobContext, result: RunResult): Promise<void>;
+export function runJobHooks(event: JobHookEvent, ctx: JobContext, payload?: ProgressSnapshot | RunResult): Promise<void> {
+  return Promise.all([import("../core/job-hooks.ts"), import("../core/promise.ts")])
+    .then(([{ runHooks }, { toPromise }]) => toPromise(runHooks(event, ctx, payload)));
 }
 
 /**
  * Run every onAfterRun hook, also after one of them throws: a thrown error
  * fails the run like `result.ok = false`, and the later hooks see it. The
- * first error is kept in `result.error`.
+ * first error is kept in `result.error`. A promise facade of runAfterRun in
+ * src/core/job-hooks.ts.
  */
-export async function runAfterRunHooks(ctx: JobContext, result: RunResult): Promise<void> {
-  for (const hook of listJobHooks("onAfterRun")) {
-    try {
-      await hook.onAfterRun?.(ctx, result);
-    } catch (error) {
-      result.error ??= error instanceof Error ? error : new Error(String(error));
-      result.ok = false;
-    }
-  }
-  ctx.signal.throwIfAborted();
+export function runAfterRunHooks(ctx: JobContext, result: RunResult): Promise<void> {
+  return Promise.all([import("../core/job-hooks.ts"), import("../core/promise.ts")])
+    .then(([{ runAfterRun }, { toPromise }]) => toPromise(runAfterRun(ctx, result)));
 }

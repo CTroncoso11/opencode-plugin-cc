@@ -7,7 +7,9 @@
 // Each job is announced once. A hook never fails the session.
 
 import process from "node:process";
-import { messageOf } from "./lib/errors.ts";
+import { Console, Effect, Layer, Option } from "effect";
+import { attempt, attemptPromise } from "./core/errors.ts";
+import { runHook } from "./core/hook-main.ts";
 import { readHookInput, type HookInput } from "./lib/hook-input.ts";
 import type { JsonRecord } from "./lib/json.ts";
 
@@ -36,40 +38,40 @@ export function cwdArguments(toolInput: JsonRecord = {}, { windows = process.pla
   });
 }
 
-async function main(): Promise<void> {
+const program = Effect.gen(function* () {
   if (event !== "PostToolUse" && event !== "Stop") return;
-  const input = readHookInput();
+  const input = yield* attempt(readHookInput);
   if (event === "PostToolUse" && (input.agent_id || !isCompanionCall(input))) return;
 
-  const { resolveWorkspace } = await import("./lib/workspace.ts");
-  const { claimCrossReviews, crossReviewMessage } = await import("./lib/cross-review.ts");
+  const { resolveWorkspace } = yield* Effect.promise(() => import("./lib/workspace.ts"));
+  const { crossReviewMessage } = yield* Effect.promise(() => import("./lib/cross-review.ts"));
+  const { claimCrossReviews } = yield* Effect.promise(() => import("./core/cross-review.ts"));
   const folders = [
     ...(event === "PostToolUse" ? cwdArguments(input.tool_input) : []),
     input.cwd, process.env["CLAUDE_PROJECT_DIR"],
   ].filter((folder): folder is string => Boolean(folder));
   const workspaces = new Set<string>();
   for (const folder of folders) {
-    try {
-      workspaces.add(await resolveWorkspace(folder));
-    } catch {
-      // A folder that no longer exists has nothing to review.
-    }
+    // A folder that no longer exists has nothing to review.
+    const workspace = yield* Effect.option(attemptPromise(() => resolveWorkspace(folder)));
+    if (Option.isSome(workspace)) workspaces.add(workspace.value);
   }
-  const entries = [...workspaces].flatMap((workspace) => claimCrossReviews(workspace, { sessionId: input.session_id }));
+  const claimed = yield* Effect.forEach([...workspaces], (workspace) => claimCrossReviews(workspace, { sessionId: input.session_id }));
+  const entries = claimed.flat();
   if (entries.length === 0) return;
 
   const message = crossReviewMessage(entries);
   const output = event === "Stop"
     ? { decision: "block", reason: message }
     : { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: message } };
-  process.stdout.write(`${JSON.stringify(output)}\n`);
-}
+  yield* Console.log(JSON.stringify(output));
+}).pipe(Effect.provide(Layer.unwrap(Effect.promise(() => import("./core/services/StateStore.ts").then((m) => m.StateStoreWithLock)))));
 
 /** Run as a script, not when a test imports the helpers. */
 const isEntry = import.meta.main === true || /cross-review-hook\.(?:mjs|ts)$/.test(process.argv[1] ?? "");
 
 if (isEntry) {
-  main().catch((err: unknown) => {
-    process.stderr.write(`opencode cross-review hook: ${messageOf(err)}\n`);
+  void runHook(program, (message) => {
+    process.stderr.write(`opencode cross-review hook: ${message}\n`);
   });
 }
