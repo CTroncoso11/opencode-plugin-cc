@@ -45,6 +45,11 @@ async function listen(t: TestContext, socket: string, onLine: (connection: net.S
       onLine(connection, line);
     });
   });
+  if (process.platform !== "win32") {
+    const folder = path.dirname(socket);
+    fs.mkdirSync(folder, { recursive: true });
+    t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  }
   await new Promise<void>((resolve) => server.listen(socket, resolve));
   t.after(() => {
     for (const connection of peer.connections) connection.destroy();

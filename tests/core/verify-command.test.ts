@@ -45,5 +45,6 @@ test("interrupting the run kills the command and waits until it is gone", async 
     return started;
   }));
 
-  assert.equal(isProcessAlive(pid), false, "the command is gone when the interruption has finished");
+  // On Linux a killed process stays listed until init reaps it.
+  await until("the command to be gone", () => !isProcessAlive(pid));
 });
