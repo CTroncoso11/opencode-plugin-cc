@@ -9,6 +9,8 @@ import { CancelOptions } from "../domain/flags.ts";
 import { UsageError } from "../errors.ts";
 import { cancel as cancelJob, cancelChildren, layer as cancelLayer } from "../job-cancel.ts";
 import { legacy, loadPacks } from "../legacy.ts";
+import { releaseStoppedRunner } from "../queue-file.ts";
+import { FileLockLive } from "../services/FileLock.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 
 /** The parent jobs whose children run in worktrees. */
@@ -57,6 +59,7 @@ const named = (ref: string, cwdWorkspace: string) =>
     const attempt = lastAttempt(workspace, job);
     if (stillRuns(attempt)) return { job: attempt, workspace } as const;
     const children = job.type && PARENT_TYPES.has(job.type) ? yield* cancelChildren(workspace, job.id) : [];
+    if (job.type === "queue") yield* releaseStoppedRunner(workspace, job.id);
     const outcome: CancelOutcome = {
       workspace, jobId: job.id, cancelled: [], children,
       already: { id: attempt.id, status: attempt.status ?? "unknown", via: attempt.id === job.id ? null : job.id },
@@ -80,6 +83,7 @@ export const cancelJobRef = (ref: string | undefined, cwdWorkspace: string) =>
     if (!("job" in target)) return target;
     const { job, workspace } = target;
     const cancelled = yield* cancelJob(workspace, job);
+    if (job.type === "queue") yield* releaseStoppedRunner(workspace, job.id);
     const isChild = (id: string) => {
       const record = findJob(workspace, id);
       const routing = record?.["routing"];
@@ -115,4 +119,4 @@ export const cancel = (argv: ReadonlyArray<string>) =>
     return EXIT.OK;
   });
 
-export const layer = Layer.mergeAll(cancelLayer, WorkspaceOnGit);
+export const layer = Layer.mergeAll(cancelLayer, FileLockLive, WorkspaceOnGit);

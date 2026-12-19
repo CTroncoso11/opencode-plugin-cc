@@ -257,6 +257,24 @@ describe("queue runs", () => {
     assert.equal(stopped[0]?.status, "cancelled");
   });
 
+  for (const runnerStatus of ["running", "cancelled"]) {
+    it(`cancel releases the queue of a ${runnerStatus} runner that was killed before it could`, async (t) => {
+      const repo = await useRepo(t);
+      const server = await serveV2(t);
+      const run = cli(t, server.baseUrl);
+      useDataDir(t, run.dataDir);
+      for (const text of ["Reply one", "Reply two"]) await run("queue", "add", "--cwd", repo, text);
+      const runner = createJobRecord(repo, "queue", { status: runnerStatus });
+      const child = createJobRecord(repo, "task", { status: "running", parentJobId: runner.id });
+      const [first, second] = readQueue(repo).items;
+      fs.writeFileSync(queueFile(repo), JSON.stringify({ runner: runner.id, items: [{ ...first, status: "running", jobId: child.id }, second] }));
+      const cancelled = await run("cancel", runner.id, "--cwd", repo);
+      assert.equal(cancelled.exitCode, 0, cancelled.stderr);
+      assert.equal(readQueue(repo).runner, null);
+      assert.deepEqual(items(repo), ["cancelled", "queued"]);
+    });
+  }
+
   it("refuses to start a second runner while one runs, and takes tasks added meanwhile", async (t) => {
     const repo = await useRepo(t);
     const gate = Promise.withResolvers<undefined>();

@@ -5,7 +5,7 @@ import { findJob } from "../../lib/job-control.ts";
 import { isRecord } from "../../lib/json.ts";
 import { createChildJob, deriveTitle, parentMaxWait, taskRequest, withTaskOptions } from "../../lib/parallel.ts";
 import {
-  claimIn, enqueueIn, findItem, isRunnerAlive, newItem, queueFile, readQueue, reconcileQueue, updateItemIn, type QueueFile, type QueueItem,
+  claimIn, enqueueIn, findItem, isRunnerAlive, newItem, reconcileQueue, updateItemIn, type QueueItem,
 } from "../../lib/queue.ts";
 import { generateJobId } from "../../lib/state.ts";
 import { startTaskWorker } from "../../lib/task-launch.ts";
@@ -13,13 +13,13 @@ import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { createJobRecord } from "../../lib/tracked-jobs.ts";
 import { QueueOptions, type QueueFlags } from "../domain/flags.ts";
 import type { ParallelEntry } from "../domain/parallel.ts";
-import { CommandFailedError, fromLegacy, NotFoundError, UsageError, type CompanionFailure } from "../errors.ts";
-import { writeJsonAtomic } from "../fs.ts";
+import { CommandFailedError, NotFoundError, UsageError } from "../errors.ts";
 import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
 import { runJobs } from "../job-wait.ts";
 import { checkModels, isCancelled, launchParent, saveEntries, settleChild } from "../parallel.ts";
+import { changeQueue, modifyQueue } from "../queue-file.ts";
 import { AuditLogLive } from "../services/AuditLog.ts";
-import { FileLock, FileLockLive } from "../services/FileLock.ts";
+import { FileLockLive } from "../services/FileLock.ts";
 import { JobHealerLive } from "../services/JobHealer.ts";
 import { ProcessLive } from "../services/Process.ts";
 import { StateStoreWithLock } from "../services/StateStore.ts";
@@ -28,24 +28,6 @@ import { trackedJob } from "../task-runner.ts";
 import { nowIso } from "../time.ts";
 
 const ACTIONS: ReadonlyArray<string> = ["add", "list", "remove", "clear", "run"];
-
-/**
- * Read, change and write the queue file under its lock; the lock is dropped
- * on interruption too. A failed change writes nothing.
- */
-const changeQueue = <A, E>(workspace: string, change: (queue: QueueFile, now: string) => Effect.Effect<A, E>): Effect.Effect<A, E | CompanionFailure, FileLock> =>
-  Effect.scoped(Effect.gen(function* () {
-    const file = queueFile(workspace);
-    yield* (yield* FileLock).lock(`${file}.lock`);
-    const now = yield* nowIso;
-    const queue = readQueue(workspace);
-    const result = yield* change(queue, now);
-    yield* Effect.uninterruptible(writeJsonAtomic(file, queue));
-    return result;
-  }));
-
-const modifyQueue = <A>(workspace: string, change: (queue: QueueFile, now: string) => A): Effect.Effect<A, CompanionFailure, FileLock> =>
-  changeQueue(workspace, (queue, now) => Effect.try({ try: () => change(queue, now), catch: fromLegacy }));
 
 const reconciled = (workspace: string) =>
   modifyQueue(workspace, (queue, now) => {
