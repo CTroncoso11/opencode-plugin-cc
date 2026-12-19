@@ -10,7 +10,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { errorCode } from "./errors.ts";
-import { entryArgs } from "./plugin-paths.ts";
 import { windowsCommandLine, windowsProcessRows, type ProcessRow } from "./win-processes.ts";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -172,40 +171,12 @@ export function opencodeServiceCommand(): string[] | undefined {
   return [bin, "serve", "--service"];
 }
 
-/** Run a command to completion; a spawn failure is exit code 1 with the error on stderr. */
-export function runCommand(cmd: string, args: string[], opts: RunOptions = {}): Promise<CommandResult> {
-  return new Promise((resolve) => {
-    const env = mergeEnv(opts.env);
-    let proc: ChildProcess;
-    try {
-      const spec = buildSpawnCommand(cmd, args, { env });
-      proc = spawn(spec.command, spec.args, {
-        stdio: [opts.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-        cwd: opts.cwd,
-        env,
-        windowsHide: true,
-        windowsVerbatimArguments: spec.windowsVerbatimArguments ?? false,
-      });
-    } catch (err) {
-      resolve({ stdout: "", stderr: String(err), exitCode: 1 });
-      return;
-    }
-    let stdout = "";
-    let stderr = "";
-    proc.stdout?.on("data", (d: Buffer | string) => (stdout += String(d)));
-    proc.stderr?.on("data", (d: Buffer | string) => (stderr += String(d)));
-    const abort = () => killProcessTree(proc.pid);
-    opts.signal?.addEventListener("abort", abort, { once: true });
-    const settle = (result: CommandResult) => {
-      opts.signal?.removeEventListener("abort", abort);
-      resolve(result);
-    };
-    proc.on("close", (exitCode) => settle({ stdout, stderr, exitCode: exitCode ?? 1 }));
-    proc.on("error", (err) => settle({ stdout, stderr: stderr + String(err), exitCode: 1 }));
-    if (opts.signal?.aborted) abort();
-    if (opts.input !== undefined) proc.stdin?.end(opts.input);
-  });
-}
+/**
+ * Run a command to completion; a spawn failure is exit code 1 with the error on stderr.
+ * Facade of the Process program; it loads Effect on first use.
+ */
+export const runCommand = (cmd: string, args: string[], opts: RunOptions = {}): Promise<CommandResult> =>
+  import("../core/lib-facades.ts").then((facades) => facades.runCommand(cmd, args, opts));
 
 /** Spawn a detached background process with no console window. */
 export function spawnDetached(cmd: string, args: string[], opts: DetachedOptions = {}): ChildProcess {
@@ -241,38 +212,10 @@ export interface OrphanSpec {
  * Start a detached process through a short-lived launcher, so the process is
  * not a child of the caller. Killing the caller's process tree (a Bash
  * timeout, Esc in Claude Code, `taskkill /T`) then leaves it running.
- * Resolves to the pid of the started process.
+ * Resolves to the pid of the started process. Facade of the Process program.
  */
-export function spawnOrphan(cmd: string, args: string[], opts: DetachedOptions = {}): Promise<number> {
-  const spec: OrphanSpec = { cmd, args, cwd: opts.cwd, logFile: opts.logFile };
-  return new Promise((resolve, reject) => {
-    const launcher = spawn(process.execPath, entryArgs("lib/orphan-launcher.mjs", [JSON.stringify(spec)]), {
-      stdio: ["ignore", "pipe", "pipe"],
-      cwd: opts.cwd,
-      env: mergeEnv(opts.env),
-      windowsHide: true,
-    });
-    let stdout = "";
-    let stderr = "";
-    // The detached process may inherit the launcher's pipes on Windows, so the
-    // pid line is the signal, not the pipes closing.
-    const finish = (error: Error | null, pid?: number) => {
-      launcher.stdout.destroy();
-      launcher.stderr.destroy();
-      launcher.unref();
-      if (pid) resolve(pid);
-      else reject(error ?? new Error("the launcher reported no pid"));
-    };
-    launcher.stdout.on("data", (chunk: Buffer) => {
-      stdout += String(chunk);
-      const pid = Number.parseInt(stdout, 10);
-      if (stdout.includes("\n") && pid > 0) finish(null, pid);
-    });
-    launcher.stderr.on("data", (chunk: Buffer) => (stderr += String(chunk)));
-    launcher.once("error", (err) => finish(err));
-    launcher.once("close", (code) => finish(new Error(stderr.trim() || `the launcher exited with code ${code}`)));
-  });
-}
+export const spawnOrphan = (cmd: string, args: string[], opts: DetachedOptions = {}): Promise<number> =>
+  import("../core/lib-facades.ts").then((facades) => facades.spawnOrphan(cmd, args, opts));
 
 export function isProcessAlive(pid: number | null | undefined): boolean {
   if (!pid) return false;

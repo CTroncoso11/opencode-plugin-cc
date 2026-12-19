@@ -24,6 +24,8 @@ const MAX_BUNDLE_BYTES = 400 * 1024;
 const HOOK_MODULES = [
   "lib/errors.ts", "lib/file-lock.ts", "lib/fs.ts", "lib/git.ts", "lib/inbox.ts", "lib/job-control.ts", "lib/jobs.ts", "lib/json.ts",
   "lib/plugin-paths.ts", "lib/process.ts", "lib/state.ts", "lib/win-processes.ts", "lib/workspace.ts",
+  // Loaded on the first git or process call of the facades in lib/process.ts, git.ts, git-state.ts and workspace.ts.
+  "core/errors.ts", "core/git.ts", "core/lib-facades.ts", "core/promise.ts", "core/services/Git.ts", "core/services/Process.ts", "core/services/Workspace.ts", "lib/run-signal.ts",
 ];
 
 const COMMAND_MODULES = [

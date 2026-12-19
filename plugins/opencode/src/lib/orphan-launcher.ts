@@ -1,5 +1,6 @@
 // Started by spawnOrphan: starts one detached process, prints its pid and
 // exits, so the process is not in the caller's process tree.
+// Plain on purpose: a standalone script that does one synchronous spawn and must start fast.
 
 import { messageOf } from "./errors.ts";
 import { isRecord, isStringArray, stringField } from "./json.ts";
