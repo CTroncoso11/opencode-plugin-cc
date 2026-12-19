@@ -92,7 +92,9 @@ test("once the patch is written, an interruption waits until the job records say
     worktree: {
       folders: [WORKTREE.path],
       diff: DIFF,
-      applyPatch: (change) => Effect.sleep("1 second").pipe(Effect.as({ applied: true, files: change.files, conflicts: [] })),
+      applyPatch: (change, options) => options.checkOnly
+        ? Effect.succeed({ applied: false, files: change.files, conflicts: [] })
+        : Effect.sleep("1 second").pipe(Effect.as({ applied: true, files: change.files, conflicts: [] })),
     },
   });
   await Effect.runPromise(Effect.gen(function* () {
@@ -105,6 +107,27 @@ test("once the patch is written, an interruption waits until the job records say
   }).pipe(Effect.provide(Layer.mergeAll(layer, TestConsole.layer, TestClock.layer()))));
   assert.equal(recorder.states.length, 1, "the apply was recorded");
   assert.deepEqual(recorder.discarded, [WORKTREE.path]);
+});
+
+test("an interruption during the checks before the write changes and records nothing", async () => {
+  const { layer, recorder } = worldWith([isolated()], {
+    worktree: {
+      folders: [WORKTREE.path],
+      diff: DIFF,
+      applyPatch: (change, options) => options.checkOnly
+        ? Effect.sleep("1 second").pipe(Effect.as({ applied: false, files: change.files, conflicts: [] }))
+        : Effect.sleep("1 second").pipe(Effect.as({ applied: true, files: change.files, conflicts: [] })),
+    },
+  });
+  await Effect.runPromise(Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(applyIsolatedJob(WORKSPACE, isolated(), WORKTREE, false));
+    yield* Effect.yieldNow;
+    yield* Fiber.interrupt(fiber);
+  }).pipe(Effect.provide(Layer.mergeAll(layer, TestConsole.layer, TestClock.layer()))));
+  assert.deepEqual(recorder.patches.map((entry) => entry.options.checkOnly), [true], "only the check started");
+  assert.deepEqual(recorder.states, []);
+  assert.deepEqual(recorder.pinned, []);
+  assert.deepEqual(recorder.discarded, []);
 });
 
 test("discard drops a pending worktree's changes and its pins; after apply it removes only the leftover worktree", async () => {
