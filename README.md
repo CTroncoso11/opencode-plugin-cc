@@ -2,8 +2,6 @@
 
 Use OpenCode from inside Claude Code for code reviews or to delegate tasks.
 
-Maintained by [Cristian Troncoso](https://github.com/CTroncoso11) at
-[CTroncoso11/opencode-plugin-cc](https://github.com/CTroncoso11/opencode-plugin-cc).
 It continues [armedi/opencode-plugin-cc](https://github.com/armedi/opencode-plugin-cc)
 (the OpenCode V2 port of [tasict/opencode-plugin-cc](https://github.com/tasict/opencode-plugin-cc)),
 with safe prompt passing on Windows, `--cwd` and `--prompt-file`, job lookup by ID,
