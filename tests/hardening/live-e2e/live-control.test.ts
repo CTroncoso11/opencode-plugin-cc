@@ -6,6 +6,8 @@ import { expectCode, jobId, LIVE, LIVE_TIMEOUT_MS, MODEL, readRepoFile, repoFile
 
 const FLAGS = ["--model", MODEL];
 const TWO_FILES = "Create one.txt containing one. Then, in a separate tool call, create two.txt containing two. Reply done.";
+/** The write needs the word from the read, so the model cannot do both in one step. */
+const TWO_STEPS = "Read word.txt. Then create two.txt containing exactly the word you read. Reply done.";
 
 describe("live E2E: step timeline", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS * 2 }, () => {
   it("shows each step's diff and rolls back to a step", async (t) => {
@@ -20,8 +22,8 @@ describe("live E2E: step timeline", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS * 2 
   });
 
   it("pauses at a checkpoint until the inbox item is answered", async (t) => {
-    const sb = await sandbox(t, "checkpoint");
-    const id = jobId(expectCode(await sb.run(["task", "--background", "--checkpoint-every", "1", ...FLAGS, TWO_FILES]), 0));
+    const sb = await sandbox(t, "checkpoint", { "word.txt": "marmalade\n" });
+    const id = jobId(expectCode(await sb.run(["task", "--background", "--checkpoint-every", "1", ...FLAGS, TWO_STEPS]), 0));
     await waitFor(async () => (/waiting for input/i.test((await sb.run(["status", id])).stdout) ? true : undefined), "the checkpoint pause", 180_000);
     await waitFor(async () => {
       const status = (await sb.run(["status", id])).stdout;
@@ -30,6 +32,6 @@ describe("live E2E: step timeline", { skip: !LIVE, timeout: LIVE_TIMEOUT_MS * 2 
     }, "the job to finish after its checkpoints", 300_000, 2000);
     const report = expectCode(await sb.run(["wait-and-result", id, "--max-wait", "300"]), 0);
     assert.match(report, /\*\*Time\*\*: .*waiting/);
-    assert.match(readRepoFile(sb, "two.txt"), /two/);
+    assert.match(readRepoFile(sb, "two.txt"), /marmalade/);
   });
 });
