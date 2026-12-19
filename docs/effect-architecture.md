@@ -5,8 +5,8 @@ version `@opencode/client` already depends on. Everything that waits, retries,
 locks, can be cancelled, starts a process or holds a resource is an Effect
 program in `plugins/opencode/src/core/`. `plugins/opencode/src/lib/` keeps pure
 functions and short synchronous helpers, and the few promise functions listed
-under "Code without Effect, on purpose". The hooks and the start of every
-subcommand load no Effect at run time. This document is the design.
+under "Code without Effect, on purpose". The start of every subcommand
+loads no Effect until the subcommand runs. This document is the design.
 
 Read [build.md](build.md) first: it explains the bundles, the strict
 TypeScript settings and the lint rules this design relies on.
@@ -33,7 +33,7 @@ plugins/opencode/src/
   opencode-companion.ts, *-hook.ts   entry points; bundled into dist/<name>.mjs
   api.ts, script-runner.ts           code mode: the promise-based API and the script runner
 plugins/opencode/src/lib/
-  *.ts                 pure functions, types and short synchronous helpers, no Effect at run time; shared by the hooks and the core
+  *.ts                 pure functions, types and short synchronous helpers, no Effect; shared by the hooks and the core
   commands.ts          subcommand names; runCommand loads core/main.ts lazily
   errors.ts            exit codes and CompanionError
   jobs.ts              pure job helpers (match, sort, enrich, phase, duration, title, watchdog kind)
@@ -82,16 +82,16 @@ Command programs get a service with `yield* Name`; the command module exports
 | `CompanionConfig` | Values read once from the environment (Claude session ID, setup retry delay) | environment |
 | `Settings` | v3 settings: global, then per workspace, with defaults | on `src/lib/config.ts` |
 | `Process` | `which`, `run`, `isAlive`, `runsScript`, `killTree`, `spawnOrphan`, `scoped` child | native on `src/lib/process.ts` |
-| `Git` | `root`, `snapshot`, `diff`, `changes` | on `src/lib/git.ts` |
+| `Git` | `root`, `snapshot`, `diff`, `changes` | native on `Process` (`core/git.ts`) |
 | `Workspace` | Resolve `--cwd` to the git root | on `Git` |
 | `FileLock` | Scoped cross-process lock | native (`Schedule` retries, `LockTimeoutError`) |
 | `StateStore` | Read and update `state.json`, job logs | native; `modify` under `FileLock` with an atomic write |
-| `JobHealer` | Reconcile jobs that finished on the server while their worker died | on `src/lib/auto-heal.ts` |
+| `JobHealer` | Reconcile jobs that finished on the server while their worker died | on `core/auto-heal.ts` |
 | `JobPruner` | Remove old job records and files, sweep snapshot pins | plans with `src/lib/prune.ts`, writes through `StateStore.modify` |
-| `OpenCode` | The V2 service: probe, version, providers, models, last activity, background jobs, sessions, prompts, server commands | promise client, decodes with Schema |
+| `OpenCode` | The V2 service: probe, version, providers, models, last activity, background jobs, sessions, prompts, server commands | `core/opencode/` on the V2 client, decodes with Schema |
 | `Inbox` | Questions and permissions a session waits on, and their answers | on `OpenCode` and `StateStore` |
-| `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` |
-| `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | on `src/lib/worktree-files.ts` |
+| `ReviewGate` | The stop gate baseline | on `core/gate-state.ts` |
+| `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | native on `Git`, `Process` and `WorktreePool` |
 | `AuditLog` | Audit lines of finished jobs, decoded with Schema | native on `src/lib/audit.ts` |
 | `PriceCache` | `<data dir>/prices.json`, decoded with Schema | native |
 | `Pricing` | The price table: the fresh cache, else the server's model prices (cached), else the stale cache; `pricing.fallback` fills the gaps; TTL on `Clock` | on `OpenCode`, `Settings`, `PriceCache` (`makePricing(source)` for other sources) |
@@ -114,7 +114,7 @@ Rules:
 
 `OpenCode.createSession` makes a session, `OpenCode.prompt` admits a prompt
 and waits until the session settles (server events, with polling as the
-fallback; `src/lib/session-events.ts`). Interruption interrupts the session on
+fallback; `src/core/opencode/session-wake.ts`). Interruption interrupts the session on
 the server.
 
 ### Why the promise client, not the Effect client
