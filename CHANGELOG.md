@@ -4,6 +4,58 @@ All notable changes to this project are listed here. Release entries are
 written by release-please from Conventional Commits; see
 [docs/release.md](docs/release.md). The 3.0.0 highlights are written by hand.
 
+## [3.1.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.0.0...source-v3.1.0) (2026-12-19)
+
+
+### Features
+
+* add a code mode API and a script runner ([e67fb8b](https://github.com/CTroncoso11/opencode-plugin-cc/commit/e67fb8bc0619f00934e8fff9186744f5768d6c1e))
+* add an MCP server on the code mode API ([0066d57](https://github.com/CTroncoso11/opencode-plugin-cc/commit/0066d578b76829e89365b59eced3631b6e060af5))
+* add open, save-recipe, diff, update, dashboard and selftest commands and remote job notifications ([599cd18](https://github.com/CTroncoso11/opencode-plugin-cc/commit/599cd182d12330e53ea3d8eff02147243638dcc3))
+* add the opencode-code-mode skill ([b8fd71e](https://github.com/CTroncoso11/opencode-plugin-cc/commit/b8fd71efa8658ce3a7e6f488d9a9c5ec60593b73))
+* **api:** expose the pack task options, a generic command call and MCP estimate, topic and cheap-first ([8aab054](https://github.com/CTroncoso11/opencode-plugin-cc/commit/8aab0544b64b17db79a393aa80da751d138bece1))
+* **control:** stall detection, checkpoints, step history and time breakdown ([5612024](https://github.com/CTroncoso11/opencode-plugin-cc/commit/561202445cead3f4b2aed6c849bd032421fb019a))
+* costs pack with estimates, budgets, reports, dry run, batch and billing check ([28e823a](https://github.com/CTroncoso11/opencode-plugin-cc/commit/28e823a8bf9c3074825c3cfc8c3c9bbce44fde59))
+* flow files, tdd, fanout-split, judge and ping-pong ([21f1d62](https://github.com/CTroncoso11/opencode-plugin-cc/commit/21f1d6213172c949d5f12b85cc2e104ecfad4f9c))
+* model routing pack (cheap-first, review models, fallback, adaptive, local tier, verdicts) ([28feec5](https://github.com/CTroncoso11/opencode-plugin-cc/commit/28feec519b2fd7a17d095d1e3f329663c654b9c3))
+* **platform:** warm companion, worktree pool, faster Windows process listing and resource hygiene ([5da8a2a](https://github.com/CTroncoso11/opencode-plugin-cc/commit/5da8a2aad25b23475eadcbc7c7addc7e8d3ae6f1))
+* **policy:** approval rules per path, team config file, signed audit export ([3741f1d](https://github.com/CTroncoso11/opencode-plugin-cc/commit/3741f1d953a1125f4028cdc4909db681cec23f63))
+* prompt pack - sticky sessions, result reuse, shorter prompts, codegraph ([fdcc4dd](https://github.com/CTroncoso11/opencode-plugin-cc/commit/fdcc4ddaeaff457dc0d486ef11a3c8acb01ae5a0))
+* **review:** verdict for every review, model fallback and routed dry runs ([f227c01](https://github.com/CTroncoso11/opencode-plugin-cc/commit/f227c01159f7e2e0a58d64eff9e3fd052a55c641))
+* shared base for the next packs ([6674be5](https://github.com/CTroncoso11/opencode-plugin-cc/commit/6674be5c1ef7bbd815b5148755e2d52a0bb1793d))
+* tell API callers the review job id before the review runs ([48a6ab2](https://github.com/CTroncoso11/opencode-plugin-cc/commit/48a6ab2831140e26fdd768f8088bd547b2eac593))
+* typed agent results, GitHub issue and CI fix commands, and scheduled tasks ([139cfc9](https://github.com/CTroncoso11/opencode-plugin-cc/commit/139cfc95372e30e51c9add9fe3c3564177625ec1))
+* waiting notifications, notifications.minSeconds, and open-pr checks and published state ([d21c1a4](https://github.com/CTroncoso11/opencode-plugin-cc/commit/d21c1a4b159966b2e7420926ab3fc912698e80c9))
+
+
+### Bug Fixes
+
+* **cancel:** interrupt the session until it stays idle ([7eedd1e](https://github.com/CTroncoso11/opencode-plugin-cc/commit/7eedd1e88786b853ad42290d58ea6dc9b785486e))
+* close six review findings (log rotation restore, waiting notices, ++ secret scan, open-pr reuse, published state docs, verdictless review cache) ([f6dbc5b](https://github.com/CTroncoso11/opencode-plugin-cc/commit/f6dbc5bad527b920963ccb2d4889a8f45fb26044))
+* close the gate findings on shell quoting, team rules, locks and Windows schedules ([3ad4baf](https://github.com/CTroncoso11/opencode-plugin-cc/commit/3ad4baf7eed641f76170e2ef6d58e339f3de7e55))
+* confine the MCP tools to the project and split changes into apply and discard ([4ba4517](https://github.com/CTroncoso11/opencode-plugin-cc/commit/4ba45178536e1ba5c8b558acb6488cf1b93e9ba2))
+* **control:** log step-hook failures, share snapshotAfter, test rollback conflict ([ce25bc1](https://github.com/CTroncoso11/opencode-plugin-cc/commit/ce25bc181133db573786e1b633e7795ec36e1d7e))
+* **costs:** trusted provider base URLs, locked stores, surfaced batch and alert errors, dry run on fanout and best-of ([5eb6096](https://github.com/CTroncoso11/opencode-plugin-cc/commit/5eb60961e8d7edec5e2e55a410680131e2980432))
+* **flows:** check tdd red scope, split paths, judge gate and flow verify reuse ([013745e](https://github.com/CTroncoso11/opencode-plugin-cc/commit/013745e7a10e46f855ecc4d01005b4b3a5a5abff))
+* harden the code mode API and the script runner ([7b1e2da](https://github.com/CTroncoso11/opencode-plugin-cc/commit/7b1e2da4ab657ad432978a2fe2e763fb4eb0df62))
+* **integrations:** make open-pr resumable, stage only job files, set PATH in scheduler launcher ([f5664b0](https://github.com/CTroncoso11/opencode-plugin-cc/commit/f5664b0b5d9214827a840c696480d97ac85dd96b))
+* **platform:** lock audit appends and log rotation, claim-time worktree age, daemon start backoff, verified WMI script, release hygiene ([a49c98c](https://github.com/CTroncoso11/opencode-plugin-cc/commit/a49c98c88b92039057475320f7fa36452f04a482))
+* **policy:** block model routing in team files, warn on broken team file, cache team layer, tidy audit export ([ab97808](https://github.com/CTroncoso11/opencode-plugin-cc/commit/ab978083f5075103df8cf8e238c337a1793c6afd))
+* prompt pack keeps Effect off the hook path, keys reuse on attachments and flags ([b19a8f4](https://github.com/CTroncoso11/opencode-plugin-cc/commit/b19a8f4b0cbd3e8beec8181f0c69726a2206b05c))
+* rotate job logs by rename so no appended line is lost ([2805926](https://github.com/CTroncoso11/opencode-plugin-cc/commit/2805926e334881c92604aa1999652b9d1a53e170))
+* **routing:** request a verdict on native reviews, skip plan-first outcomes ([bcf39ef](https://github.com/CTroncoso11/opencode-plugin-cc/commit/bcf39efa94a6602d1a65a68d3714694cb7d8708d))
+* selftest removes its own job record and files ([b9e599f](https://github.com/CTroncoso11/opencode-plugin-cc/commit/b9e599f47aa8d9bbbc5bc02ecd453bae86a1ece6))
+* time out local server probes with Effect and parse bundle imports with TypeScript ([8025e17](https://github.com/CTroncoso11/opencode-plugin-cc/commit/8025e17497eb83d8b6270ecd999c04c27b6c1734))
+* **ux:** notify only jobs of 30s or more, report delivery failures, map waiting-input, label selftest task, exit 0 on update lookup failure ([d74b9bf](https://github.com/CTroncoso11/opencode-plugin-cc/commit/d74b9bf33a72722212adf69050263ba0c2a29e2e))
+
+
+### Performance Improvements
+
+* load the job healing code only when a job needs it ([ce38e97](https://github.com/CTroncoso11/opencode-plugin-cc/commit/ce38e977ffef692adc47a181da3b1e8ff9766525))
+* **setup:** load the text-only setup hints on demand ([f36c2fb](https://github.com/CTroncoso11/opencode-plugin-cc/commit/f36c2fb7852cf0ddf739780222754c4454ea96bd))
+* **skills:** cut opencode-runtime and opencode-result-handling to reference files with size budgets ([79d1d68](https://github.com/CTroncoso11/opencode-plugin-cc/commit/79d1d68aee134991458d71e0e612cbd0b4524bf3))
+* stop loading all of Effect and unused modules at start-up ([91fe454](https://github.com/CTroncoso11/opencode-plugin-cc/commit/91fe45414ec018622f1e122374c0455c0d302413))
+
 ## [3.0.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/v1.1.0...source-v3.0.0) (2026-12-18)
 
 
