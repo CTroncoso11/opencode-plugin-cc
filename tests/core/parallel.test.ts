@@ -199,7 +199,7 @@ test("applyEntries applies in order, keeps a conflicting child and skips a faile
 test("createChildren gives each child a worktree and fails a child whose worktree cannot be made", async (t) => {
   const workspace = useWorkspace(t);
   const parent = createJobRecord(workspace, "fanout", { parallel: { kind: "fanout", base: "abc", children: [] } });
-  const request = { taskText: "x", agentName: "build", isWrite: true, resumeSessionId: null, model: "a/b", flags: {} } as const;
+  const request = { taskText: "x", agentName: "build", isWrite: true, resumeSessionId: null, model: "a/b", profile: null, routing: { profile: null, source: "config" }, flags: {} } as const;
   const specs: ChildSpec[] = [{ label: "one", title: "one", request }, { label: "two", title: "two", request }];
   let calls = 0;
   const worktrees = Layer.succeed(Worktree, {

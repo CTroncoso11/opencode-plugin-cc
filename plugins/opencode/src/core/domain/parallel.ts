@@ -1,6 +1,8 @@
 // Parent jobs that run several task jobs (fanout, best-of, queue): the
 // snapshot of their children in `job.parallel`, and the queue file.
 
+import type { ModelChoice } from "./config.ts";
+
 export type ParallelKind = "fanout" | "best-of" | "queue";
 
 export interface EntryWorktree {
@@ -47,6 +49,9 @@ export type ChildRequest = {
   readonly isWrite: boolean;
   readonly resumeSessionId: null;
   readonly model: string | null;
+  readonly profile: string | null;
+  /** What chose the model; a model the caller named is never replaced by routing. */
+  readonly routing: Readonly<Pick<ModelChoice, "profile" | "source">>;
   readonly flags: Readonly<Record<string, unknown>>;
 };
 

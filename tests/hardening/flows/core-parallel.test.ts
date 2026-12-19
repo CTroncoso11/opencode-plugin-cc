@@ -252,7 +252,7 @@ describe("createChildren without worktrees", () => {
     const workspace = useWorkspace(t);
     const { layer } = world();
     const parent = createJobRecord(workspace, "queue", { parallel: { kind: "queue", base: null, children: [] } });
-    const request = { taskText: "x", agentName: "build", isWrite: true, resumeSessionId: null, model: null, flags: {} } as const;
+    const request = { taskText: "x", agentName: "build", isWrite: true, resumeSessionId: null, model: null, profile: null, routing: { profile: null, source: "config" }, flags: {} } as const;
     const { exit } = await exec(createChildren(workspace, parent.id, [{ label: "a", title: "a", request }], null), layer);
     assert.ok(Exit.isSuccess(exit));
     assert.equal(exit.value[0]?.worktree, null);

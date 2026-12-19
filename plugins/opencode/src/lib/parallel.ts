@@ -7,16 +7,18 @@
 
 import fs from "node:fs";
 import { parseMaxWait } from "./job-wait.ts";
+import type { Config } from "../core/domain/config.ts";
 import type {
   ParallelApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind,
 } from "../core/domain/parallel.ts";
 import { commandSchema, type FullOptionSchema, type OptionSchema, type OptionValidator } from "./args.ts";
 import { commandName, requireJob, type LocatedJob } from "./cli.ts";
-import { configuredModel } from "./config.ts";
+import { configuredModel, getConfig } from "./config.ts";
 import { CompanionError, EXIT, usageError } from "./errors.ts";
 import { childAttempt } from "./attempts.ts";
 import { activeChildJobs, isActiveJob, type StoredJob } from "./job-control.ts";
 import { isRecord, isStringArray, numberOrNull, recordField, stringField, stringValue, type JsonRecord } from "./json.ts";
+import { applyRoutingFlags } from "./task-routing.ts";
 import { createJobRecord } from "./tracked-jobs.ts";
 
 export type { ParallelApplyOutcome, ChildRequest, ChildSpec, EntryWorktree, ParallelEntry, ParallelInfo, ParallelKind };
@@ -72,6 +74,20 @@ export function forwardedFlags(options: Readonly<Record<string, unknown>>): Reco
   return Object.fromEntries(Object.entries(options).filter(([key]) => !NOT_FORWARDED.has(key)));
 }
 
+/**
+ * The flags of one child. The parent's routing flags were set without a
+ * model; a child with its own model gets the ones a task with --model gets.
+ */
+export function childFlags(options: Readonly<Record<string, unknown>>, model: string | undefined, config: () => Config): Record<string, unknown> {
+  const flags = forwardedFlags(options);
+  if (!model || !flags["cheap-first"]) return flags;
+  const { "cheap-first": _cheapFirst, "cheap-escalate": addedEscalate, ...own } = flags;
+  if (addedEscalate) delete own["escalate"];
+  const routed = { ...own, model };
+  applyRoutingFlags(routed, config());
+  return routed;
+}
+
 export interface RequestOverrides {
   readonly model?: string | undefined;
   readonly agent?: string | undefined;
@@ -80,15 +96,18 @@ export interface RequestOverrides {
 /** A task request like `task` builds, for a child job. */
 export function taskRequest(workspace: string, options: Readonly<Record<string, unknown>>, taskText: string, overrides: RequestOverrides = {}): ChildRequest {
   const agentName = overrides.agent ?? stringField(options, "agent") ?? "build";
-  const { model } = configuredModel(overrides.model ?? options["model"], { workspace, command: "task" });
-  return { taskText, agentName, isWrite: agentName !== "plan", resumeSessionId: null, model: model ?? null, flags: forwardedFlags(options) };
+  const { model, profile, source } = configuredModel(overrides.model ?? options["model"], { workspace, command: "task" });
+  return {
+    taskText, agentName, isWrite: agentName !== "plan", resumeSessionId: null, model: model ?? null, profile, routing: { profile, source },
+    flags: childFlags(options, overrides.model, () => getConfig(workspace)),
+  };
 }
 
 /** Create one child task job of a parent, and its entry number `n`. */
 export function createChildJob(workspace: string, parentId: string, spec: ChildSpec<Readonly<Record<string, unknown>>>, n: number): ParallelEntry {
   const { request } = spec;
   const model = stringValue(request["model"]) ?? null;
-  const child = createJobRecord(workspace, "task", { title: spec.title, agent: request["agentName"], model, request: { ...request }, parentJobId: parentId });
+  const child = createJobRecord(workspace, "task", { title: spec.title, agent: request["agentName"], model, request: { ...request }, routing: recordField(request, "routing"), parentJobId: parentId });
   return {
     n, jobId: child.id, label: spec.label, title: spec.title, model, status: "pending",
     files: [], insertions: 0, deletions: 0, costUSD: null, tokens: null, durationMs: null, verify: null,

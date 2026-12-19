@@ -35,6 +35,7 @@ export function applyRoutingFlags(options: ParsedOptions, config: Config): void 
   delete options["cheap-first"];
   if (plan.cheapFirst) options["cheap-first"] = true;
   if (plan.escalate !== null) options["escalate"] = plan.escalate;
+  if (plan.cheapFirst && plan.escalate !== null) options["cheap-escalate"] = true;
   if (plan.fallbackOnly) options["fallback-only"] = true;
 }
 

@@ -180,3 +180,13 @@ test("an adversarial review that disagrees gets a warning, unless warnDisagreeme
   assert.match(silent.stdout, /\*\*Adversarial Verdict\*\*/);
   assert.doesNotMatch(silent.stdout, /Warning\*\*: The reports disagree/);
 });
+
+test("a best-of candidate runs on its own model, not on the cheap or the local one", async (t) => {
+  const { run, calls } = await routed(t);
+  const repo = await createGitRepo(t);
+  assert.equal((await run("config", "--set", "routing.cheapFirst=true")).exitCode, 0);
+  assert.equal((await run("config", "--set", "routing.localModel=vendor/requested")).exitCode, 0);
+  const result = await run("best-of", "--cwd", repo, "--models", "vendor/requested,cfg/agent-model", "--verify", `node -e "0"`, "Fix the typo in the README");
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(modelSwitches(calls).map((model) => field(model, "providerID")).sort(), ["cfg", "vendor"]);
+});
