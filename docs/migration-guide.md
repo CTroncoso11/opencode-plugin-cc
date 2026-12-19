@@ -9,7 +9,7 @@ start-up baseline. This guide says where code goes and how to change it.
 | Folder | What goes there | May import |
 | --- | --- | --- |
 | `plugins/opencode/src/` | The entry points: `opencode-companion.ts`, `session-lifecycle-hook.ts`, `stop-review-gate-hook.ts`, `cross-review-hook.ts` | `src/lib`; `src/core` only through a lazy `import()` |
-| `plugins/opencode/src/lib/` | Promise-based modules: plain functions, no Effect at run time; the extension packs in `job-hooks/` and `report-sections/` | Node built-ins, `@opencode/client`, other `src/lib` modules; `import type` from `src/core/domain` |
+| `plugins/opencode/src/lib/` | Pure functions and short synchronous helpers, no Effect; the extension packs in `job-hooks/` and `report-sections/` | Node built-ins, `@opencode/client`, other `src/lib` modules; `import type` from `src/core/domain` |
 | `plugins/opencode/src/core/` | Effect code: domain Schemas, services, the subcommands | everything |
 | `plugins/opencode/scripts/run.sh` | The launcher: runs `dist/<entry>.mjs`, or `src/<entry>.ts` when there is no bundle | - |
 

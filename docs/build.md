@@ -10,7 +10,7 @@ at runtime.
 | Path | Contents |
 | --- | --- |
 | `plugins/opencode/src/` | TypeScript sources (strict, no `any`) and the entry points |
-| `plugins/opencode/src/lib/` | Promise-based modules (no Effect at run time) that the hooks and the subcommand start load, and the extension packs |
+| `plugins/opencode/src/lib/` | Pure and short synchronous modules without Effect, shared by the hooks, the subcommand start and the core, and the extension packs |
 | `plugins/opencode/src/core/` | The Effect core: domain types, services, and every subcommand |
 | `plugins/opencode/src/mcp/` | The MCP server: the stdio protocol (`json-rpc.ts`) and the tools (`tools.ts`) |
 | `plugins/opencode/scripts/run.sh` | The launcher |
@@ -186,7 +186,7 @@ Node 24.24.0 and Bun 1.4.5:
 | Bun 1.4.5 | setup | 280 | 277 | +3 | 276 | 272 |
 | Bun 1.4.5 | Stop hook | 102 | 113 | -11 | 99 | 110 |
 
-The Stop hook (review gate off) loads no Effect code; it loads the review
+The hooks run on Effect. With the review gate off the Stop hook loads only a small part of it; it loads the review
 chunk only when a stop needs a review.
 
 `setup` includes `opencode --version` and a probe of the local service, so it
