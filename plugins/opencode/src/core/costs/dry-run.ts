@@ -22,16 +22,14 @@ export interface PlannedTask {
   readonly prompt: string;
   readonly title?: string | undefined;
   readonly model?: string | undefined;
-  /** The flags of a task run; they decide its routing and escalation. */
-  readonly flags?: Readonly<Record<string, unknown>>;
+  /** The flags of the run; they decide its routing and escalation. */
+  readonly flags: Readonly<Record<string, unknown>>;
 }
 
 export interface DryRunRequest {
   readonly command: string;
   readonly workspace: string;
   readonly tasks: ReadonlyArray<PlannedTask>;
-  /** best-of: the task runs once on each of these. */
-  readonly models?: ReadonlyArray<string>;
   readonly files: ReadonlyArray<string>;
   readonly outputTokens?: number | undefined;
   readonly notes?: ReadonlyArray<string>;
@@ -41,6 +39,10 @@ const titleOf = (prompt: string): string => {
   const line = prompt.split(/\r?\n/, 1)[0]?.trim() ?? "";
   return line.length > TITLE_CHARS ? `${line.slice(0, TITLE_CHARS - 3)}...` : line;
 };
+
+/** The candidates of a best-of: the same task, once on each model. */
+export const candidateTasks = (prompt: string, models: ReadonlyArray<string>, flagsFor: (model: string) => PlannedTask["flags"]): ReadonlyArray<PlannedTask> =>
+  models.map((model) => ({ prompt, model, title: `${titleOf(prompt)} [${model}]`, flags: flagsFor(model) }));
 
 const trackedFiles = (workspace: string) =>
   Effect.gen(function* () {
@@ -52,23 +54,18 @@ const trackedFiles = (workspace: string) =>
 export const dryRunOf = (request: DryRunRequest) =>
   Effect.gen(function* () {
     const tracked = yield* trackedFiles(request.workspace);
-    const planned = request.models
-      ? request.models.map((model) => ({ ...request.tasks[0] ?? { prompt: "" }, model }))
-      : request.tasks;
     const tasks: DryRunTask[] = [];
-    for (const task of planned) {
+    for (const task of request.tasks) {
       const { workspace, files: attached, outputTokens } = request;
       const price = (model: string | undefined) => estimatePrompt({ workspace, prompt: task.prompt, files: attached, model, outputTokens });
-      const routed = task.flags
-        ? yield* plannedRoute({ workspace, prompt: task.prompt, model: task.model, files: attached.length, flags: task.flags })
-        : null;
-      const estimate = yield* price(routed?.route.model ?? task.model);
+      const { route, steps, fallbackOnly } = yield* plannedRoute({ workspace, prompt: task.prompt, model: task.model, files: attached.length, flags: task.flags });
+      const estimate = yield* price(route.model ?? task.model);
       const escalation: PlannedEscalation[] = [];
-      for (const { ref, model } of routed?.steps ?? []) {
-        escalation.push({ ref, model, when: routed?.fallbackOnly ? "outage" : "failure", costUSD: (yield* price(model)).costUSD });
+      for (const { ref, model } of steps) {
+        escalation.push({ ref, model, when: fallbackOnly ? "outage" : "failure", costUSD: (yield* price(model)).costUSD });
       }
       const files = tracked ? probableFiles(`${task.prompt}\n${request.files.join("\n")}`, tracked) : [];
-      tasks.push({ title: request.models ? `${titleOf(task.prompt)} [${task.model ?? "default"}]` : task.title ?? titleOf(task.prompt), estimate, files, runs: 1, route: routed?.route ?? null, escalation });
+      tasks.push({ title: task.title ?? titleOf(task.prompt), estimate, files, runs: 1, route, escalation });
     }
     const warnings = [
       ...(request.notes ?? []),
@@ -100,8 +97,7 @@ export function renderDryRun(report: DryRunReport): string {
   const lines = [`## Dry run: ${report.command} (nothing was run)`, "", "### Plan", "", ...report.plan.map((step, index) => `${index + 1}. ${step}`), "", "### Tasks", ""];
   for (const { title, estimate, files, route, escalation } of report.tasks) {
     lines.push(`- **${title}**: ${aboutUSD(estimate.costUSD)}, ${formatCount(estimate.tokens.input)} input tokens in (${estimate.model ?? "agent default"})`);
-    if (route) lines.push(routeLine(route));
-    lines.push(...escalation.map(escalationLine));
+    lines.push(routeLine(route), ...escalation.map(escalationLine));
     lines.push(...(files.length > 0 ? files.map((f) => `  - ${f.file} (${f.reason})`) : ["  - no likely files found"]));
   }
   lines.push("", `### Total: ${aboutUSD(report.totalCostUSD)}, ${formatCount(report.totalInputTokens)} input tokens`);
@@ -123,15 +119,16 @@ export const dryRunCommand = (argv: ReadonlyArray<string>): Effect.Effect<ExitCo
     const outputTokens = yield* parseTokens(options["output-tokens"], "--output-tokens");
     const { readTasks } = yield* Effect.promise(() => import("../commands/fanout.ts"));
     const { candidateRefs } = yield* Effect.promise(() => import("../commands/best-of.ts"));
-    const tasks = command === "fanout"
+    const inputs = command === "fanout"
       ? yield* Effect.try({ try: () => readTasks(options), catch: fromLegacy })
-      : [{
-        prompt: yield* promptOf(options, words), model: options.model,
-        ...(command === "best-of" ? {} : { flags: yield* settingsFlags(workspace, options.model) }),
-      }];
-    if (tasks.some(({ prompt }) => !prompt)) return yield* new UsageError({ message: "No task text. Pass the prompt as text, or with --prompt-file <path>." });
-    const models = command === "best-of" ? yield* Effect.try({ try: () => candidateRefs(options.models), catch: fromLegacy }) : undefined;
-    const report = yield* dryRunOf({ command, workspace, tasks, files: options.file ?? [], outputTokens, ...(models ? { models } : {}) });
+      : [{ prompt: yield* promptOf(options, words), model: options.model }];
+    if (inputs.some(({ prompt }) => !prompt)) return yield* new UsageError({ message: "No task text. Pass the prompt as text, or with --prompt-file <path>." });
+    const candidates = command === "best-of"
+      ? candidateTasks(inputs[0]?.prompt ?? "", yield* Effect.try({ try: () => candidateRefs(options.models), catch: fromLegacy }), () => ({}))
+      : inputs;
+    const tasks = yield* Effect.forEach(candidates, (task) =>
+      Effect.map(settingsFlags(workspace, task.model ?? options.model), (flags): PlannedTask => ({ ...task, model: task.model ?? options.model, flags })));
+    const report = yield* dryRunOf({ command, workspace, tasks, files: options.file ?? [], outputTokens });
     yield* Console.log(options.json ? JSON.stringify(report, null, 2) : renderDryRun(report));
     return EXIT.OK;
   });

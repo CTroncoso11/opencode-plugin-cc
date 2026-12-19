@@ -156,6 +156,28 @@ test("a task dry-run starts on the routed model and prices each escalation step"
   assert.deepEqual(field(explicit.task, "route"), { model: "p/big", profile: null, source: "--model", reason: null });
 });
 
+test("a fanout and a best-of dry-run show the route and the escalation of each child", async () => {
+  const config = withConfig({ profiles: PROFILES, escalate: ["cheap", "smart"], routing: { ...ROUTED, fallback: ["small"] } });
+  const { layer } = makeCostWorld({ config, prices: PRICES, run: () => Effect.succeed({ stdout: "a.ts\n", stderr: "", exitCode: 0 }) });
+  const routes = async (command: "fanout" | "best-of", raw: Readonly<Record<string, unknown>>, positional: ReadonlyArray<string> = []) => {
+    const out = await runAt(NOW, preview({ command, raw: { "dry-run": true, json: true, ...raw }, positional, workspace: WORKSPACE }), layer);
+    return items(field(parseStdout(out.stdout), "tasks")).map((task) => [
+      field(task, "estimate", "model"), field(task, "route", "source"), items(field(task, "escalation")).map((step) => `${String(field(step, "ref"))} ${String(field(step, "when"))}`),
+    ]);
+  };
+  const cheap = { "cheap-first": true, escalate: true, "cheap-escalate": true, verify: "npm test" };
+  assert.deepEqual(await routes("fanout", { ...cheap, task: ["Add an export feature", "Fix the typo in the README"] }), [
+    ["p/m", "routing cheap", ["smart failure"]], ["q/small", "routing local", ["cheap failure", "smart failure"]],
+  ]);
+  assert.deepEqual(await routes("best-of", { ...cheap, models: ["p/m,p/big"] }, ["Fix the typo in the README"]), [
+    ["p/m", "--model", ["small outage"]], ["p/big", "--model", ["small outage"]],
+  ], "a named model is never replaced, and escalates only on an outage");
+  const own = await runAt(NOW, dryRunCommand(["--json", "best-of", "--models", "p/m,p/big", "Fix the typo in the README"]), layer);
+  assert.deepEqual(items(field(parseStdout(own.stdout), "tasks")).map((task) => field(task, "route", "source")), ["--model", "--model"]);
+  const estimated = await runAt(NOW, estimateCommand(["--json", "Fix the typo in the README"]), layer);
+  assert.equal(field(parseStdout(estimated.stdout), "model"), "q/small", "costs estimate prices the routed model");
+});
+
 test("a task dry-run uses the recorded success rates, names a fallback and refuses an unknown profile", async () => {
   const config = withConfig({ profiles: PROFILES, escalate: ["cheap", "smart"], routing: { ...ROUTED, localModel: undefined, adaptive: true } });
   const stats = { version: 1, models: { "p/big": { feature: { ok: 4, failed: 0 } } } } as const;

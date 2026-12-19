@@ -95,7 +95,7 @@ const estimate = (costUSD: number | null): Estimate => ({
   model: "p/m", tokens: { prompt: 1, attachments: 0, context: 0, input: 1, output: 1 }, costUSD, price: null, warnings: [],
 });
 const planned = (costUSD: number | null, runs = 1, steps: ReadonlyArray<number | null> = []): DryRunTask => ({
-  title: "t", estimate: estimate(costUSD), files: [], runs, route: null,
+  title: "t", estimate: estimate(costUSD), files: [], runs, route: { model: "p/m", profile: null, source: "config", reason: null },
   escalation: steps.map((cost) => ({ ref: "smart", model: "p/big", when: "failure", costUSD: cost })),
 });
 

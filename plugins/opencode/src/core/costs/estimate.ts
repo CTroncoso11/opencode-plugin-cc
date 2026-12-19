@@ -10,11 +10,13 @@ import { commandInput } from "../cli.ts";
 import type { Estimate } from "../domain/estimate.ts";
 import { fromLegacy, UsageError, type CompanionFailure } from "../errors.ts";
 import { Process, ProcessLive } from "../services/Process.ts";
+import { RoutingStats, RoutingStatsWithLock } from "../services/RoutingStats.ts";
 import { Settings, SettingsLive } from "../services/Settings.ts";
 import { TokenEstimator, TokenEstimatorWithServer } from "../services/TokenEstimator.ts";
 import { Workspace, WorkspaceOnGit } from "../services/Workspace.ts";
 import { checkDiff, readDiff } from "./diff.ts";
 import { EstimateOptions } from "./options.ts";
+import { plannedRoute, settingsFlags } from "./planned-route.ts";
 
 export const ESTIMATE_KINDS = ["task", "review"] as const;
 
@@ -68,7 +70,7 @@ export function renderEstimate(estimate: Estimate, extra: ReadonlyArray<string> 
   ].join("\n");
 }
 
-export const estimateCommand = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, Settings | TokenEstimator | Process | Workspace> =>
+export const estimateCommand = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, RoutingStats | Settings | TokenEstimator | Process | Workspace> =>
   Effect.gen(function* () {
     const { options, positional, workspace } = yield* commandInput(argv, EstimateOptions);
     const kind = options.kind ?? "task";
@@ -78,8 +80,10 @@ export const estimateCommand = (argv: ReadonlyArray<string>): Effect.Effect<Exit
     const diff = review ? yield* readDiff(workspace, options.base).pipe(Effect.flatMap((text) => checkDiff(text, "The review range"))) : undefined;
     const prompt = review ? "Review these changes." : yield* promptOf(options, positional);
     if (!prompt) return yield* new UsageError({ message: "Nothing to estimate. Pass the prompt as text, or with --prompt-file <path>." });
+    const files = options.file ?? [];
+    const routed = review ? null : yield* plannedRoute({ workspace, prompt, model: options.model, files: files.length, flags: yield* settingsFlags(workspace, options.model) });
     const estimate = yield* estimatePrompt({
-      workspace, prompt, files: options.file ?? [], model: options.model, outputTokens, command: review ? "review" : "task",
+      workspace, prompt, files, model: routed?.route.model ?? options.model, outputTokens, command: review ? "review" : "task",
       ...(diff === undefined ? {} : { context: [diff] }),
     });
     yield* Console.log(options.json ? JSON.stringify({ kind, ...estimate }, null, 2) : renderEstimate(estimate));
@@ -87,4 +91,4 @@ export const estimateCommand = (argv: ReadonlyArray<string>): Effect.Effect<Exit
   });
 
 export const program = estimateCommand;
-export const layer = Layer.mergeAll(TokenEstimatorWithServer, SettingsLive, ProcessLive, WorkspaceOnGit);
+export const layer = Layer.mergeAll(TokenEstimatorWithServer, RoutingStatsWithLock, SettingsLive, ProcessLive, WorkspaceOnGit);

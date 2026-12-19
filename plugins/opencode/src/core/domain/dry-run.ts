@@ -66,8 +66,7 @@ export interface DryRunTask {
   readonly files: ReadonlyArray<ProbableFile>;
   /** How many times the task runs (best-of runs it once per model). */
   readonly runs: number;
-  /** Null for a fanout or best-of child. */
-  readonly route: PlannedModel | null;
+  readonly route: PlannedModel;
   readonly escalation: ReadonlyArray<PlannedEscalation>;
 }
 

@@ -3,6 +3,7 @@
 
 import { Console, Effect, Layer } from "effect";
 import { EXIT, type ExitCode } from "../../lib/errors.ts";
+import { childFlags } from "../../lib/parallel.ts";
 import { fromLegacy, UsageError, type CompanionFailure } from "../errors.ts";
 import { Process, ProcessLive } from "../services/Process.ts";
 import { RoutingStats, RoutingStatsWithLock } from "../services/RoutingStats.ts";
@@ -10,7 +11,7 @@ import { Settings, SettingsLive } from "../services/Settings.ts";
 import { TokenEstimator, TokenEstimatorWithServer } from "../services/TokenEstimator.ts";
 import { candidateRefs } from "../commands/best-of.ts";
 import { readTasks } from "../commands/fanout.ts";
-import { dryRunOf, renderDryRun } from "./dry-run.ts";
+import { candidateTasks, dryRunOf, renderDryRun, type PlannedTask } from "./dry-run.ts";
 import { estimatePrompt, promptOf, renderEstimate } from "./estimate.ts";
 import { plannedRoute } from "./planned-route.ts";
 
@@ -31,6 +32,23 @@ const sessionNotes = (raw: PreviewInput["raw"]): ReadonlyArray<string> => [
   ...(raw["plan-first"] === true ? ["--plan-first adds a planning run before the build; the cost is for one run."] : []),
 ];
 
+/** The tasks a run would start, each with the model and the flags its job would get. */
+const plannedTasks = ({ command, raw, positional, workspace }: PreviewInput): Effect.Effect<ReadonlyArray<PlannedTask>, CompanionFailure, Settings> =>
+  Effect.gen(function* () {
+    const model = stringOf(raw["model"]);
+    if (command === "task") return [{ prompt: yield* promptOf(raw, positional), model, flags: raw }];
+    const config = yield* (yield* Settings).get(workspace);
+    if (command === "best-of") {
+      const prompt = yield* promptOf(raw, positional);
+      return yield* Effect.try({
+        try: () => candidateTasks(prompt, candidateRefs(stringList(raw["models"])), (ref) => childFlags(raw, ref, () => config)), catch: fromLegacy,
+      });
+    }
+    return yield* Effect.try({
+      try: () => readTasks(raw).map((task) => ({ ...task, model: task.model ?? model, flags: childFlags(raw, task.model, () => config) })), catch: fromLegacy,
+    });
+  });
+
 export const preview = ({ command, raw, positional, workspace }: PreviewInput): Effect.Effect<ExitCode, CompanionFailure, RoutingStats | Settings | TokenEstimator | Process> =>
   Effect.gen(function* () {
     if (raw["approve"] === true) {
@@ -40,12 +58,9 @@ export const preview = ({ command, raw, positional, workspace }: PreviewInput): 
     const files = stringList(raw["file"]);
     const notes = sessionNotes(raw);
     if (command !== "task" || raw["dry-run"] === true) {
-      const tasks = command === "fanout"
-        ? yield* Effect.try({ try: () => readTasks(raw), catch: fromLegacy })
-        : [{ prompt: yield* promptOf(raw, positional), model: stringOf(raw["model"]), ...(command === "task" ? { flags: raw } : {}) }];
+      const tasks = yield* plannedTasks({ command, raw, positional, workspace });
       if (tasks.some(({ prompt }) => !prompt)) return yield* new UsageError({ message: "No task text. Pass the prompt as text, or with --prompt-file <path>." });
-      const models = command === "best-of" ? yield* Effect.try({ try: () => candidateRefs(stringList(raw["models"])), catch: fromLegacy }) : undefined;
-      const report = yield* dryRunOf({ command, workspace, tasks, files, notes, ...(models ? { models } : {}) });
+      const report = yield* dryRunOf({ command, workspace, tasks, files, notes });
       yield* Console.log(json ? JSON.stringify(report, null, 2) : renderDryRun(report));
       return EXIT.OK;
     }
