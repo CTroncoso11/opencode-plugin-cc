@@ -1,0 +1,4 @@
+import s from"node:module";var Ff=["setup","review","task","task-worker","task-resume-candidate","status","result","wait-and-result","cancel","heal","doctor","config","agent-result","answer","apply","approve","best-of","cost","costs","daemon","dashboard","diff","discard","fanout","fanout-split","fix-ci","flow","followup","history","issue","judge","models","open","open-pr","policy","pool","prune","queue","route","run","save-recipe","schedule","selftest","statusline","sync-rules","tdd","undo","update","verify-related"],Gc=(e)=>Ff.some((o)=>o===e);async function $S(e,o){let r=async()=>{s.enableCompileCache?.();let{runCoreCommand:t}=await import("./main-mc1251ge.mjs");return t(e,o)};if(process.env.OPENCODE_COMPANION_WARM==="1")return(await import("./warm-client-vpwqgdzt.mjs")).warmOrCold(e,o,r);return r()}
+export{Ff,Gc,$S};
+
+//# debugId=13B21E2FA235D88264756E2164756E21

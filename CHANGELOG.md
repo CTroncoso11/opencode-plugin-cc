@@ -4,6 +4,22 @@ All notable changes to this project are listed here. Release entries are
 written by release-please from Conventional Commits; see
 [docs/release.md](docs/release.md). The 3.0.0 highlights are written by hand.
 
+## [3.2.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.1.0...source-v3.2.0) (2026-12-19)
+
+Known test limits: as for 3.1.0.
+
+
+### Features
+
+* **costs:** show routing and escalation for fanout and best-of dry runs ([15b9985](https://github.com/CTroncoso11/opencode-plugin-cc/commit/15b998547e0d63ab67ebb75054f66c4bc4a13ec5))
+* **policy:** chain the live audit log and check it with policy verify ([aa93949](https://github.com/CTroncoso11/opencode-plugin-cc/commit/aa939494b561504e37f4de2bab66960844da5ff5))
+
+
+### Bug Fixes
+
+* **queue:** release the queue when its runner is cancelled ([fe9c8e3](https://github.com/CTroncoso11/opencode-plugin-cc/commit/fe9c8e31b4ab3c4f96dda8dd5d459e7484cec9d7))
+* **routing:** keep the model named for a best-of or fanout child ([027d308](https://github.com/CTroncoso11/opencode-plugin-cc/commit/027d308ace7325cf157f70ba88518b71fd3504ad))
+
 ## [3.1.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.0.0...source-v3.1.0) (2026-12-19)
 
 Known test limits: this version is not tested on a real Mac. Batch mode and the

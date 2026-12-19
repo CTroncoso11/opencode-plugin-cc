@@ -1,0 +1,5 @@
+import{ee}from"./opencode-companion-hy6ae6ee.mjs";function n(r){let o=r.routing;if(!o)return[];let t=[];if(o.profile)t.push(`- **Profile**: ${o.profile} (${o.source})`);if(o.from)t.push(`- **Escalated From**: ${o.from}`);let e=o.escalation;if(e?.to)t.push(`- **Escalated To**: ${e.to} (${e.profile?`profile ${e.profile}, `:""}${e.model})`);else if(e?.reason)t.push(`- **Not Escalated**: ${e.reason}`);let s=o.chain;if(s){let i=s.usage?`, $${+s.usage.costUSD.toFixed(4)}, ${s.usage.steps} steps`:"";t.push(`- **Chain**: ${s.attempts} attempts${i}`)}return t}ee({id:"model-routing",order:160,render:(r)=>{let o=n(r);return o.length>0?["### Model Routing","",...o].join(`
+`):null},summary:(r)=>n(r).join(`
+`)||null});
+
+//# debugId=A3232D75CA6ED55864756E2164756E21
