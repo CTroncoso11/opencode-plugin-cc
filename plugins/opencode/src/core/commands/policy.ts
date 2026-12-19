@@ -1,5 +1,6 @@
 import { Clock, Console, Effect, Layer } from "effect";
 import { approvalFor, approvalSessionRules } from "../../lib/approval-rules.ts";
+import type { LogReport } from "../../lib/audit-log-chain.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { localDate } from "../../lib/local-day.ts";
 import { commandInput } from "../cli.ts";
@@ -75,6 +76,21 @@ const check = (workspace: string, files: ReadonlyArray<string>, asJson: boolean)
     return EXIT.OK;
   });
 
+const logLines = ({ file, ok, count, unprotected, problems }: LogReport): string[] => [
+  `Audit log ${file} ${ok ? `is intact: ${count} chained line(s)` : "was changed outside the plugin"}.`,
+  ...problems.map((problem) => `- ${problem}`),
+  ...(unprotected > 0 ? [`${unprotected} older line(s) are from before the chain and cannot be checked.`] : []),
+];
+
+const verifyLogs = (workspace: string | undefined, asJson: boolean) =>
+  Effect.gen(function* () {
+    const logs = yield* (yield* AuditExport).checkLogs(workspace);
+    const ok = logs.every((report) => report.ok);
+    if (asJson) yield* json({ ok, logs });
+    else yield* Effect.forEach(logs.length > 0 ? logs.flatMap(logLines) : ["There is no audit log yet."], (line) => Console.log(line), { discard: true });
+    return ok ? EXIT.OK : EXIT.FAILED;
+  });
+
 const exportAudit = (workspace: string, options: PolicyFlags) =>
   Effect.gen(function* () {
     const audit = yield* AuditExport;
@@ -86,6 +102,8 @@ const exportAudit = (workspace: string, options: PolicyFlags) =>
       ...(sinceMs === undefined ? {} : { sinceMs }),
       ...(untilMs === undefined ? {} : { untilMs }),
     });
+    const broken = (yield* audit.checkLogs(options.all ? undefined : workspace)).filter((report) => !report.ok);
+    yield* Effect.forEach(broken.flatMap(logLines), (line) => Console.error(line), { discard: true });
     const createdAt = new Date(yield* Clock.currentTimeMillis).toISOString();
     const bundle = yield* audit.sign(entries, {
       createdAt, workspace: options.all ? null : workspace, since: options.since ?? null, until: options.until ?? null,
@@ -105,9 +123,8 @@ const reportLines = (report: VerifyReport): string[] => [
   ...(report.ok && !report.pinned ? ["The key is the one in the file. Give --public-key <file> to check it is the key you trust."] : []),
 ];
 
-const verify = (file: string | undefined, publicKey: string | undefined, asJson: boolean) =>
+const verify = (file: string, publicKey: string | undefined, asJson: boolean) =>
   Effect.gen(function* () {
-    if (file === undefined) return yield* usage("policy verify needs the export file.");
     const audit = yield* AuditExport;
     const report = yield* audit.verify(yield* audit.readBundle(file), publicKey);
     if (asJson) yield* json(report);
@@ -128,7 +145,9 @@ export const policy = (argv: ReadonlyArray<string>) =>
       case "export":
         return yield* exportAudit(workspace, options);
       case "verify":
-        return yield* verify(rest[0], options["public-key"], options.json === true);
+        return yield* rest[0] === undefined
+          ? verifyLogs(options.all ? undefined : workspace, options.json === true)
+          : verify(rest[0], options["public-key"], options.json === true);
     }
   });
 

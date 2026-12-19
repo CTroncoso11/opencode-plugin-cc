@@ -253,6 +253,11 @@ lists the stored values of each scope.
   workspaces with `totalCostUSD`, which the `cost` report also uses;
   `startOfDay()` is local midnight. The `AuditLog` service reads the same lines
   as `AuditLine` (a field of the wrong type is left out, the line is kept).
+- `src/lib/audit-log-chain.ts`: each line has `chain: { seq, prev, hash }`, and
+  `audit.jsonl.head.json` stores where the chain starts and ends.
+  `appendChained` writes a line, `checkLog` (`policy verify` without a file)
+  reports problems, and `prune` drops chained lines only from the start
+  (`keptLines`, `moveChainStart`). The caller holds the log's lock.
 - `sessionUsage(client, sessionID, sinceMs, model, messages?)` is
   `usageForSession` (or `sumUsage(messages)` when the messages were already
   read) plus `cacheSavingsUSD` (null when prices are unknown); `recordOutcome`
@@ -923,6 +928,12 @@ Packs add files; they do not edit the core files. Paths are relative to
 | Policy | `policy show\|check\|export\|verify` | `lib/{approval-rules,team-config,audit-chain}.ts`, `core/domain/policy.ts`, services `TeamPolicy`, `AuditExport`, `lib/job-hooks/approval-rules.ts` |
 | Integrations | `agent-result`, `issue`, `open-pr`, `fix-ci`, `schedule` | `core/domain/{agent-result,github,schedule}.ts`, `core/services/GitHub.ts`, `core/commands/{agent-result,issue,fix-ci,open-pr,schedule}.ts` |
 
+The parent commands (fanout, best-of, queue) store what chose each child's
+model in `job.routing`, so routing never replaces a model the caller named.
+`childFlags` (`lib/parallel.ts`) gives a child with its own model the routing
+flags of a task with `--model`; `--dry-run` uses the same function, and shows
+`route` and `escalation` for every child.
+
 Every pack command prints its data with `--json`; code mode reaches it with
 `command(name, args)`, and the task options are in `TaskOptions`. The MCP tools
 take `topic`, `cheapFirst` (`task`) and `estimate` (`cost`); the other pack
@@ -940,15 +951,15 @@ commands stay CLI and code mode only, to keep the tool definitions small.
 
 Known limits:
 
-- The cost-limit job hook runs before the routing hook, so its pre-flight
-  estimate uses the model the command resolved; the budget watch uses the real
-  spend.
-- `--dry-run` of a fanout or best-of shows no routing or escalation; a task's
-  does (`route` and `escalation` of its entry, `maxCostUSD` with every step).
+- An estimate assumes the output tokens (`estimate.outputTokens`), because
+  nobody knows them before the run; it uses the model routing picks. The budget
+  watch uses the real spend.
 - Queue batching shares one session between small queued tasks; it does not
   merge their prompts.
-- The audit hash chain is built at export, so it proves a copy was not changed
-  after the export, not that the log was not edited before.
+- The audit hash chain shows lines that were changed, removed or added by hand.
+  Someone who can write the whole state folder can rebuild the log and its head
+  file; a signed export kept on another machine is the proof against that. Lines
+  from before 3.2 are not in the chain.
 
 ## Testing notes
 

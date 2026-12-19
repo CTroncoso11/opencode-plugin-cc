@@ -9,6 +9,7 @@ import { AuditBundle, type TeamState } from "../../plugins/opencode/src/core/dom
 import { exitCodeOf, StateError, UsageError } from "../../plugins/opencode/src/core/errors.ts";
 import { AuditExport } from "../../plugins/opencode/src/core/services/AuditExport.ts";
 import { TeamPolicy } from "../../plugins/opencode/src/core/services/TeamPolicy.ts";
+import type { LogReport } from "../../plugins/opencode/src/lib/audit-log-chain.ts";
 import { keyIdOf, signBundle, verifyBundle, type SigningKey } from "../../plugins/opencode/src/lib/audit-chain.ts";
 import type { JsonRecord } from "../../plugins/opencode/src/lib/json.ts";
 import { jsonField } from "../support.ts";
@@ -32,7 +33,7 @@ interface Recorded {
 
 const NO_TEAM: TeamState = { file: `${WORKSPACE}/.opencode/team.json`, found: false, settings: {}, enforce: [], overridden: [], problems: [] };
 
-function policyLayers(options: { readonly entries?: ReadonlyArray<JsonRecord>; readonly team?: TeamState; readonly files?: Record<string, string> } = {}) {
+function policyLayers(options: { readonly entries?: ReadonlyArray<JsonRecord>; readonly team?: TeamState; readonly files?: Record<string, string>; readonly logs?: ReadonlyArray<LogReport> } = {}) {
   const recorded: Recorded = { filters: [], written: [], keys: [] };
   const exportLayer = Layer.succeed(AuditExport, {
     entries: (filter) => Effect.sync(() => {
@@ -44,6 +45,7 @@ function policyLayers(options: { readonly entries?: ReadonlyArray<JsonRecord>; r
       return signBundle(entries, meta, KEY);
     }).pipe(Effect.flatMap((bundle) => (keyFile === "bad.pem" ? Effect.fail(new UsageError({ message: "no key" })) : Effect.succeed(bundle)))),
     verify: (bundle) => Effect.succeed(verifyBundle(bundle)),
+    checkLogs: () => Effect.succeed(options.logs ?? []),
     readBundle: (file) => {
       const text = options.files?.[file];
       return text === undefined ? Effect.fail(new UsageError({ message: `Cannot read ${file}` })) : Effect.succeed(parseBundle(text));
@@ -84,7 +86,6 @@ for (const [argv, pattern] of [
   [["export", "--since", "2026-02-30"], /--since needs a date as YYYY-MM-DD/],
   [["export", "--until", "soon"], /--until needs a date/],
   [["export", "--key", "bad.pem"], /no key/],
-  [["verify"], /needs the export file/],
   [["verify", "missing.json"], /Cannot read missing\.json/],
   [["check"], /needs one or more paths/],
   [["bogus"], /Unknown policy command "bogus"/],
@@ -105,6 +106,20 @@ test("policy export fails with exit 1 when the file cannot be written", async ()
   const out = await run(Effect.exit(policy(["export", "--out", "/readonly"]).pipe(Effect.provide(layers))), layer);
   const failure = Exit.findErrorOption(out.value);
   assert.equal(failure._tag === "Some" ? exitCodeOf(failure.value) : undefined, 1);
+});
+
+test("policy verify without a file checks the live log", async () => {
+  const { layer } = makeWorld();
+  const none = await run(policy(["verify"]).pipe(Effect.provide(policyLayers().layers)), layer);
+  assert.deepEqual([none.value, none.stdout], [0, ["There is no audit log yet."]]);
+  const good: LogReport = { file: "a.jsonl", ok: true, count: 2, unprotected: 3, problems: [] };
+  const bad: LogReport = { file: "b.jsonl", ok: false, count: 1, unprotected: 0, problems: ["line 1 was changed"] };
+  const out = await run(policy(["verify", "--all"]).pipe(Effect.provide(policyLayers({ logs: [good, bad] }).layers)), layer);
+  assert.equal(out.value, 1);
+  assert.deepEqual(out.stdout, [
+    "Audit log a.jsonl is intact: 2 chained line(s).", "3 older line(s) are from before the chain and cannot be checked.",
+    "Audit log b.jsonl was changed outside the plugin.", "- line 1 was changed",
+  ]);
 });
 
 test("policy verify exits 0 for a good file and 1 for a changed one", async () => {

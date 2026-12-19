@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { auditLogPath } from "../lib/audit.ts";
+import { keptLines, moveChainStart } from "../lib/audit-log-chain.ts";
 import { isStaleLock, releaseLock, tryAcquireLock } from "../lib/file-lock.ts";
 import { isRecord } from "../lib/json.ts";
 import { loadState, stateRoot } from "../lib/state.ts";
@@ -46,12 +47,12 @@ const lineTime = (line: string): number => {
   }
 };
 
-/** The audit lines to keep: those at or after the cutoff, and lines without a readable time. */
+/**
+ * The audit lines to keep: those at or after the cutoff, lines without a
+ * readable time, and old lines of the hash chain behind a line that stays.
+ */
 export const keptAuditLines = (text: string, cutoff: number): ReadonlyArray<string> =>
-  text.split("\n").filter((line) => line.trim() !== "").filter((line) => {
-    const at = lineTime(line);
-    return Number.isNaN(at) || at >= cutoff;
-  });
+  keptLines(text, (line) => lineTime(line) < cutoff);
 
 const readText = (file: string): Effect.Effect<string | null, StateError> =>
   Effect.try({ try: () => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null), catch: stateError });
@@ -66,7 +67,10 @@ export const pruneAudit = (workspace: string, cutoff: number, dryRun: boolean): 
     const total = text.split("\n").filter((line) => line.trim() !== "").length;
     const kept = keptAuditLines(text, cutoff);
     const removed = total - kept.length;
-    if (removed > 0 && !dryRun) yield* writeTextAtomic(file, kept.map((line) => `${line}\n`).join(""));
+    if (removed > 0 && !dryRun) {
+      yield* Effect.try({ try: () => moveChainStart(file, text, kept), catch: stateError });
+      yield* writeTextAtomic(file, kept.map((line) => `${line}\n`).join(""));
+    }
     return removed;
   }));
 

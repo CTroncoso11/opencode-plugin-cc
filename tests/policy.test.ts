@@ -8,8 +8,9 @@ import { field, jsonField, records } from "./support.ts";
 import { cli, serveV2, type RecordedCall } from "./v2-fixture.mjs";
 import { approvalFor, approvalSessionRules, replaceApprovalRules } from "../plugins/opencode/src/lib/approval-rules.ts";
 import {
-  canonicalJson, chainEntries, GENESIS_HASH, keyIdOf, loadSigningKey, signBundle, verifyBundle,
+  chainEntries, keyIdOf, loadSigningKey, signBundle, verifyBundle,
 } from "../plugins/opencode/src/lib/audit-chain.ts";
+import { canonicalJson, GENESIS_HASH } from "../plugins/opencode/src/lib/audit-log-chain.ts";
 import { getConfig, setConfigValue, GLOBAL_SCOPE } from "../plugins/opencode/src/lib/config.ts";
 import { enforceTeam, overriddenByTeam, readTeamLayer, teamFilePath } from "../plugins/opencode/src/lib/team-config.ts";
 import { AuditBundle } from "../plugins/opencode/src/core/domain/policy.ts";
@@ -324,7 +325,17 @@ describe("policy command and approval hook", () => {
     assert.equal(broken.exitCode, 1);
     assert.equal(jsonField(broken.stdout, "ok"), false);
     assert.equal((await run.exec({ cwd: repo }, "policy", "verify", path.join(repo, "missing.json"))).exitCode, 3);
-    assert.equal((await run.exec({ cwd: repo }, "policy", "verify")).exitCode, 3);
+
+    const live = await run.exec({ cwd: repo }, "policy", "verify");
+    assert.equal(live.exitCode, 0, live.stdout);
+    assert.match(live.stdout, /is intact: 1 chained line\(s\)/);
+    const [report] = records(jsonField((await run.exec({ cwd: repo }, "policy", "verify", "--all", "--json")).stdout, "logs"));
+    const log = String(field(report, "file"));
+    fs.writeFileSync(log, fs.readFileSync(log, "utf8").replace('"outcome":"completed"', '"outcome":"failed"'));
+    const changed = await run.exec({ cwd: repo }, "policy", "verify");
+    assert.equal(changed.exitCode, 1);
+    assert.match(changed.stdout, /was changed outside the plugin[\s\S]*line 1 was changed/);
+    assert.match((await run.exec({ cwd: repo }, "policy", "export", "--out", out)).stderr, /was changed outside the plugin/);
   });
 
   test("export filters by day and prints to the output without --out", async (t) => {

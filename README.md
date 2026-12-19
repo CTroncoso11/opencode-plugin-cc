@@ -561,7 +561,7 @@ Every setting below already has a default; set it with
   [--file f]... <text>` (or `task --estimate`) counts the prompt, attachments
   and, for a review, the diff, and prices them. `costs dry-run <task|run|followup|fanout|best-of> ...`
   (or `--dry-run` on those commands) prints the steps, the cost of each task
-  and the files the task will probably touch. For a task it also names what
+  and the files the task will probably touch. For each task it also names what
   chose the model (profile, `--model`, routing) and prices each escalation or
   fallback step. Nothing runs. Above
   `estimate.warnUSD` or `estimate.warnTokens` a real run logs `[estimate]` and
@@ -691,7 +691,10 @@ Every setting below already has a default; set it with
   repository is ignored. `policy show` lists what applies.
 - `policy export [--since d] [--until d] [--all] [--key f]` writes a
   hash-chained, Ed25519-signed audit bundle; `policy verify <file>
-  [--public-key f]` checks it offline.
+  [--public-key f]` checks it offline. `policy verify [--all]` without a file
+  checks the live audit log: its lines form a hash chain, so a line that was
+  changed, removed or added by hand shows. Keep a signed export on another
+  machine to also catch someone who rebuilds the whole log.
 
 ### GitHub and schedules
 
@@ -922,7 +925,8 @@ Every finished job (task or review, completed, failed or cancelled) adds one
 JSON line to the workspace's audit log, `audit.jsonl` in the workspace's state
 directory: job id, type, title, workspace, model, agent, outcome, stop reason,
 cost, tokens, steps, changed files, duration, parent job and OpenCode session.
-Each stop review gate adds a line of type `gate` with no job id.
+Each stop review gate adds a line of type `gate` with no job id. Each line also
+stores the hash of the line before it (`policy verify` checks this).
 
 ### Parallel jobs
 

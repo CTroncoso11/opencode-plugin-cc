@@ -6,28 +6,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AUDIT_BUNDLE_VERSION, type AuditBundle, type ChainedEntry, type VerifyReport } from "../core/domain/policy.ts";
+import { entryHash, GENESIS_HASH, sha256 } from "./audit-log-chain.ts";
 import { errorCode } from "./errors.ts";
-import { isRecord, type JsonRecord } from "./json.ts";
+import type { JsonRecord } from "./json.ts";
 import { dataRoot } from "./state.ts";
 
-export const GENESIS_HASH = "0".repeat(64);
 export const SIGNING_KEY_FILE = "audit-signing-key.pem";
 const PAYLOAD_TAG = `opencode-audit-v${AUDIT_BUNDLE_VERSION}`;
-
-const sha256 = (data: string | Buffer): string => crypto.createHash("sha256").update(data).digest("hex");
-
-/** JSON with the keys of every object in sorted order, so a line hashes the same wherever it is read. */
-export function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (isRecord(value)) {
-    return `{${Object.keys(value).sort().filter((key) => value[key] !== undefined)
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
-export const entryHash = (seq: number, prev: string, entry: JsonRecord): string =>
-  sha256(`${seq}\n${prev}\n${canonicalJson(entry)}`);
 
 export function chainEntries(entries: ReadonlyArray<JsonRecord>): ChainedEntry[] {
   let prev = GENESIS_HASH;

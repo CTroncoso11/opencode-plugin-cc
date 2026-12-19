@@ -1,11 +1,13 @@
-// Append-only audit log: one JSON line per finished job, one file per workspace.
+// Append-only audit log: one JSON line per finished job, one file per
+// workspace. The lines form a hash chain (audit-log-chain.ts).
 
 import fs from "node:fs";
 import path from "node:path";
 import type { AuditEntry, AuditFilter } from "../core/domain/audit.ts";
 import type { TokenTotals } from "../core/domain/usage.ts";
+import { appendChained, checkLog, type LogReport } from "./audit-log-chain.ts";
 import { withFileLock } from "./file-lock.ts";
-import { appendLine } from "./fs.ts";
+import { ensureDir } from "./fs.ts";
 import { isRecord, isStringArray, numberOrNull, stringOrNull, type JsonRecord } from "./json.ts";
 import { startOfDay } from "./local-day.ts";
 import { stateBase, stateRoot, updateState } from "./state.ts";
@@ -64,8 +66,9 @@ export function auditEntry(job: Readonly<JsonRecord>): AuditEntry {
 export function appendAudit(workspace: string, record: Readonly<JsonRecord>): boolean {
   try {
     const file = auditLogPath(workspace);
-    const line = JSON.stringify(auditEntry({ id: null, workspace, ...record }));
-    withFileLock(`${file}.lock`, () => appendLine(file, line));
+    const entry = auditEntry({ id: null, workspace, ...record });
+    ensureDir(path.dirname(file));
+    withFileLock(`${file}.lock`, () => appendChained(file, { ...entry }));
     return true;
   } catch {
     return false;
@@ -124,6 +127,10 @@ function auditFiles(workspace: string | undefined): string[] {
     return [];
   }
 }
+
+/** Check the hash chain of one workspace's audit log or, without a workspace, of every log. */
+export const checkAuditLogs = (workspace?: string): LogReport[] =>
+  auditFiles(workspace).filter((file) => fs.existsSync(path.dirname(file))).map((file) => withFileLock(`${file}.lock`, () => checkLog(file)));
 
 /** Audit entries finished in [sinceMs, untilMs), from one workspace or, without a workspace, from every workspace. */
 export function readAudit({ workspace, sinceMs = 0, untilMs = Infinity }: AuditFilter = {}): AuditRecord[] {
