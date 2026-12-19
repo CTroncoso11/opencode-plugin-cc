@@ -10,8 +10,8 @@ with safe prompt passing on Windows, `--cwd` and `--prompt-file`, job lookup by 
 model defaults and validation, a Bun-or-Node launcher and cross-platform tests.
 
 It targets **OpenCode V2** and is tested against **2.6.3** (client
-`@opencode/client` 2.6.3) on Windows (Git Bash), with simulated macOS and Linux
-tests. V1 is not supported; use tasict's project for V1.
+`@opencode/client` 2.6.3) on Windows (Git Bash) and Linux. It is **not yet tested
+on a real Mac**; only simulated macOS tests run. V1 is not supported; use tasict's project for V1.
 
 > **Tribute:** Inspired by [codex-plugin-cc](https://github.com/openai/codex-plugin-cc)
 > by OpenAI. Its architecture, command structure, and design patterns were adapted
@@ -20,6 +20,24 @@ tests. V1 is not supported; use tasict's project for V1.
 This is a **Claude Code plugin**, not a native OpenCode plugin. It uses the
 released `@opencode/client` V2 API to connect to OpenCode's background service.
 Do not add it to OpenCode's `plugins` configuration.
+
+## What's new in 3.1
+
+- **MCP server and code mode**: typed tools for Claude, and a script API that
+  chains many jobs in one call.
+- **Costs**: estimates, weekly and monthly budgets, reports with CSV export,
+  dry runs and batch mode.
+- **Routing**: cheap-first and adaptive routing, fallback models, a local model
+  tier, and a verdict for every review.
+- **Fewer tokens**: sticky sessions, reused results, shorter prompts and
+  codegraph support.
+- **Control**: stall detection, checkpoints, and step history with rollback.
+- **Flows**: YAML flows, TDD mode, `fanout` with split files and a `best-of` judge.
+- **Teams**: approval rules per path, a team config file and a signed audit export.
+- **GitHub and schedules**: `/opencode:issue`, `/opencode:fix-ci` and scheduled tasks.
+
+See [Costs, routing, control and team features](#costs-routing-control-and-team-features).
+Batch mode and the billing comparison are tested only against a fake provider.
 
 ## What's new in 3.0
 
@@ -46,15 +64,6 @@ Do not add it to OpenCode's `plugins` configuration.
 
 [CHANGELOG.md](CHANGELOG.md) lists every flag and subcommand of the released
 versions.
-
-## Not released yet
-
-Cost estimates, budgets and batch, cheap-first and adaptive routing, shorter
-prompts and reused results, stall and checkpoint control with step history, a
-warm status line and a worktree pool, YAML flows and TDD, team policy with a
-signed audit, GitHub issues and CI fixes, and schedules. See
-[Costs, routing, control and team features](#costs-routing-control-and-team-features).
-The next release adds them to the changelog.
 
 ## Requirements
 

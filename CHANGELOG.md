@@ -6,6 +6,9 @@ written by release-please from Conventional Commits; see
 
 ## [3.1.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.0.0...source-v3.1.0) (2026-12-19)
 
+Known test limits: this version is not tested on a real Mac. Batch mode and the
+billing comparison are tested only against a fake provider.
+
 
 ### Features
 
