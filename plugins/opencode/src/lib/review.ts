@@ -1,11 +1,8 @@
 // Review targets, prompts, the adversarial model and the review cache.
 
 import { jobLabels } from "./job-labels.ts";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { snapshotWorktree } from "./git.ts";
-import { currentBranch, hasUncommittedChanges, mergeBase, resolveRev, stagedTree } from "./git-state.ts";
 import type {
   AdversarialResult, AdversaryChoice, ReviewCacheEntry, ReviewCacheParts, ReviewTarget,
 } from "../core/domain/review.ts";
@@ -32,9 +29,9 @@ export const REVIEW_SCHEMA: OptionSchema = {
   validators: [(options) => void jobLabels(options)],
 };
 
-const CACHE_LIMIT = 20;
-const CACHE_VERSION = 2;
-const LOCAL_BASES: ReadonlyArray<string> = ["main", "master"];
+export const CACHE_LIMIT = 20;
+export const CACHE_VERSION = 2;
+export const LOCAL_BASES: ReadonlyArray<string> = ["main", "master"];
 
 /** The server calls a review target needs. */
 export interface ReviewClient {
@@ -42,25 +39,13 @@ export interface ReviewClient {
   readonly vcsBase: () => Promise<{ readonly name?: string | undefined } | null | undefined>;
 }
 
-const workingTree = (note?: string): ReviewTarget =>
+export const workingTree = (note?: string): ReviewTarget =>
   ({ kind: "working-tree", label: "working tree changes", ...(note ? { note } : {}) });
 
-const branchDiff = (base: string, note?: string): ReviewTarget =>
+export const branchDiff = (base: string, note?: string): ReviewTarget =>
   ({ kind: "branch", label: `branch diff against ${base}`, base, ...(note ? { note } : {}) });
 
-async function hasChanges(client: ReviewClient, workspace: string): Promise<boolean> {
-  if (await hasUncommittedChanges(workspace)) return true;
-  return (await client.vcsStatus()).length > 0;
-}
-
-/** A local main or master branch to diff against, unless one of them is the current branch. */
-async function localBase(workspace: string, current: string | null): Promise<string | null> {
-  if (current !== null && LOCAL_BASES.includes(current)) return null;
-  for (const name of LOCAL_BASES) {
-    if (await resolveRev(workspace, `refs/heads/${name}^{commit}`)) return name;
-  }
-  return null;
-}
+const target = () => import("../core/review-target.ts");
 
 /**
  * Decide what a review looks at. When the server detects no base branch, a
@@ -68,50 +53,26 @@ async function localBase(workspace: string, current: string | null): Promise<str
  * found, or the current branch is the base itself) the review falls back to
  * the working tree and says so in `note`.
  */
-export async function resolveReviewTarget(
+export const resolveReviewTarget = (
   client: ReviewClient,
   workspace: string,
-  { scope = "auto", base }: { readonly scope?: string | undefined; readonly base?: string | undefined } = {},
-): Promise<ReviewTarget> {
-  if (base) return branchDiff(base);
-  if (scope === "staged") return { kind: "staged", label: "staged changes" };
-  if (scope === "working-tree" || (scope === "auto" && await hasChanges(client, workspace))) return workingTree();
-  const detected = await client.vcsBase().catch(() => null);
-  const name = detected?.name;
-  const current = await currentBranch(workspace);
-  if (name && name !== current) return branchDiff(name);
-  const local = name ? null : await localBase(workspace, current);
-  if (local) return branchDiff(local, `OpenCode detected no base branch, so the review uses the local ${local} branch. Pass --base <ref> to pick another one.`);
-  const why = name ? `the current branch is the base branch ${name}` : "no base branch was detected";
-  return workingTree(`Fell back to working tree changes because ${why}. Pass --base <ref> to review a branch diff.`);
-}
+  options: { readonly scope?: string | undefined; readonly base?: string | undefined } = {},
+): Promise<ReviewTarget> => target().then((core) => core.resolveReviewTargetPromise(client, workspace, options));
 
 /**
  * Reject a --base that git cannot resolve before any job or session starts.
  * Outside a repository with commits git cannot tell, so the base is kept.
  */
-export async function assertReviewBase(workspace: string, base: string | undefined): Promise<void> {
-  if (!base || !await resolveRev(workspace, "HEAD^{commit}")) return;
-  if (!await resolveRev(workspace, `${base}^{commit}`)) {
-    throw usageError(`--base ${base} is not a branch, tag or commit in ${workspace}.`);
-  }
-}
+export const assertReviewBase = (workspace: string, base: string | undefined): Promise<void> =>
+  target().then((core) => core.assertReviewBasePromise(workspace, base));
 
 /**
  * Whether the target has anything to review: the working tree or the staged
  * changes differ from HEAD, or HEAD has commits the base does not have. Null
  * when git cannot tell (no repository, no commit, unknown base).
  */
-export async function targetHasChanges(workspace: string, target: ReviewTarget): Promise<boolean | null> {
-  const headTree = await resolveRev(workspace, "HEAD^{tree}");
-  if (!headTree) return null;
-  if (target.kind === "branch") {
-    const ancestor = await mergeBase(workspace, target.base, "HEAD");
-    return ancestor ? (await resolveRev(workspace, `${ancestor}^{tree}`)) !== headTree : null;
-  }
-  const tree = target.kind === "staged" ? await stagedTree(workspace) : await snapshotWorktree(workspace);
-  return tree ? tree !== headTree : null;
-}
+export const targetHasChanges = (workspace: string, reviewTarget: ReviewTarget): Promise<boolean | null> =>
+  target().then((core) => core.targetHasChangesPromise(workspace, reviewTarget));
 
 export function nothingToReview(target: ReviewTarget): string {
   const hint = target.kind === "staged"
@@ -193,29 +154,17 @@ export function addUsage(a: Usage | null, b: Usage | null): Usage | null {
   return { tokens, costUSD: a.costUSD + b.costUSD, steps: a.steps + b.steps, cacheHitRatio: prompt > 0 ? tokens.cacheRead / prompt : null };
 }
 
-/** The content a review target covers, as git object ids. */
-function targetContent(workspace: string, target: ReviewTarget): Promise<string | null> {
-  if (target.kind === "staged") return stagedTree(workspace);
-  if (target.kind === "branch") return resolveRev(workspace, `${target.base}^{commit}`);
-  return snapshotWorktree(workspace);
-}
-
 /**
  * A key for the review cache: the same changes, target, model, focus and
  * adversarial model give the same key. Null when git cannot describe the
  * changes (no repository, no commit, unknown base).
  */
-export async function reviewCacheKey(workspace: string, target: ReviewTarget, parts: ReviewCacheParts): Promise<string | null> {
-  const head = await resolveRev(workspace, "HEAD");
-  const content = head ? await targetContent(workspace, target) : null;
-  if (!content) return null;
-  const material = JSON.stringify({ v: CACHE_VERSION, head, content, kind: target.kind, base: target.kind === "branch" ? target.base : null, ...parts });
-  return crypto.createHash("sha256").update(material).digest("hex").slice(0, 32);
-}
+export const reviewCacheKey = (workspace: string, reviewTarget: ReviewTarget, parts: ReviewCacheParts): Promise<string | null> =>
+  target().then((core) => core.reviewCacheKeyPromise(workspace, reviewTarget, parts));
 
-const cacheDir = (workspace: string): string => path.join(stateRoot(workspace), "review-cache");
+export const cacheDir = (workspace: string): string => path.join(stateRoot(workspace), "review-cache");
 
-function cacheName(key: string): string {
+export function cacheName(key: string): string {
   if (!/^[0-9a-f]+$/.test(key)) throw new TypeError(`Invalid review cache key "${key}".`);
   return `${key}.json`;
 }
@@ -245,10 +194,24 @@ function mtimeOrNull(file: string): number | null {
   }
 }
 
+/** Remove all but the newest CACHE_LIMIT entries of the review cache. */
+export function pruneReviewCache(workspace: string): void {
+  const dir = cacheDir(workspace);
+  const files = fs.readdirSync(dir)
+    .filter((name) => name.endsWith(".json"))
+    .flatMap((name) => {
+      const mtime = mtimeOrNull(path.join(dir, name));
+      return mtime === null ? [] : [{ name, mtime }];
+    })
+    .sort((a, b) => b.mtime - a.mtime);
+  for (const { name } of files.slice(CACHE_LIMIT)) fs.rmSync(path.join(dir, name), { force: true });
+}
+
 /**
  * Save a finished review and keep only the newest entries. Best effort: a
  * failure (another review pruning at the same time, a full disk) only means
  * the review is not cached. Returns null when saved, else why it was not.
+ * The file is written atomically; the Effect program is core/review-cache.ts.
  */
 export function writeReviewCache(
   workspace: string,
@@ -259,14 +222,7 @@ export function writeReviewCache(
   try {
     const dir = cacheDir(workspace);
     writeJson(path.join(dir, cacheName(key)), { version: CACHE_VERSION, createdAt, ...entry });
-    const files = fs.readdirSync(dir)
-      .filter((name) => name.endsWith(".json"))
-      .flatMap((name) => {
-        const mtime = mtimeOrNull(path.join(dir, name));
-        return mtime === null ? [] : [{ name, mtime }];
-      })
-      .sort((a, b) => b.mtime - a.mtime);
-    for (const { name } of files.slice(CACHE_LIMIT)) fs.rmSync(path.join(dir, name), { force: true });
+    pruneReviewCache(workspace);
     return null;
   } catch (err) {
     return messageOf(err);

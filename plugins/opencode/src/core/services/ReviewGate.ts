@@ -7,7 +7,11 @@ export class ReviewGate extends Context.Service<ReviewGate, {
   readonly resetBaseline: (workspace: string) => Effect.Effect<void, StateError>;
 }>()("opencode/ReviewGate") {}
 
+/** The gate state loads when the baseline is reset, not with the service. */
 export const ReviewGateLive = Layer.succeed(ReviewGate, {
   resetBaseline: (workspace) =>
-    Effect.tryPromise({ try: async () => (await import("../../lib/review-gate.ts")).resetGateBaseline(workspace), catch: (cause) => new StateError({ message: messageOf(cause), cause }) }),
+    Effect.gen(function* () {
+      const { resetGateBaseline, layer } = yield* Effect.promise(() => import("../gate-state.ts"));
+      yield* resetGateBaseline(workspace).pipe(Effect.provide(layer));
+    }).pipe(Effect.mapError((cause) => new StateError({ message: messageOf(cause), cause }))),
 });
