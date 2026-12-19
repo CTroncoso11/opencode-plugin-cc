@@ -430,4 +430,12 @@ export function run<A, E>(
   );
 }
 
+/** A `drive` that moves the TestClock as fast as the real clock, for a program that waits on a real server. */
+export const realTime: Effect.Effect<void> = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10))).pipe(
+  Effect.andThen(TestClock.adjust("10 millis")),
+  Effect.forever,
+  Effect.forkChild,
+  Effect.asVoid,
+);
+
 export const job = (fields: Partial<JobRecord> & Pick<JobRecord, "id">): JobRecord => fields;

@@ -18,7 +18,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p scripts/tsconfig.json",
     "lint": "eslint --max-warnings 0 .",
     "pretest": "npm run build",
-    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.mjs tests/*.test.ts tests/core/*.test.ts tests/hardening/*/*.test.ts",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-timeout=600000 tests/*.test.mjs tests/*.test.ts tests/core/*.test.ts tests/hardening/*/*.test.ts",
     "pretest:bun": "npm run build",
     "test:bun": "bun test --timeout 60000 --parallel=4 tests/",
     "coverage": "node scripts/coverage.mjs",

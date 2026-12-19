@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing";
 import { cleanupTmpDir, createTmpDir } from "../../helpers.mjs";
 import { useDataDir } from "../../support.ts";
 import { serveV2, type V2Options } from "../../v2-fixture.mjs";
-import { makeWorld, run, type World } from "../../core/fakes.ts";
+import { makeWorld, realTime, run, type World } from "../../core/fakes.ts";
 import { buildStopReviewPrompt, gateOutcome, gateReview } from "../../../plugins/opencode/src/core/stop-gate.ts";
 import { GLOBAL_SCOPE, setConfigValue } from "../../../plugins/opencode/src/lib/config.ts";
 import { failureTag, finalAnswer } from "./review-world.ts";
@@ -127,7 +127,7 @@ describe("gate review outcomes", () => {
   it("reports a gate model that is not available on stderr and still reviews", async (t) => {
     const { workspace, layer, recorder } = await setup(t, { text: "ALLOW: ok" });
     setConfigValue(GLOBAL_SCOPE, "gate.model", "nobody/model");
-    const { value, stderr } = await run(gateReview({ workspace, startedAt: 0 }), layer);
+    const { value, stderr } = await run(gateReview({ workspace, startedAt: 0 }), layer, realTime);
     assert.deepEqual(value, { ok: true, model: undefined });
     assert.match(stderr.join("\n"), /The gate model nobody\/model \(config gate\.model\) is not available.*Using the OpenCode default model\./);
     assert.equal(recorder.prompts.length, 1);
