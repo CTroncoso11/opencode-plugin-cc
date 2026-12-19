@@ -17,11 +17,13 @@ interface Recorded {
   readonly body: string;
 }
 
+/** Answers by path; a `METHOD path` key wins over the bare path. */
 const ROUTES: Readonly<Record<string, unknown>> = {
   "/repos/acme/app": { default_branch: "main" },
   "/repos/acme/app/issues/4": { number: 4, title: "Add a hello file", body: "Create hello.txt containing exactly the word hello.", state: "open", html_url: "https://example/issues/4", labels: [{ name: "enhancement" }] },
   "/repos/acme/app/issues/4/comments": [],
-  "/repos/acme/app/pulls": { number: 9, html_url: "https://example/pull/9" },
+  "/repos/acme/app/pulls": [],
+  "POST /repos/acme/app/pulls": { number: 9, html_url: "https://example/pull/9" },
   "/repos/acme/app/actions/runs": { workflow_runs: [{ id: 77, name: "CI", conclusion: "failure", html_url: "https://example/runs/77", head_branch: "master", head_sha: "abc" }] },
   "/repos/acme/app/actions/runs/77/jobs": { jobs: [{ id: 5, name: "test", conclusion: "failure", html_url: "https://example/jobs/5" }] },
   "/repos/acme/app/check-runs/5/annotations": [{ path: "a.test.js", start_line: 2, end_line: 2, annotation_level: "failure", title: "Test failed", message: "expected 1, got 2" }],
@@ -34,7 +36,8 @@ async function fakeGitHub(t: { after: (callback: () => void) => void }): Promise
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
       requests.push({ method: request.method, url: request.url, body: Buffer.concat(chunks).toString() });
-      const route = ROUTES[(request.url ?? "").split("?")[0] ?? ""];
+      const url = (request.url ?? "").split("?")[0] ?? "";
+      const route = ROUTES[`${request.method} ${url}`] ?? ROUTES[url];
       response.statusCode = route === undefined ? 404 : request.method === "POST" ? 201 : 200;
       response.end(JSON.stringify(route ?? { message: "Not Found" }));
     });
