@@ -4,6 +4,13 @@ All notable changes to this project are listed here. Release entries are
 written by release-please from Conventional Commits; see
 [docs/release.md](docs/release.md). The 3.0.0 highlights are written by hand.
 
+## [3.3.1](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.3.0...source-v3.3.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **mcp:** start the MCP server on Windows without sh on PATH ([ceb09f5](https://github.com/CTroncoso11/opencode-plugin-cc/commit/ceb09f50e0096d9073d67e615653601710de283f))
+
 ## [3.3.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.2.0...source-v3.3.0) (2026-12-19)
 
 
