@@ -5,9 +5,11 @@ import { Duration, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { cancel, cancelChildren, WORKER_EXIT_WAIT } from "../../../plugins/opencode/src/core/job-cancel.ts";
 import { AuditLogLive } from "../../../plugins/opencode/src/core/services/AuditLog.ts";
+import { GitLive } from "../../../plugins/opencode/src/core/services/Git.ts";
 import { OpenCodeLive } from "../../../plugins/opencode/src/core/services/OpenCode.ts";
 import { Process } from "../../../plugins/opencode/src/core/services/Process.ts";
 import { StateStoreWithLock } from "../../../plugins/opencode/src/core/services/StateStore.ts";
+import { WorktreeLive } from "../../../plugins/opencode/src/core/services/Worktree.ts";
 import { readAudit } from "../../../plugins/opencode/src/lib/audit.ts";
 import { findJob, type StoredJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import { upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
@@ -45,7 +47,7 @@ async function setup(t: TestContext, world: ProcessWorld = {}, fixture: V2Option
   const server = await serveV2(t, fixture);
   withEnv(t, { OPENCODE_SERVER_URL: server.baseUrl, OPENCODE_SERVER_PASSWORD: "fixture" });
   const killed: number[] = [];
-  const layer = Layer.mergeAll(AuditLogLive, OpenCodeLive, StateStoreWithLock, processes(world, killed));
+  const layer = Layer.mergeAll(AuditLogLive, GitLive, OpenCodeLive, StateStoreWithLock, WorktreeLive, processes(world, killed));
   type Services = Layer.Success<typeof layer>;
   /** Runs on the real clock, or with `advance` on a test clock moved by that time. */
   const run = <A>(effect: Effect.Effect<A, unknown, Services>, advance?: Duration.Input) => {

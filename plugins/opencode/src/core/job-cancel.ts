@@ -4,16 +4,19 @@
 // jobs of a parent (fanout tasks, best-of candidates, queue items).
 
 import { Effect, Layer, Schedule } from "effect";
-import { recordStoppedJob } from "../lib/isolation.ts";
+import { recordStoppedJob } from "./task-isolation.ts";
 import { lastAttempt } from "../lib/attempts.ts";
 import { activeChildJobs, findJob, isActiveJob, type StoredJob } from "../lib/job-control.ts";
 import type { CompanionClient } from "../lib/opencode-server.ts";
-import { recordJobOutcome, settleTimeout } from "../lib/tracked-jobs.ts";
+import { settleTimeout } from "../lib/tracked-jobs.ts";
 import type { CompanionFailure } from "./errors.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
+import { Git, GitLive } from "./services/Git.ts";
 import { OpenCode, OpenCodeLive, request } from "./services/OpenCode.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
+import { Worktree, WorktreeLive } from "./services/Worktree.ts";
+import { recordJobOutcome } from "./tracked-jobs.ts";
 import { nowIso } from "./time.ts";
 
 export const WORKER_EXIT_WAIT = "3 seconds";
@@ -22,7 +25,7 @@ const SESSION_POLL = "250 millis";
 const COMPANION_SCRIPT_NAME = "opencode-companion.";
 const DEFAULT_REASON = "Cancelled by user";
 
-type CancelServices = StateStore | OpenCode | Process | AuditLog;
+export type CancelServices = AuditLog | Git | OpenCode | Process | StateStore | Worktree;
 
 const markCancelled = (workspace: string, id: string, reason: string) =>
   Effect.gen(function* () {
@@ -31,7 +34,7 @@ const markCancelled = (workspace: string, id: string, reason: string) =>
   });
 
 /** Use a client of the running server with the session the job record names now; a job without one is skipped. Never fails. */
-const withSession = (workspace: string, job: StoredJob, use: (client: CompanionClient, sessionId: string, current: StoredJob) => Effect.Effect<void, unknown, OpenCode>) =>
+const withSession = (workspace: string, job: StoredJob, use: (client: CompanionClient, sessionId: string, current: StoredJob) => Effect.Effect<void, unknown, OpenCode | StateStore>) =>
   Effect.gen(function* () {
     const current = findJob(workspace, job.id) ?? job;
     const sessionId = current.opencodeSessionId;
@@ -64,14 +67,14 @@ const quietSession = (client: CompanionClient, sessionId: string) => {
 /** Store the end snapshot of a stopped job and audit it. */
 const recordStopped = (workspace: string, jobId: string) =>
   Effect.gen(function* () {
-    yield* Effect.tryPromise(() => recordStoppedJob(workspace, jobId)).pipe(Effect.ignore);
+    yield* recordStoppedJob(workspace, jobId);
     yield* (yield* AuditLog).recordJob(workspace, jobId);
   });
 
 /** Stop the session of a job without a worker, then store its usage, changes and end snapshot, and audit it. */
 const abortJob = (workspace: string, job: StoredJob) =>
   withSession(workspace, job, (client, sessionId, current) => quietSession(client, sessionId).pipe(
-    Effect.andThen(Effect.promise(() => recordJobOutcome(workspace, current, client))),
+    Effect.andThen(recordJobOutcome(workspace, current, client)),
   )).pipe(Effect.andThen(recordStopped(workspace, job.id)));
 
 /**
@@ -130,4 +133,4 @@ export const cancelChildren = (workspace: string, parentId: string): Effect.Effe
     return cancelled;
   });
 
-export const layer = Layer.mergeAll(AuditLogLive, OpenCodeLive, ProcessLive, StateStoreWithLock);
+export const layer = Layer.mergeAll(AuditLogLive, GitLive, OpenCodeLive, ProcessLive, StateStoreWithLock, WorktreeLive);

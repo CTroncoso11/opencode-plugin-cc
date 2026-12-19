@@ -6,7 +6,6 @@
 
 import fs from "node:fs";
 import { Clock, Console, Effect, Layer } from "effect";
-import { runVerifyCommand } from "../lib/verify.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { childAttempt } from "../lib/attempts.ts";
 import { findJob, isActiveJob, type StoredJob } from "../lib/job-control.ts";
@@ -15,21 +14,21 @@ import {
   createChildJob, describeApply, entryFromJob, entryNumbers, isApplicable, markOverlaps, parentEntries, requireParent, statTotals,
 } from "../lib/parallel.ts";
 import { upsertJobIn } from "../lib/state.ts";
-import { spawnJobProcess, startTaskWorker } from "../lib/task-launch.ts";
 import { createJobRecord, jobCancelled, type JobLog } from "../lib/tracked-jobs.ts";
 import type { ParallelApplyOutcome, ChildSpec, ParallelEntry } from "./domain/parallel.ts";
 import type { WorktreeInfo } from "./domain/worktree.ts";
-import { CommandFailedError, fromLegacy, NotFoundError, UsageError, type CompanionFailure } from "./errors.ts";
+import { CommandFailedError, NotFoundError, UsageError, type CompanionFailure } from "./errors.ts";
 import { connectChecked } from "./connect.ts";
 import { awaitJobReport, runJobs, type JobWaitServices } from "./job-wait.ts";
-import { legacy, legacyPromise } from "./legacy.ts";
+import { legacy } from "./legacy.ts";
+import { runVerifyCommand } from "./verify.ts";
 import { AuditLogLive } from "./services/AuditLog.ts";
 import { JobHealerLive } from "./services/JobHealer.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { Worktree, WorktreeLive } from "./services/Worktree.ts";
+import { spawnJobProcess, startTaskWorker } from "./task-launch.ts";
 import { trackedJob } from "./task-runner.ts";
-import { settledPromise } from "./promise.ts";
 import { nowIso } from "./time.ts";
 
 /** The services of fanout and best-of: children in worktrees, tracked parent jobs. */
@@ -282,7 +281,7 @@ export const isCancelled = (workspace: string, jobId: string): Effect.Effect<boo
  */
 const setupChild = (workspace: string, jobId: string, directory: string, cmd: string) =>
   Effect.gen(function* () {
-    const result = yield* settledPromise((signal) => runVerifyCommand(cmd, { cwd: directory, signal }), fromLegacy);
+    const result = yield* runVerifyCommand(cmd, { cwd: directory });
     if (result.passed) return true;
     if (findJob(workspace, jobId)?.status === "pending") {
       yield* failChild(workspace, jobId, `The setup command failed (exit ${String(result.exitCode)}): ${result.output.slice(-500)}`);
@@ -299,7 +298,7 @@ const startChild = (workspace: string, id: string, setup: string | null, log: Jo
     }
     if (findJob(workspace, id)?.status !== "pending") return;
     yield* legacy(() => log.log(`Starting ${id}`));
-    yield* legacyPromise(() => startTaskWorker(workspace, id));
+    yield* startTaskWorker(workspace, id);
   });
 
 const verifyNote = (job: StoredJob): string => {
@@ -326,7 +325,7 @@ export const runChildren = (workspace: string, parentId: string, { concurrency, 
     const total = entries.length;
     let done = entries.filter((entry) => !isActiveJob(findJob(workspace, entry.jobId))).length;
     yield* legacy(() => log.report("running", `Running ${total} task(s), ${done} already finished`));
-    yield* runJobs(workspace, entries.map((entry) => entry.jobId), {
+    yield* runJobs<Process | StateStore | Worktree>(workspace, entries.map((entry) => entry.jobId), {
       start: (id) => startChild(workspace, id, setup, log),
       concurrency: concurrency ?? total,
       shouldStop: isCancelled(workspace, parentId),
@@ -377,8 +376,8 @@ export const coordinateParent = <R>(
   });
 
 /** Start a parent job's coordinator (`<command> --job-id <id>`) in a detached process. */
-export const spawnCoordinator = (workspace: string, parentId: string, command: string): Effect.Effect<void, CompanionFailure> =>
-  Effect.asVoid(legacyPromise(() => spawnJobProcess(workspace, parentId, command)));
+export const spawnCoordinator = (workspace: string, parentId: string, command: string): Effect.Effect<void, CompanionFailure, Process | StateStore> =>
+  Effect.asVoid(spawnJobProcess(workspace, parentId, command));
 
 export interface Launch {
   readonly command: string;

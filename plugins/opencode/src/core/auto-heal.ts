@@ -21,16 +21,19 @@ import { describeActivity } from "../lib/progress.ts";
 import { auditJobIn } from "../lib/audit.ts";
 import { jobDataPath, updateState, upsertJobIn, type JobData, type StateData } from "../lib/state.ts";
 import type { Activity } from "./domain/job.ts";
-import { attempt, commandFailed, type CompanionFailure } from "./errors.ts";
+import { attempt, type CompanionFailure, type OpenCodeError } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
 import { toPromise } from "./promise.ts";
 import { OpenCode, OpenCodeLive, request } from "./services/OpenCode.ts";
+import { Git, GitLive } from "./services/Git.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
+import { Worktree, WorktreeLive } from "./services/Worktree.ts";
+import { recordStoppedJob } from "./task-isolation.ts";
 import { recordJobOutcome } from "./tracked-jobs.ts";
 
 export type { HealAction, HealAll, HealOptions, HealResult };
 
-export type HealServices = OpenCode | StateStore;
+export type HealServices = Git | OpenCode | StateStore | Worktree;
 
 type Probe =
   | (SessionResult & { readonly reachable: true; readonly client: CompanionClient })
@@ -50,6 +53,12 @@ const probeSessionTerminal = (sessionId: string, startedAtMs: number, options: H
     return { ...result, reachable: true, client } satisfies Probe;
   }).pipe(Effect.catch((failure) => Effect.succeed(unreachable(failure))));
 
+/** What the session of a client did last, from its newest assistant message; null when it has none. */
+export const lastActivityOf = (client: CompanionClient, sessionId: string): Effect.Effect<Activity | null, OpenCodeError> =>
+  request(() => client.getMessages(sessionId, { limit: 1, type: "assistant" })).pipe(
+    Effect.map(([last]) => (last ? describeActivity(last) : null)),
+  );
+
 /**
  * The session's last activity, for `status`: a tool, a text or none; null
  * when the service is unreachable or the session has no assistant message.
@@ -58,8 +67,7 @@ export const sessionLastActivity = (sessionId: string | null | undefined, option
   Effect.gen(function* () {
     if (!sessionId) return null;
     const client = yield* (yield* OpenCode).client(options.cwd ?? process.cwd(), { start: false });
-    const [last] = yield* request(() => client.getMessages(sessionId, { limit: 1, type: "assistant" }));
-    return last ? describeActivity(last) : null;
+    return yield* lastActivityOf(client, sessionId);
   }).pipe(Effect.orElseSucceed((): Activity | null => null));
 
 /** An ISO time, or epoch seconds or ms, as epoch ms; 0 when unknown. */
@@ -81,13 +89,6 @@ function verifyUnfinished(job: StoredJob): boolean {
   const verify = job["verify"];
   return typeof flags["verify"] === "string" && !flags["plan-first"] && !(isRecord(verify) && verify["passed"] === true);
 }
-
-/** Save the end snapshot the dead worker did not save, so undo and apply work. */
-const recordHealedEnd = (workspace: string, jobId: string) =>
-  Effect.tryPromise({
-    try: async () => (await import("../lib/isolation.ts")).recordStoppedJob(workspace, jobId),
-    catch: commandFailed,
-  });
 
 /** Why a session's end fails the job, or null when it completed it. */
 function failureOf(probe: Probe, job: StoredJob): string | null {
@@ -142,7 +143,7 @@ export const autoHealJob = (workspace: string, job: StoredJob, options: HealOpti
       yield* recordJobOutcome(workspace, job, probe.client);
       const failed = yield* healIfActive(workspace, { id: job.id, status: "failed", errorMessage, completedAt: new Date(probe.completed).toISOString(), healed: true });
       if (!failed) return changedMeanwhile(workspace, job);
-      yield* recordHealedEnd(workspace, job.id);
+      yield* recordStoppedJob(workspace, job.id);
       return { job: { ...job, status: "failed", errorMessage, healed: true }, action: "healed-failed", details: { errorMessage } };
     }
 
@@ -166,7 +167,7 @@ export const autoHealJob = (workspace: string, job: StoredJob, options: HealOpti
       finish: probe.finish,
     });
     if (!healed) return changedMeanwhile(workspace, job);
-    yield* recordHealedEnd(workspace, job.id);
+    yield* recordStoppedJob(workspace, job.id);
     return {
       job: { ...job, status: "completed", completedAt, result: summary, healed: true, finish: probe.finish },
       action: "healed-completed",
@@ -192,7 +193,7 @@ export const autoHealJobs = (
   });
 
 /** The services of the programs above. */
-export const layer = Layer.mergeAll(OpenCodeLive, StateStoreWithLock);
+export const layer = Layer.mergeAll(GitLive, OpenCodeLive, StateStoreWithLock, WorktreeLive);
 
 export const autoHealJobPromise = (workspace: string, job: StoredJob, options?: HealOptions): Promise<HealResult> =>
   toPromise(autoHealJob(workspace, job, options).pipe(Effect.provide(layer)));

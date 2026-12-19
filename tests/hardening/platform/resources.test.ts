@@ -13,6 +13,7 @@ import {
 } from "../../../plugins/opencode/src/core/resources.ts";
 import { JobPrunerLive } from "../../../plugins/opencode/src/core/services/JobPruner.ts";
 import { SettingsLive } from "../../../plugins/opencode/src/core/services/Settings.ts";
+import { WorktreeLive } from "../../../plugins/opencode/src/core/services/Worktree.ts";
 import { StateStoreWithLock } from "../../../plugins/opencode/src/core/services/StateStore.ts";
 import { WorkspaceOnGit } from "../../../plugins/opencode/src/core/services/Workspace.ts";
 import { stepEventStream } from "../../../plugins/opencode/src/core/step-events.ts";
@@ -146,7 +147,7 @@ test("orphan cleanup after a kill: a lock of a dead holder and a worktree no job
   assert.deepEqual(await Effect.runPromise(orphanWorktrees(repo, now)), [orphan.path]);
   assert.equal(await Effect.runPromise(sweepStaleLocks(repo, true)), 1);
 
-  const report = await Effect.runPromise(pruneResources(repo, { days: 0, dryRun: false, now }));
+  const report = await Effect.runPromise(pruneResources(repo, { days: 0, dryRun: false, now }).pipe(Effect.provide(WorktreeLive)));
   assert.deepEqual(report, { auditRemoved: 0, orphanWorktrees: [orphan.path], staleLocks: 1 });
   assert.equal(fs.existsSync(orphan.path), false);
   assert.equal(fs.existsSync(kept.path), true);

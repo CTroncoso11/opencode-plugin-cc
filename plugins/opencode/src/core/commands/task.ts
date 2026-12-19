@@ -1,13 +1,13 @@
 import { Clock, Effect, Layer } from "effect";
 import { escalationChain, routeModel } from "../../lib/model-routing.ts";
-import { isolateLateWriter, isolationMode, taskIsolation } from "../../lib/isolation.ts";
+import { isolationMode } from "../../lib/isolation-state.ts";
 import { readPrompt } from "../../lib/args.ts";
 import { requireJob } from "../../lib/cli.ts";
 import { getConfig } from "../../lib/config.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { isActiveJob, latestTaskSession, workspaceJobs } from "../../lib/job-control.ts";
 import { isRecord, stringField } from "../../lib/json.ts";
-import { blockingWait, launchTask, startTaskWorker } from "../../lib/task-launch.ts";
+import { blockingWait } from "../../lib/task-launch.ts";
 import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { createJobRecord } from "../../lib/tracked-jobs.ts";
 import { previewRun } from "../costs/preview-gate.ts";
@@ -15,10 +15,13 @@ import { layer as approvalLayer, startApproval } from "../approval.ts";
 import { TaskOptions, type TaskFlags } from "../domain/flags.ts";
 import { connectChecked } from "../connect.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
-import { extendedCommandInput, legacy, legacyPromise, loadPacks, type ExtendedInput } from "../legacy.ts";
+import { extendedCommandInput, legacy, loadPacks, type ExtendedInput } from "../legacy.ts";
 import { CompanionConfig, CompanionConfigLive } from "../services/CompanionConfig.ts";
 import type { Settings } from "../services/Settings.ts";
+import type { Process } from "../services/Process.ts";
 import type { StateStore } from "../services/StateStore.ts";
+import { isolateLateWriter, IsolationEnv, taskIsolation, type IsolationServices } from "../task-isolation.ts";
+import { launchTask, startTaskWorker, type LaunchServices } from "../task-launch.ts";
 
 /**
  * The OpenCode session of an earlier task, for --resume-job. Unlike
@@ -50,13 +53,16 @@ const resumeSessionOf = (options: TaskFlags, workspace: string) =>
 
 type TaskInput = ExtendedInput<TaskFlags>;
 
+/** The services a task call runs on. */
+export type TaskServices = CompanionConfig | IsolationServices | LaunchServices | Settings | StateStore;
+
 export interface CreatedTask {
   readonly workspace: string;
   readonly job: { readonly id: string; readonly request?: unknown };
 }
 
 /** Check a task request and record its job (with its worktree when isolated); nothing runs yet. */
-const createTaskJob = ({ options, raw, positional, workspace }: TaskInput): Effect.Effect<CreatedTask, CompanionFailure, CompanionConfig> =>
+const createTaskJob = ({ options, raw, positional, workspace }: TaskInput): Effect.Effect<CreatedTask, CompanionFailure, CompanionConfig | IsolationServices> =>
   Effect.gen(function* () {
     const taskText = yield* legacy(() => readPrompt(raw, positional));
     if (!taskText) {
@@ -83,11 +89,11 @@ const createTaskJob = ({ options, raw, positional, workspace }: TaskInput): Effe
 
     const request = { taskText, agentName, isWrite, resumeSessionId, model: model ?? null, profile: routing["profile"] ?? null, flags: raw };
     const isolationRequest = { mode: isolationMode(raw), isWrite, resumeSessionId };
-    const isolation: unknown = yield* legacyPromise((): Promise<unknown> => taskIsolation(workspace, isolationRequest));
+    const isolation = yield* taskIsolation(workspace, isolationRequest);
     const created = yield* legacy(() => createJobRecord(workspace, "task", {
-      agent: agentName, model: request.model, resumeSessionId, request, routing, ...(isRecord(isolation) ? isolation : {}),
+      agent: agentName, model: request.model, resumeSessionId, request, routing, ...isolation,
     }));
-    return { workspace, job: yield* legacyPromise(() => isolateLateWriter(workspace, created, isolationRequest)) };
+    return { workspace, job: yield* isolateLateWriter(workspace, created, isolationRequest) };
   });
 
 const taskInput = (argv: ReadonlyArray<string>) =>
@@ -96,7 +102,7 @@ const taskInput = (argv: ReadonlyArray<string>) =>
     return yield* extendedCommandInput(argv, TaskOptions, TASK_SCHEMA, "task", { startsJob: (parsed) => !parsed["approve"] });
   });
 
-export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, CompanionConfig | StateStore | Settings> =>
+export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, TaskServices> =>
   Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
     const input = yield* taskInput(argv);
@@ -108,7 +114,7 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
       return yield* startApproval({ workspace, ref: String(raw["resume-job"]), options: raw, noteWords: positional, wait });
     }
     const { job } = yield* createTaskJob(input);
-    return yield* legacyPromise(() => launchTask(workspace, job, { background: options.background === true, wait }));
+    return yield* launchTask(workspace, job, { background: options.background === true, wait });
   });
 
 /**
@@ -119,7 +125,7 @@ export const task = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Compa
 export const startTask = (
   argv: ReadonlyArray<string>,
   started: (created: CreatedTask) => Effect.Effect<void> = () => Effect.void,
-): Effect.Effect<CreatedTask, CompanionFailure, CompanionConfig> =>
+): Effect.Effect<CreatedTask, CompanionFailure, CompanionConfig | IsolationServices | Process | StateStore> =>
   Effect.gen(function* () {
     const input = yield* taskInput(argv);
     if (input.options.approve || input.options.wait) {
@@ -127,10 +133,10 @@ export const startTask = (
     }
     return yield* Effect.uninterruptible(Effect.gen(function* () {
       const created = yield* createTaskJob(input);
-      yield* legacyPromise(() => startTaskWorker(created.workspace, created.job.id));
+      yield* startTaskWorker(created.workspace, created.job.id);
       yield* started(created);
       return created;
     }));
   });
 
-export const layer = Layer.mergeAll(CompanionConfigLive, approvalLayer);
+export const layer = Layer.mergeAll(CompanionConfigLive, approvalLayer, IsolationEnv);

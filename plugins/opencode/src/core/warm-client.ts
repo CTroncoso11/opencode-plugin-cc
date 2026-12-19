@@ -14,12 +14,12 @@ import os from "node:os";
 import { Clock, Data, Duration, Effect, Option, Scope } from "effect";
 import type { ExitCode } from "../lib/errors.ts";
 import { entryArgs } from "../lib/plugin-paths.ts";
-import { spawnOrphan } from "../lib/process.ts";
 import {
   daemonStartDue, daemonStartMarker, parseReply, warmSocketPath, warmVersion,
   type WarmOutcome, type WarmReply, type WarmRequest,
 } from "../lib/warm-client.ts";
 import { writeTextAtomic } from "./fs.ts";
+import { spawnOrphan } from "./services/Process.ts";
 
 export const CONNECT_TIMEOUT_MS = 150;
 export const REPLY_TIMEOUT_MS = 3_000;
@@ -143,8 +143,8 @@ export const readStdinJson = (stdin: Stdin = process.stdin, waitMs = STDIN_WAIT_
 };
 
 /** Start `daemon serve` outside the caller's process tree; errors are ignored. */
-export const startWarmDaemon: Effect.Effect<void> = Effect.tryPromise(
-  () => spawnOrphan(process.execPath, entryArgs("opencode-companion.mjs", ["daemon", "serve"]), { cwd: os.homedir() }),
+export const startWarmDaemon: Effect.Effect<void> = spawnOrphan(
+  process.execPath, entryArgs("opencode-companion.mjs", ["daemon", "serve"]), { cwd: os.homedir() },
 ).pipe(Effect.ignore);
 
 /**

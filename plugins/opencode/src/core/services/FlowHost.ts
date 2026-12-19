@@ -1,9 +1,9 @@
 import { Context, Effect, Layer } from "effect";
 import { findJob } from "../../lib/job-control.ts";
 import { entryArgs } from "../../lib/plugin-paths.ts";
-import { runVerifyCommand } from "../../lib/verify.ts";
 import type { VerifyRun } from "../domain/verify.ts";
-import { commandFailed, type CommandFailedError, type GitError } from "../errors.ts";
+import type { CommandFailedError, GitError } from "../errors.ts";
+import { runVerifyCommand } from "../verify.ts";
 import { Process, ProcessLive, type CommandResult } from "./Process.ts";
 import { Worktree, WorktreeLive } from "./Worktree.ts";
 
@@ -45,10 +45,6 @@ export const FlowHostLive = Layer.effect(FlowHost, Effect.gen(function* () {
         const diff = yield* worktrees.diff(workspace, info);
         return { path: info.path, stat: diff.stat, patch: diff.patch };
       }),
-    verify: (command, cwd, timeoutMs) =>
-      Effect.tryPromise({
-        try: (signal) => runVerifyCommand(command, { cwd, signal, ...(timeoutMs === undefined ? {} : { timeoutMs }) }),
-        catch: commandFailed,
-      }),
+    verify: (command, cwd, timeoutMs) => runVerifyCommand(command, { cwd, ...(timeoutMs === undefined ? {} : { timeoutMs }) }),
   };
 })).pipe(Layer.provide(Layer.mergeAll(ProcessLive, WorktreeLive)));

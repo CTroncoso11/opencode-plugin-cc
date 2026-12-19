@@ -1,5 +1,4 @@
-import { Effect } from "effect";
-import { refreshBackgroundJobs } from "../../lib/progress.ts";
+import { Effect, Layer } from "effect";
 import { printJobReport, requireJob } from "../../lib/cli.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { findJob, isActiveJob, isFinishedJob, sortNewestFirst, workspaceJobs, type StoredJob } from "../../lib/job-control.ts";
@@ -7,8 +6,11 @@ import { ResultOptions } from "../domain/flags.ts";
 import { WAITING_STATUS } from "../domain/inbox.ts";
 import { JobRunningError, NotFoundError, type CompanionFailure } from "../errors.ts";
 import { attemptIds, lastAttempt, stillRuns } from "../../lib/attempts.ts";
-import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
+import { extendedCommandInput, legacy, loadPacks } from "../legacy.ts";
+import { refreshBackgroundJobs } from "../opencode/job-refresh.ts";
 import { JobHealer, JobHealerLive } from "../services/JobHealer.ts";
+import { OpenCode, OpenCodeLive } from "../services/OpenCode.ts";
+import { StateStore, StateStoreWithLock } from "../services/StateStore.ts";
 
 const RESULT_SCHEMA = {};
 
@@ -16,7 +18,7 @@ const RESULT_SCHEMA = {};
  * The last attempt of `job`, settled or waiting for input: with --escalate a
  * failed job hands over to the retry that replaced it. Fails while it runs.
  */
-export const settledAttempt = (workspace: string, job: StoredJob): Effect.Effect<StoredJob, CompanionFailure, JobHealer> =>
+export const settledAttempt = (workspace: string, job: StoredJob): Effect.Effect<StoredJob, CompanionFailure, JobHealer | OpenCode | StateStore> =>
   Effect.gen(function* () {
     yield* (yield* JobHealer).heal(workspace, attemptIds(workspace, job));
     const last = lastAttempt(workspace, findJob(workspace, job.id) ?? job);
@@ -25,12 +27,12 @@ export const settledAttempt = (workspace: string, job: StoredJob): Effect.Effect
       const via = last.id === job.id ? "" : ` (retry of ${job.id})`;
       return yield* new JobRunningError({ message: `Job ${last.id}${via} is ${state}. Use wait-and-result ${job.id}.` });
     }
-    yield* legacyPromise(() => refreshBackgroundJobs(workspace, [last], { persist: true }));
+    yield* refreshBackgroundJobs(workspace, [last], { persist: true });
     return last;
   });
 
 /** Print the report of the settled last attempt of `job`; a job waiting for input prints its report with the pending questions. */
-const printLatestAttempt = (workspace: string, job: StoredJob): Effect.Effect<ExitCode, CompanionFailure, JobHealer> =>
+const printLatestAttempt = (workspace: string, job: StoredJob): Effect.Effect<ExitCode, CompanionFailure, JobHealer | OpenCode | StateStore> =>
   Effect.gen(function* () {
     const last = yield* settledAttempt(workspace, job);
     return yield* legacy(() => printJobReport(workspace, last.id));
@@ -46,7 +48,7 @@ export const latestShown = (workspace: string) =>
     return job;
   });
 
-export const result = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, JobHealer> =>
+export const result = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, JobHealer | OpenCode | StateStore> =>
   Effect.gen(function* () {
     yield* loadPacks;
     const { positional, workspace: cwdWorkspace } = yield* extendedCommandInput(argv, ResultOptions, RESULT_SCHEMA, "result");
@@ -56,4 +58,4 @@ export const result = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, Com
     return yield* printLatestAttempt(workspace, job);
   });
 
-export const layer = JobHealerLive;
+export const layer = Layer.mergeAll(JobHealerLive, OpenCodeLive, StateStoreWithLock);

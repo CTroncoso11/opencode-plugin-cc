@@ -14,11 +14,8 @@ import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { TaskOptions } from "../domain/flags.ts";
 import { UsageError, type CompanionFailure } from "../errors.ts";
 import { legacy, loadPacks } from "../legacy.ts";
-import type { CompanionConfig } from "../services/CompanionConfig.ts";
-import type { Settings } from "../services/Settings.ts";
-import type { StateStore } from "../services/StateStore.ts";
 import { Workspace, WorkspaceOnGit } from "../services/Workspace.ts";
-import { layer as taskLayer, task } from "./task.ts";
+import { layer as taskLayer, task, type TaskServices } from "./task.ts";
 
 const SESSION_OPTIONS = ["resume-job", "resume-last", "fresh"] as const;
 const WORKSPACE_OPTIONS: ReadonlySet<string> = new Set(["cwd", "workspace"]);
@@ -36,7 +33,7 @@ export function toArgv(options: Readonly<ParsedOptions>): string[] {
 const inherited = (options: Readonly<ParsedOptions>, key: string, value: string | null | undefined, fromRecipe?: string | null): ParsedOptions =>
   options[key] === undefined && !fromRecipe && value ? { [key]: value } : {};
 
-export const followup = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, CompanionConfig | Settings | StateStore | Workspace> =>
+export const followup = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, TaskServices | Workspace> =>
   Effect.gen(function* () {
     yield* loadPacks;
     const parsed = yield* legacy(() => parseArgs(argv, commandSchema("task", TASK_SCHEMA)));
