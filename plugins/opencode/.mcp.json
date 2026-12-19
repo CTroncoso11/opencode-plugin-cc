@@ -1,8 +1,7 @@
 {
   "mcpServers": {
     "opencode": {
-      "command": "sh",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run.sh", "mcp-server.mjs"]
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/mcp"
     }
   }
 }

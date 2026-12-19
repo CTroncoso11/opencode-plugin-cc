@@ -707,6 +707,7 @@ Every setting below already has a default; set it with
 
 - `flow run|validate <file.yml>`: a YAML flow with `plan`, `implement`,
   `verify`, `review` and `apply` steps, each with its own model and budget.
+  Files to copy: [docs/examples](docs/examples/README.md).
 - `tdd --verify "<cmd>" <task>`: tests first (they must fail), then the code in
   the same session (they must pass).
 - `fanout-split <goal>`: a planner splits the goal into tasks with disjoint
@@ -1069,9 +1070,8 @@ field.
 
 The plugin also ships an MCP server: the code mode API as nine typed tools,
 for single calls without a shell command. Claude Code starts it with the plugin
-(`.mcp.json` runs `sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" mcp-server.mjs`,
-so it uses the launcher's runtime choice on Windows with Git Bash, Linux and
-macOS). `/mcp` lists it as `plugin:opencode:opencode`. The slash commands, the
+(`.mcp.json` runs `${CLAUDE_PLUGIN_ROOT}/scripts/mcp`; Windows runs `mcp.cmd`
+next to it, so it needs no `sh`). Both use Bun when it is there, else Node.js. `/mcp` lists it as `plugin:opencode:opencode`. The slash commands, the
 hooks, the CLI and code mode stay as they are; the skills tell Claude to use the
 tools for one call when they are available, and the CLI otherwise.
 
