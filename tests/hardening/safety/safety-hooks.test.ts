@@ -1,3 +1,4 @@
+import { callHookPromise } from "../../../plugins/opencode/src/core/job-hooks.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +8,7 @@ import { makeRepo, write } from "./repo-fixture.ts";
 import { createNonRepoDir } from "../../helpers.mjs";
 import { commandSchema, type ParsedOptions } from "../../../plugins/opencode/src/lib/args.ts";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
-import { createJobContext, listJobHooks, type JobContext } from "../../../plugins/opencode/src/lib/job-hooks.ts";
+import { createJobContext, listJobHooks, type JobContext, type RunResult } from "../../../plugins/opencode/src/lib/job-hooks.ts";
 import "../../../plugins/opencode/src/lib/job-hooks/safety.ts";
 import { TASK_COMMANDS } from "../../../plugins/opencode/src/lib/job-hooks/safety.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
@@ -54,7 +55,11 @@ function fakeServer(snapshotFiles: ReadonlyArray<string> | null = null, permissi
 const hook = (() => {
   const found = listJobHooks().find((h) => h.id === "safety");
   assert.ok(found?.onBeforePrompt && found.onAfterRun);
-  return { before: found.onBeforePrompt, after: found.onAfterRun };
+  const { onBeforePrompt, onAfterRun } = found;
+  return {
+    before: (ctx: JobContext) => callHookPromise(() => onBeforePrompt(ctx)),
+    after: (ctx: JobContext, result: RunResult) => callHookPromise(() => onAfterRun(ctx, result)),
+  };
 })();
 
 interface ContextOptions {

@@ -1,10 +1,9 @@
 // Step hooks: packs follow every step of a task run (step start and end,
 // tool calls, files changed, tokens, timings) without editing the runner.
-// Register from src/lib/job-hooks/<pack>.ts. No Effect import.
+// Register from src/lib/job-hooks/<pack>.ts. No Effect import at load time.
 
 import type { JobContext } from "../core/domain/hooks.ts";
 import type { StepEvent, StepEventTag } from "../core/domain/step-events.ts";
-import { messageOf } from "./errors.ts";
 
 export type { StepEvent, StepEventTag };
 
@@ -35,16 +34,13 @@ export function listStepHooks(): StepHook[] {
   return [...hooks.values()];
 }
 
-const wants = (hook: StepHook, event: StepEvent): boolean => !hook.events || hook.events.includes(event._tag);
+/** Whether the hook asked for this event. */
+export const wantsEvent = (hook: StepHook, event: StepEvent): boolean => !hook.events || hook.events.includes(event._tag);
 
-/** Run every hook that wants the event; a failing hook is logged. */
-export async function runStepHooks(event: StepEvent, ctx: JobContext): Promise<void> {
-  for (const hook of listStepHooks()) {
-    if (!wants(hook, event)) continue;
-    try {
-      await hook.onStep(event, ctx);
-    } catch (error) {
-      ctx.log(`[step-hook] ${hook.id} failed on ${event._tag}: ${messageOf(error)}`);
-    }
-  }
+/**
+ * Run every hook that wants the event; a failing hook is logged. A promise
+ * facade of runStepEvent in src/core/step-hooks.ts that never rejects.
+ */
+export function runStepHooks(event: StepEvent, ctx: JobContext): Promise<void> {
+  return import("../core/step-hooks.ts").then(({ runStepEventPromise }) => runStepEventPromise(event, ctx));
 }

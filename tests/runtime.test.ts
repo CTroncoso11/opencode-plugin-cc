@@ -1,3 +1,4 @@
+import { callHookPromise } from "../plugins/opencode/src/core/job-hooks.ts";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -520,14 +521,14 @@ describe("progress hook", () => {
     const snapshot: ProgressSnapshot = {
       terminal: false, running: true, outcome: undefined, completed: 0, message: undefined, text: "", finish: null, error: undefined, lastUpdatedAt: 0,
     };
-    await hook.onBeforePrompt?.(ctx);
+    await callHookPromise(() => hook.onBeforePrompt?.(ctx));
     const started = Date.now();
-    for (let i = 0; i < 3; i++) await hook.onProgress?.(ctx, snapshot);
+    for (let i = 0; i < 3; i++) await callHookPromise(() => hook.onProgress?.(ctx, snapshot));
     assert.ok(elapsedSince(started) < 200, "onProgress does not wait for a measurement");
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(reads, 1, "one measurement at a time");
     release();
-    await hook.onAfterRun?.(ctx, { ok: true });
+    await callHookPromise(() => hook.onAfterRun?.(ctx, { ok: true }));
     assert.equal(reads, 2, "one final measurement, no queued one");
     const progress = findJob(workspace, "task-hook")?.["progress"];
     assert.equal(field(progress, "costUSD"), 0.25);

@@ -2,11 +2,12 @@
 // (src/lib/step-hooks.ts): the session's server events, turned into
 // StepEvents by the pure tracker in domain/step-events.ts.
 
-import { Clock, Effect, Exit, Stream } from "effect";
-import { listStepHooks, runStepHooks } from "../lib/step-hooks.ts";
+import { Clock, Effect, Exit, Fiber, Stream } from "effect";
+import { listStepHooks } from "../lib/step-hooks.ts";
 import type { CompanionClient } from "../lib/opencode-server.ts";
 import type { JobContext } from "./domain/hooks.ts";
 import { initialStepState, STEP_EVENT_TYPES, StepEvent, trackStep } from "./domain/step-events.ts";
+import { runStepEvent } from "./step-hooks.ts";
 import { OpenCode } from "./services/OpenCode.ts";
 
 export interface StepRun {
@@ -19,13 +20,16 @@ export const stepEventStream = <E, R>(events: Stream.Stream<unknown, E, R>, run:
   events.pipe(Stream.mapAccumEffect(() => initialStepState, (state, raw) =>
     Effect.map(Clock.currentTimeMillis, (now) => trackStep(state, raw, run, now))));
 
-const dispatch = (ctx: JobContext) => (event: StepEvent) => Effect.promise(() => runStepHooks(event, ctx));
+const dispatch = (ctx: JobContext) => (event: StepEvent) => runStepEvent(event, ctx);
 
-/** Follow the session's steps until interrupted; a dropped event stream ends it quietly. */
+/**
+ * Follow the session's steps until interrupted; a dropped event stream ends it
+ * quietly. An event that reached the hooks is finished: interruption waits for it.
+ */
 const followSteps = (ctx: JobContext, client: CompanionClient, run: StepRun) =>
   Effect.gen(function* () {
     const events = (yield* OpenCode).sessionEvents(client, run.sessionId, STEP_EVENT_TYPES);
-    yield* stepEventStream(events, run).pipe(Stream.runForEach(dispatch(ctx)), Effect.ignore);
+    yield* stepEventStream(events, run).pipe(Stream.runForEach((event) => Effect.uninterruptible(dispatch(ctx)(event))), Effect.ignore);
   });
 
 /**
@@ -39,8 +43,9 @@ export const withStepEvents = <A, E, R>(ctx: JobContext, client: CompanionClient
     return Effect.scoped(Effect.gen(function* () {
       const startedAt = yield* Clock.currentTimeMillis;
       yield* dispatch(ctx)(StepEvent.RunStarted({ ...run, at: startedAt }));
-      yield* Effect.forkScoped(followSteps(ctx, client, run));
-      return yield* body.pipe(Effect.onExit((exit) => Effect.flatMap(Clock.currentTimeMillis, (at) =>
-        dispatch(ctx)(StepEvent.RunEnded({ ...run, at, ok: Exit.isSuccess(exit), durationMs: Math.max(0, at - startedAt) })))));
+      const follower = yield* Effect.forkScoped(followSteps(ctx, client, run));
+      // RunEnded is the last event: the follower stops first, after the event it hands to the hooks.
+      return yield* body.pipe(Effect.onExit((exit) => Fiber.interrupt(follower).pipe(Effect.andThen(Clock.currentTimeMillis), Effect.flatMap((at) =>
+        dispatch(ctx)(StepEvent.RunEnded({ ...run, at, ok: Exit.isSuccess(exit), durationMs: Math.max(0, at - startedAt) }))))));
     }));
   });

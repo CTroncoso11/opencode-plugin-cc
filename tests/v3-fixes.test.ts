@@ -1,3 +1,4 @@
+import { callHookPromise } from "../plugins/opencode/src/core/job-hooks.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -94,7 +95,7 @@ describe("task lifecycle", () => {
     });
     ctx.promptOptions = { relayInput: true, allowQuestion: true };
     const result: RunResult = { ok: true, text: "built" };
-    await verify.onAfterRun(ctx, result);
+    await callHookPromise(() => verify.onAfterRun?.(ctx, result));
     assert.equal(result.ok, false);
     assert.equal(result.error?.message, "permission needed");
     assert.equal(field(sent[0], "relayInput"), true, "the retry relays input like the first prompt");

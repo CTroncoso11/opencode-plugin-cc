@@ -3,13 +3,16 @@
 // of small queued tasks. The prompt itself is shaped in wire.ts, after the
 // other packs changed it. Option validators are synchronous by contract, so
 // sticky-session lookup and redaction here use the promise-side helpers.
+// What a finished run leaves behind is a program in core/job-hooks/prompt.ts.
 
-import { batchable, stickyJob, topicOf } from "../../core/domain/prompt-helpers.ts";
+import { stickyJob, topicOf } from "../../core/domain/prompt-helpers.ts";
+import { leaveForNext } from "../../core/job-hooks/prompt.ts";
+import { batchMarkOrNull } from "../../core/queue-batch.ts";
 import { extendOptions, readPrompt, type ParsedOptions } from "../args.ts";
 import { getConfig } from "../config.ts";
-import { messageOf, usageError } from "../errors.ts";
+import { usageError } from "../errors.ts";
 import { findJob, workspaceJobs } from "../job-control.ts";
-import { registerJobHook, type JobContext, type RunResult } from "../job-hooks.ts";
+import { registerJobHook, type JobContext } from "../job-hooks.ts";
 import { isRecord, stringField } from "../json.ts";
 import { entryArgs } from "../plugin-paths.ts";
 import { updatePack } from "../prompt-pack.ts";
@@ -97,46 +100,20 @@ function useRelatedVerify(ctx: JobContext): void {
   ctx.log(`[verifying] Related tests only: ${command} is narrowed to the files this run changes`);
 }
 
-const batchMark = async (request: Readonly<Record<string, unknown>>) =>
-  (await import("../../core/queue-batch.ts")).batchMarkOrNull(request);
-
 registerJobHook({
   id: "prompt",
-  async onBeforePrompt(ctx) {
+  onBeforePrompt(ctx) {
     const flags = ctx.options.flags ?? {};
     const topic = topicOf(flags, getConfig(ctx.workspace).sessions.sticky === true);
     const sticky = flags[STICKY_JOB_FLAG];
     const resumed = typeof sticky === "string" && ctx.options.resumeSessionId ? sticky : null;
     if (topic !== null) updatePack(ctx, { topic, ...(resumed ? { stickyFrom: resumed } : {}) });
-    const batch = ctx.options["batch"] === undefined ? null : await batchMark(ctx.options);
+    const batch = ctx.options["batch"] === undefined ? null : batchMarkOrNull(ctx.options);
     if (batch) updatePack(ctx, { batch });
     useRelatedVerify(ctx);
   },
-  async onAfterRun(ctx, result) {
-    if (!result.ok) return;
-    await saveForReuse(ctx, result).catch((error: unknown) => ctx.log(`[reuse] Result not saved: ${messageOf(error)}`));
-    await chainQueued(ctx).catch((error: unknown) => ctx.log(`[batch] Next queued task not chained: ${messageOf(error)}`));
-  },
+  onAfterRun: leaveForNext,
 });
-
-async function saveForReuse(ctx: JobContext, result: RunResult): Promise<void> {
-  if ((getConfig(ctx.workspace).cache.resultTtlMs ?? 0) <= 0 || ctx.options.isWrite) return;
-  const { saveResultPromise } = await import("../../core/result-cache.ts");
-  const saved = await saveResultPromise({
-    workspace: ctx.workspace, jobId: ctx.job.id, request: ctx.options, tree: stringField(ctx.job, "worktreeBefore") ?? null, text: result.text ?? "",
-  });
-  if (saved) ctx.log("[reuse] Result saved: the same read-only prompt on the same tree reuses it");
-}
-
-async function chainQueued(ctx: JobContext): Promise<void> {
-  if (!getConfig(ctx.workspace).batch.enabled || !ctx.job.parentJobId) return;
-  if (findJob(ctx.workspace, ctx.job.parentJobId)?.type !== "queue") return;
-  const { batchMarkOrNull, chainNextQueuedPromise } = await import("../../core/queue-batch.ts");
-  const index = batchMarkOrNull(ctx.options)?.index ?? 0;
-  const shareable = ctx.directory === ctx.workspace && batchable({ taskText: ctx.options.taskText, flags: ctx.options.flags });
-  const chained = await chainNextQueuedPromise({ workspace: ctx.workspace, sessionId: ctx.sessionId, index, shareable });
-  if (chained) ctx.log(`[batch] The next queued task continues session ${ctx.sessionId} (task ${chained.index + 1} of the batch)`);
-}
 
 registerRunShortcut({
   id: "reuse-result",
