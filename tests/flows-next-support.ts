@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { cleanupTmpDir, createTmpDir } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 
 /** A git repository with one commit, removed after the test; its real path. */
 export async function gitRepo(t: TestContext): Promise<string> {

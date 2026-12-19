@@ -7,7 +7,7 @@ import * as oc from "../plugins/opencode/src/api.ts";
 import { OpenCodeApiError, type ErrorKind } from "../plugins/opencode/src/api.ts";
 import { writeTextAtomic } from "../plugins/opencode/src/lib/fs.ts";
 import { isRecord } from "../plugins/opencode/src/lib/json.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { jobReportPath } from "../plugins/opencode/src/lib/state.ts";
 import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
 import { cleanupTmpDir, createTmpDir } from "./helpers.mjs";

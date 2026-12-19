@@ -21,6 +21,8 @@ const load = async () => ({
   ...await import("../plugins/opencode/src/lib/git.ts"),
   ...await import("../plugins/opencode/src/lib/render.ts"),
   ...await import("../plugins/opencode/src/core/commands/history.ts"),
+  ...await import("./promise-api/jobs.ts"),
+  ...await import("./promise-api/git.ts"),
 });
 let lib: Awaited<ReturnType<typeof load>>;
 let serveV2: typeof ServeV2;

@@ -9,7 +9,8 @@ import { cli, serveV2 } from "./v2-fixture.mjs";
 import { field, jsonField } from "./support.ts";
 import type { ReportJob } from "../plugins/opencode/src/core/domain/report.ts";
 import { excerpt, renderSummary, reportMode } from "../plugins/opencode/src/lib/report-summary.ts";
-import { isProcessAlive, spawnOrphan } from "../plugins/opencode/src/lib/process.ts";
+import { isProcessAlive } from "../plugins/opencode/src/lib/process.ts";
+import { spawnOrphan } from "./promise-api/process.ts";
 import { registerReportSection, unregisterReportSection } from "../plugins/opencode/src/lib/render.ts";
 
 const LONG_OUTPUT = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n");

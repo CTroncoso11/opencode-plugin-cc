@@ -100,11 +100,3 @@ export function saveInbox(workspace: string, jobId: string, items: ReadonlyArray
 
 /** The folder OpenCode works in for a job: its worktree, or the workspace. */
 export const jobDirectory = (workspace: string, job: InboxJobRef): string => job.worktree?.path ?? workspace;
-
-/**
- * Re-read what the job's session waits on, for a job whose worker is gone.
- * Leaves the record as it is when the server cannot be reached.
- */
-export async function refreshInbox(workspace: string, job: InboxJobRef | null | undefined): Promise<void> {
-  return (await import("../core/opencode/services-facades.ts")).refreshInbox(workspace, job);
-}

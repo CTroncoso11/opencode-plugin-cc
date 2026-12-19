@@ -5,9 +5,10 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "../../helpers.mjs";
 import { useDataDir } from "../../support.ts";
-import { runCommand, type CommandResult, type Env } from "../../../plugins/opencode/src/lib/process.ts";
+import { type CommandResult, type Env } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../../promise-api/process.ts";
 import type { ListedModel, ModelLister } from "../../../plugins/opencode/src/lib/opencode-server.ts";
-import type { ReviewClient } from "../../../plugins/opencode/src/lib/review.ts";
+import type { ReviewClient } from "../../promise-api/reviews.ts";
 
 export const SRC = path.resolve("plugins/opencode/src");
 

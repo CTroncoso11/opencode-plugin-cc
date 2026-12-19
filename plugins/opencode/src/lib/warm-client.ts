@@ -13,15 +13,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExitCode } from "./errors.ts";
 import { isRecord } from "./json.ts";
-import type net from "node:net";
 import { pluginRoot } from "./plugin-paths.ts";
 import { dataRoot } from "./state.ts";
 
 export const WARM_ENV = "OPENCODE_COMPANION_WARM";
 /** The subcommands the warm process runs: read-only and frequent. */
 export const WARM_COMMANDS: ReadonlyArray<string> = ["statusline"];
-const CONNECT_TIMEOUT_MS = 150;
-const REPLY_TIMEOUT_MS = 3_000;
 const STDIN_WAIT_MS = 300;
 const MAX_SOCKET_PATH = 100;
 export const DAEMON_START_BACKOFF_MS = 60_000;
@@ -115,24 +112,6 @@ export function parseReply(line: string): WarmReply {
 
 const loadCore = () => Promise.all([import("../core/warm-client.ts"), import("../core/promise.ts")]);
 
-/** Connect to the warm process; null when none answers in time. The caller destroys the socket (exchange does). */
-export async function connectWarm(socket: string, timeoutMs = CONNECT_TIMEOUT_MS): Promise<net.Socket | null> {
-  const [core, { toPromise }] = await loadCore();
-  return toPromise(core.openWarm(socket, timeoutMs));
-}
-
-/** Send one JSON line and read the one-line reply; the socket is destroyed afterwards. */
-export async function exchange(client: net.Socket, message: unknown, timeoutMs = REPLY_TIMEOUT_MS): Promise<WarmReply> {
-  const [core, { toPromise }] = await loadCore();
-  return toPromise(core.exchange(client, message, timeoutMs));
-}
-
-/** What Claude Code pipes to the status line: JSON read until the stream ends or 300 ms pass; null otherwise. */
-export async function readStdinJson(stdin: NodeJS.ReadStream = process.stdin): Promise<unknown> {
-  const [core, { toPromise }] = await loadCore();
-  return toPromise(core.readStdinJson(stdin));
-}
-
 /** Start `daemon serve` outside the caller's process tree in the background; errors are ignored. */
 export function startWarmDaemon(): void {
   loadCore().then(([core, { toPromise }]) => toPromise(core.startWarmDaemon)).catch(() => undefined);
@@ -172,20 +151,8 @@ export type WarmOutcome =
   | { readonly kind: "cold" }
   | { readonly kind: "cold-with-input"; readonly input: unknown };
 
-/** Ping the warm process: its version and pid, or null when none answers. */
-export async function pingWarm(socket = warmSocketPath()): Promise<{ readonly version: string; readonly pid: number } | null> {
-  const [core, { toPromise }] = await loadCore();
-  return toPromise(core.pingWarm(socket));
-}
-
-/** Ask the warm process to stop; whether one answered. */
-export async function stopWarm(socket = warmSocketPath()): Promise<boolean> {
-  const [core, { toPromise }] = await loadCore();
-  return toPromise(core.stopWarm(socket));
-}
-
 /** Ask the warm process to run a command; the output is printed once, only for a complete reply. */
-export async function runWarm(name: string, argv: ReadonlyArray<string>, socket = warmSocketPath()): Promise<WarmOutcome> {
+async function runWarm(name: string, argv: ReadonlyArray<string>, socket = warmSocketPath()): Promise<WarmOutcome> {
   const [core, { toPromise }] = await loadCore();
   return toPromise(core.runWarm(name, argv, socket));
 }

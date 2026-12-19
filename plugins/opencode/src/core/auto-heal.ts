@@ -23,7 +23,6 @@ import { jobDataPath, updateState, upsertJobIn, type JobData, type StateData } f
 import type { Activity } from "./domain/job.ts";
 import { attempt, type CompanionFailure, type OpenCodeError } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
-import { toPromise } from "./promise.ts";
 import { OpenCode, OpenCodeLive, request } from "./services/OpenCode.ts";
 import { Git, GitLive } from "./services/Git.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
@@ -58,17 +57,6 @@ export const lastActivityOf = (client: CompanionClient, sessionId: string): Effe
   request(() => client.getMessages(sessionId, { limit: 1, type: "assistant" })).pipe(
     Effect.map(([last]) => (last ? describeActivity(last) : null)),
   );
-
-/**
- * The session's last activity, for `status`: a tool, a text or none; null
- * when the service is unreachable or the session has no assistant message.
- */
-export const sessionLastActivity = (sessionId: string | null | undefined, options: { readonly cwd?: string } = {}): Effect.Effect<Activity | null, never, OpenCode> =>
-  Effect.gen(function* () {
-    if (!sessionId) return null;
-    const client = yield* (yield* OpenCode).client(options.cwd ?? process.cwd(), { start: false });
-    return yield* lastActivityOf(client, sessionId);
-  }).pipe(Effect.orElseSucceed((): Activity | null => null));
 
 /** An ISO time, or epoch seconds or ms, as epoch ms; 0 when unknown. */
 function toEpochMs(value: unknown): number {
@@ -194,12 +182,3 @@ export const autoHealJobs = (
 
 /** The services of the programs above. */
 export const layer = Layer.mergeAll(GitLive, OpenCodeLive, StateStoreWithLock, WorktreeLive);
-
-export const autoHealJobPromise = (workspace: string, job: StoredJob, options?: HealOptions): Promise<HealResult> =>
-  toPromise(autoHealJob(workspace, job, options).pipe(Effect.provide(layer)));
-
-export const autoHealJobsPromise = (workspace: string, jobs: ReadonlyArray<StoredJob> | null | undefined, options?: HealOptions): Promise<HealAll> =>
-  toPromise(autoHealJobs(workspace, jobs, options).pipe(Effect.provide(layer)));
-
-export const sessionLastActivityPromise = (sessionId: string | null | undefined, options?: { readonly cwd?: string }): Promise<Activity | null> =>
-  toPromise(sessionLastActivity(sessionId, options).pipe(Effect.provide(layer)));

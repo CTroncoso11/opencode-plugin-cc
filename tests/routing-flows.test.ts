@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { createGitRepo } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { field, jsonField, records, verdictText } from "./support.ts";
 import { cli, serveV2, type CliRunner, type RecordedCall, type V2Fixture, type V2Options } from "./v2-fixture.mjs";
 

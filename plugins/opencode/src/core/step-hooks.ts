@@ -15,6 +15,3 @@ export const runStepEvent = (event: StepEvent, ctx: JobContext): Effect.Effect<v
     callHook(() => hook.onStep(event, ctx)).pipe(
       Effect.catch((failure) => Effect.sync(() => ctx.log(`[step-hook] ${hook.id} failed on ${event._tag}: ${failure.message}`))),
     ), { discard: true });
-
-/** runStepEvent for promise-based callers; it never rejects. */
-export const runStepEventPromise = (event: StepEvent, ctx: JobContext): Promise<void> => Effect.runPromise(runStepEvent(event, ctx));

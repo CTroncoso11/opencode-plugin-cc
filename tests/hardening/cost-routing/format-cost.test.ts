@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
-import {
-  byCost, formatCount, formatUSD, sessionUsage, summarizeAudit, totalTokens, type SpendEntry, type UsageClient,
-} from "../../../plugins/opencode/src/lib/cost.ts";
+import { byCost, formatCount, formatUSD, summarizeAudit, totalTokens, type SpendEntry } from "../../../plugins/opencode/src/lib/cost.ts";
+import type { UsageClient } from "../../promise-api/opencode.ts";
+import { sessionUsage, sessionMessages, usageForSession } from "../../promise-api/opencode.ts";
 import type { ModelEntry } from "../../../plugins/opencode/src/core/domain/models.ts";
 import { buildPriceTable, cacheSavings, lookupPrice, pricesFromModels, type ModelPrice } from "../../../plugins/opencode/src/core/domain/pricing.ts";
 import { createTmpDir } from "../../helpers.mjs";
 import { useDataDir } from "../../support.ts";
 import { localDate } from "../../../plugins/opencode/src/lib/local-day.ts";
-import {
-  emptyUsage, sessionMessages, sumUsage, usageForSession, type MessagePage, type UsageMessage,
-} from "../../../plugins/opencode/src/lib/usage.ts";
+import { emptyUsage, sumUsage, type MessagePage, type UsageMessage } from "../../../plugins/opencode/src/lib/usage.ts";
 import { usageOrNull } from "../../../plugins/opencode/src/core/domain/usage.ts";
 
 describe("formatUSD", () => {

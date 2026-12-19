@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { StateStore, StateStoreWithLock } from "../../../plugins/opencode/src/core/services/StateStore.ts";
 import { readJsonDetailed } from "../../../plugins/opencode/src/lib/fs.ts";
 import { isRecord } from "../../../plugins/opencode/src/lib/json.ts";
-import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../../promise-api/process.ts";
 import { loadPluginConfig, loadState, stateFilePath, stateRoot } from "../../../plugins/opencode/src/lib/state.ts";
 import { serveV2 } from "../../v2-fixture.mjs";
 import { availableRuntimes, companion, FIXTURES, hasBundle, runScript, SH, trickyDir, type Mode, type RuntimeName } from "./helpers.ts";

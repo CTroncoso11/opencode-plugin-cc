@@ -14,7 +14,8 @@ import { notificationCommand } from "../plugins/opencode/src/lib/notify.ts";
 import { collectRules, mergeBlock, removeBlock, renderBlock, BLOCK_START } from "../plugins/opencode/src/lib/rules-sync.ts";
 import { formatStatusline } from "../plugins/opencode/src/core/commands/statusline.ts";
 import { isPathInside } from "../plugins/opencode/src/lib/fs.ts";
-import { validateAgent, type AgentInfo } from "../plugins/opencode/src/lib/opencode-server.ts";
+import { type AgentInfo } from "../plugins/opencode/src/lib/opencode-server.ts";
+import { validateAgent } from "./promise-api/opencode.ts";
 import { renderResult } from "../plugins/opencode/src/lib/render.ts";
 import { sessionDeepLink } from "../plugins/opencode/src/lib/report-sections/ux.ts";
 

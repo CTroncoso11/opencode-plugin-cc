@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 
 test("installer prepares the marketplace without installing or enabling plugins, including on rerun", async (t) => {
   const home = createTmpDir("opencode-install");

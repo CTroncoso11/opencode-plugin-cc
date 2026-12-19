@@ -1,7 +1,7 @@
 // The change a job made, as a patch.
 
 import { Effect } from "effect";
-import { isolationState, isolationTree, jobWorktree } from "../lib/isolation.ts";
+import { isolationState, isolationTree, jobWorktree } from "../lib/isolation-state.ts";
 import { readJob } from "../lib/job-control.ts";
 import { stringField } from "../lib/json.ts";
 import type { JobRecord } from "./domain/job.ts";

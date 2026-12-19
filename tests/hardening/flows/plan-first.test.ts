@@ -9,10 +9,8 @@ import { field } from "../../support.ts";
 import { assertApprovablePlan, layer, reserveForBuilder, reservePlanApproval, startApproval } from "../../../plugins/opencode/src/core/approval.ts";
 import { EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
-import {
-  approvalBlocker, approvalFlags, approvalPrompt, approvedBy, DEFAULT_APPROVAL_NOTE, inheritedFlags, liftPlanRestrictions, markPlanApproved,
-  pendingPlans, planApprovalOf, planPrompt, revisePlanPrompt, supersedePlans, type PlanJob,
-} from "../../../plugins/opencode/src/lib/plan-first.ts";
+import { approvalBlocker, approvalFlags, approvalPrompt, approvedBy, DEFAULT_APPROVAL_NOTE, inheritedFlags, markPlanApproved, pendingPlans, planApprovalOf, planPrompt, revisePlanPrompt, supersedePlans, type PlanJob } from "../../../plugins/opencode/src/lib/plan-first.ts";
+import { liftPlanRestrictions } from "../../promise-api/jobs.ts";
 import type { ReportJob } from "../../../plugins/opencode/src/core/domain/report.ts";
 import { upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
 import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";

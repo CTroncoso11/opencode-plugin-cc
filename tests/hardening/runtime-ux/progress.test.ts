@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  collectProgress, describeActivity, fetchBackgroundJobs, messageReader, progressFromUsage, refreshBackgroundJobs,
-  type ProgressClient, type SessionJob,
-} from "../../../plugins/opencode/src/lib/progress.ts";
+import { describeActivity, progressFromUsage, type SessionJob } from "../../../plugins/opencode/src/lib/progress.ts";
+import type { ProgressClient } from "../../promise-api/opencode.ts";
+import { collectProgress, fetchBackgroundJobs, messageReader, refreshBackgroundJobs } from "../../promise-api/opencode.ts";
 import {
   describeBackgroundJobs, describeProgress, hasRunningBackgroundJobs, MAX_BACKGROUND_JOBS, mergeBackgroundJobs,
 } from "../../../plugins/opencode/src/lib/progress-text.ts";

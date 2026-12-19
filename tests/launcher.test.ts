@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { jsonField } from "./support.ts";
-import { resolveExecutable, runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { resolveExecutable } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 
 const LAUNCHER = path.resolve("plugins/opencode/scripts/run.sh");
 const SH = resolveExecutable("sh") ?? "";

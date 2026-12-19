@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import {
-  buildSpawnCommand, escapeCmdArgument, isProcessAlive, isScriptProcess, killProcessTree, mergeEnv, opencodeServiceCommand,
-  processCommandLine, resolveExecutable, runCommand, spawnDetached, spawnOrphan,
-} from "../../../plugins/opencode/src/lib/process.ts";
+import { buildSpawnCommand, escapeCmdArgument, isProcessAlive, isScriptProcess, killProcessTree, mergeEnv, opencodeServiceCommand, processCommandLine, resolveExecutable, spawnDetached } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand, spawnOrphan } from "../../promise-api/process.ts";
 import { availableRuntimes, eventually, FIXTURES, IS_WINDOWS, NO_COVERAGE, parseObject, runScript, SRC_ROOT, startScript, trickyDir } from "./helpers.ts";
 import { childExit } from "../../helpers.mjs";
 

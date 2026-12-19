@@ -19,9 +19,9 @@ import { WorkspaceOnGit } from "../../../plugins/opencode/src/core/services/Work
 import { stepEventStream } from "../../../plugins/opencode/src/core/step-events.ts";
 import { appendAudit, auditLogPath } from "../../../plugins/opencode/src/lib/audit.ts";
 import { appendLogLine, logMaxBytes, rotatedLogPath, rotateLog } from "../../../plugins/opencode/src/lib/log-rotation.ts";
-import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../../promise-api/process.ts";
 import { jobLogPath, stateRoot, upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
-import { createJobWorktree } from "../../../plugins/opencode/src/lib/worktree.ts";
+import { createJobWorktree } from "../../promise-api/worktrees.ts";
 import { createGitRepo, createTmpDir, entryPoint } from "../../helpers.mjs";
 import { field, jsonField, records, useDataDir } from "../../support.ts";
 import { capture } from "./platform-support.ts";

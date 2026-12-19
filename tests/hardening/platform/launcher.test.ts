@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { runCommand, type CommandResult } from "../../../plugins/opencode/src/lib/process.ts";
+import { type CommandResult } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../../promise-api/process.ts";
 import { PLUGIN_ROOT, SH, TRICKY_NAME, pathWithout, removeDir } from "./helpers.ts";
 
 const LAUNCHER = path.join(PLUGIN_ROOT, "scripts", "run.sh");

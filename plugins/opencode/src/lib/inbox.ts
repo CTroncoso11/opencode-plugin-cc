@@ -26,23 +26,6 @@ export interface ReplyInput {
   readonly reject?: boolean;
 }
 
-type Listing = Promise<ReadonlyArray<unknown> | null | undefined>;
-
-/** The client calls that read what a session waits on. */
-export interface PendingInputSource {
-  readonly listForms: (sessionId: string, signal?: AbortSignal) => Listing;
-  readonly listPermissions: (sessionId: string, signal?: AbortSignal) => Listing;
-}
-
-/** The client calls that answer a waiting item. */
-export interface InboxReplier {
-  readonly replyPermission: (
-    sessionId: string, requestId: string, decision: PermissionDecision, message?: string, signal?: AbortSignal,
-  ) => Promise<unknown>;
-  readonly replyForm: (sessionId: string, formId: string, answer: FormAnswer, signal?: AbortSignal) => Promise<unknown>;
-  readonly cancelForm: (sessionId: string, formId: string, message?: string, signal?: AbortSignal) => Promise<unknown>;
-}
-
 /** A job as far as its inbox goes. */
 export interface InboxJob {
   readonly id: string;
@@ -101,11 +84,6 @@ export function permissionItem(request: unknown): PermissionItem {
     save: isStringArray(record["save"]) ? record["save"] : [],
     message: stringValue(record["message"]) ?? null,
   };
-}
-
-/** Everything the session waits on: permission requests first, then forms (the question tool opens a form). */
-export async function readPendingInput(client: PendingInputSource, sessionId: string, signal?: AbortSignal): Promise<InboxItem[]> {
-  return (await import("../core/opencode/facades.ts")).readPendingInput(client, sessionId, signal);
 }
 
 /** The item an ID or unique prefix names; the first item without one. */
@@ -246,11 +224,6 @@ export function planReply(item: InboxItem, { text = "", fields = [], reject = fa
   const answer = formAnswer(item, text, fields);
   const summary = Object.entries(answer).map(([key, value]) => `${key} = ${Array.isArray(value) ? value.join(", ") : String(value)}`).join("; ");
   return { answer, summary };
-}
-
-/** Send a planned reply for the item with `itemId`. */
-export async function sendReply(client: InboxReplier, sessionId: string, itemId: string, reply: InboxReply, signal?: AbortSignal): Promise<void> {
-  return (await import("../core/opencode/facades.ts")).sendReply(client, sessionId, itemId, reply, signal);
 }
 
 function optionList(field: InboxField): string {

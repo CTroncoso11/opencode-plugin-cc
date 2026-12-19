@@ -10,7 +10,6 @@ import { attempt, type CompanionFailure } from "./errors.ts";
 import { worktreeFingerprint } from "./git.ts";
 import { validateModel } from "./opencode/models.ts";
 import { request } from "./opencode/request.ts";
-import { toPromise } from "./promise.ts";
 import { ProcessLive, type Process } from "./services/Process.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { nowIso } from "./time.ts";
@@ -98,7 +97,3 @@ export const resetGateBaseline = (workspace: string) =>
   });
 
 export const layer = Layer.mergeAll(StateStoreWithLock, ProcessLive);
-
-export const resolveGateModelPromise = (client: ModelLister<ListedModel>, workspace: string) => toPromise(resolveGateModel(client, workspace));
-export const gateSkipDecisionPromise = (workspace: string, state: Readonly<Record<string, unknown>>) => toPromise(gateSkipDecision(workspace, state).pipe(Effect.provide(ProcessLive)));
-export const resetGateBaselinePromise = (workspace: string) => toPromise(resetGateBaseline(workspace).pipe(Effect.provide(layer)));

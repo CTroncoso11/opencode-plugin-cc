@@ -6,7 +6,7 @@ import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
 import { field, jsonField, records } from "./support.ts";
 import { cli, serveV2, type RecordedCall, type V2Fixture, type V2Options } from "./v2-fixture.mjs";
 import { CompanionError } from "../plugins/opencode/src/lib/errors.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { assertNoSecrets, scanSecrets } from "../plugins/opencode/src/lib/secret-scan.ts";
 import {
   editAllowed, editRulesFor, expandPathGlob, normalizePathGlob, protectedGlobs, replaceRules, wildcardMatch, type PermissionRule,

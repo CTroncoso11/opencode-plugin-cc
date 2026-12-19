@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { sumUsage, usageForSession, emptyUsage, type MessagePage, type TokenCounts, type UsageMessage } from "../plugins/opencode/src/lib/usage.ts";
+import { sumUsage, emptyUsage, type MessagePage, type TokenCounts, type UsageMessage } from "../plugins/opencode/src/lib/usage.ts";
+import { usageForSession } from "./promise-api/opencode.ts";
 import { serveV2 } from "./v2-fixture.mjs";
 
 const step = (created: number, tokens: TokenCounts | undefined, cost: number | undefined): UsageMessage =>

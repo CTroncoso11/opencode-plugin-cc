@@ -11,9 +11,8 @@ import { Workspace } from "../../../plugins/opencode/src/core/services/Workspace
 import {
   cachedWorkspace, idleWatch, parseRequest, runWarmRequest, serveWarm, WarmBusyError, type WarmStop, type WorkspaceCache,
 } from "../../../plugins/opencode/src/core/warm.ts";
-import {
-  DAEMON_START_BACKOFF_MS, daemonStartMarker, startWarmDaemonBackoff, connectWarm, exchange, parseReply, pingWarm, privateSocketDir, stopWarm, warmEnabled, warmOrCold, warmSocketPath, warmVersion, type WarmReply, type WarmRequest,
-} from "../../../plugins/opencode/src/lib/warm-client.ts";
+import { DAEMON_START_BACKOFF_MS, daemonStartMarker, startWarmDaemonBackoff, parseReply, privateSocketDir, warmEnabled, warmOrCold, warmSocketPath, warmVersion, type WarmReply, type WarmRequest } from "../../../plugins/opencode/src/lib/warm-client.ts";
+import { connectWarm, exchange, pingWarm, stopWarm } from "../../promise-api/warm.ts";
 import { createTmpDir } from "../../helpers.mjs";
 import { jsonField, useDataDir, waitFor } from "../../support.ts";
 

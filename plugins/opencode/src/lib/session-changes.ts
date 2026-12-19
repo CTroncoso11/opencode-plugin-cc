@@ -3,14 +3,14 @@
 // Reading them is src/core/job-changes.ts.
 
 import path from "node:path";
-import type { sessionMessages } from "./usage.ts";
+import type { MessagePager, UsageMessage } from "./usage.ts";
 import type { JobChanges } from "../core/domain/job.ts";
 import { isRecord, numberOrNull, recordOf, type JsonRecord } from "./json.ts";
 
 export type { JobChanges };
 
 /** A client that reads a session's message pages. */
-export type MessageClient = Parameters<typeof sessionMessages>[0];
+export type MessageClient = MessagePager<UsageMessage>;
 
 /** The diff range of session.diff: the first and last user turn. */
 export interface TurnRange {

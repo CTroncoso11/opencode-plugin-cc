@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../../promise-api/process.ts";
 import {
   dataRoot, generateJobId, isPinnedJob, jobDataPath, jobLimit, jobLogPath, jobReportPath, listWorkspaceStates, loadPluginConfig, loadState,
   pinnedJobIds, pruneJobs, retainJobsWhen, saveState, stateBase, stateFilePath, stateRoot, updatePluginConfig, updateState, upsertJob,

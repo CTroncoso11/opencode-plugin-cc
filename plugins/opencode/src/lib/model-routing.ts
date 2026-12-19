@@ -11,7 +11,6 @@ import { EXIT, messageOf, usageError } from "./errors.ts";
 import type { StoredJob } from "./job-control.ts";
 import { isRecord, recordField, stringField, type JsonRecord } from "./json.ts";
 import { parseModel } from "./opencode-server.ts";
-import { runSignal } from "./run-signal.ts";
 
 const VERIFY_OUTPUT_CHARS = 4000;
 
@@ -239,20 +238,3 @@ export function chainSince(job: StoredJob, request: Readonly<JsonRecord>): numbe
   if (typeof since === "number") return since;
   return request["resumeSessionId"] ? Date.parse(job.createdAt ?? "") || 0 : 0;
 }
-
-const core = () => import("../core/model-routing.ts");
-
-/**
- * Create the job that retries `jobId` with the next model, or record why
- * there is none. `tried` collects the models already used; the failed model
- * is added.
- */
-export const escalateJob = async (workspace: string, jobId: string, request: Readonly<JsonRecord>, tried: Array<string | null>, attempt: AttemptEnd = {}): Promise<EscalatedJob | null> =>
-  (await core()).escalateJobPromise(workspace, jobId, request, tried, attempt);
-
-/**
- * Run a task; with --escalate, retry a failed run with the next profile until
- * one succeeds or the list ends. An interrupted run is not retried.
- */
-export const runRoutedTask = async (workspace: string, jobId: string, request: Readonly<JsonRecord>): Promise<RoutedRun> =>
-  (await core()).runRoutedTaskPromise(workspace, jobId, request, runSignal());

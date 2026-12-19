@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { Effect, Fiber } from "effect";
 import { withPrivateIndex } from "../../plugins/opencode/src/core/git.ts";
 import { Process, ProcessLive, run, spawnOrphan } from "../../plugins/opencode/src/core/services/Process.ts";
-import { isProcessAlive, runCommand } from "../../plugins/opencode/src/lib/process.ts";
+import { isProcessAlive } from "../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../promise-api/process.ts";
 import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 
 const SLEEPER = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)";

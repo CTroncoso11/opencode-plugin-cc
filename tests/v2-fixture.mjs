@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createClient } from "../plugins/opencode/src/lib/opencode-server.ts";
 import { createTmpDir, cleanupTmpDir, entryPoint } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 
 const model = (providerID, id, variants = []) => ({ id, modelID: id, providerID, variants: variants.map((v) => ({ id: v })) });
 const DEFAULT_MODELS = [

@@ -152,7 +152,3 @@ export const openCodegraph = (input: PrepareInput): Promise<OpenCodegraph> =>
     );
     return { run, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
   }));
-
-/** syncAfterEdits for the promise-based job hooks. */
-export const syncAfterEditsPromise = (workspace: string, directory: string, changedFiles: number): Promise<boolean> =>
-  Effect.runPromise(syncAfterEdits(workspace, directory, changedFiles).pipe(Effect.provide(layer)));

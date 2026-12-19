@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { autoHealJob } from "../plugins/opencode/src/lib/auto-heal.ts";
-import { formatModel, validateModel } from "../plugins/opencode/src/lib/opencode-server.ts";
+import { autoHealJob } from "./promise-api/jobs.ts";
+import { formatModel } from "../plugins/opencode/src/lib/opencode-server.ts";
+import { validateModel } from "./promise-api/opencode.ts";
 import { jobDataPath, updateState, upsertJob } from "../plugins/opencode/src/lib/state.ts";
 import { readAudit } from "../plugins/opencode/src/lib/audit.ts";
 import { setConfigValue } from "../plugins/opencode/src/lib/config.ts";

@@ -5,9 +5,8 @@ import { describe, it } from "node:test";
 import { Effect, Exit } from "effect";
 import { Inbox, InboxWithDeps } from "../../../plugins/opencode/src/core/services/Inbox.ts";
 import { JobPruner, JobPrunerLive } from "../../../plugins/opencode/src/core/services/JobPruner.ts";
-import {
-  applyInboxChange, inboxChange, inboxLogLine, jobDirectory, refreshInbox, saveInbox, type InboxRecord,
-} from "../../../plugins/opencode/src/lib/inbox-state.ts";
+import { applyInboxChange, inboxChange, inboxLogLine, jobDirectory, saveInbox, type InboxRecord } from "../../../plugins/opencode/src/lib/inbox-state.ts";
+import { refreshInbox } from "../../promise-api/opencode.ts";
 import { permissionItem, WAITING_STATUS, type InboxItem } from "../../../plugins/opencode/src/lib/inbox.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import { jobLogPath, loadState, saveState, stateRoot, upsertJob } from "../../../plugins/opencode/src/lib/state.ts";

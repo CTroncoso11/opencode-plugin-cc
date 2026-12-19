@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { jsonField, storedJobs } from "./support.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { writeJson } from "../plugins/opencode/src/lib/fs.ts";
 import { withFileLock } from "../plugins/opencode/src/lib/file-lock.ts";
 import {

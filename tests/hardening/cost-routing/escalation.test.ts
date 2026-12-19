@@ -2,9 +2,8 @@ import "./fixtures/fast-polling.ts";
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
 import { escalationAttempts, escalationPending, lastAttempt } from "../../../plugins/opencode/src/lib/attempts.ts";
-import {
-  escalateJob, escalationPrompt, remainingLimits, routeModel, runRoutedTask,
-} from "../../../plugins/opencode/src/lib/model-routing.ts";
+import { escalationPrompt, remainingLimits, routeModel } from "../../../plugins/opencode/src/lib/model-routing.ts";
+import { escalateJob, runRoutedTask } from "../../promise-api/jobs.ts";
 import { setConfigValue, GLOBAL_SCOPE, MODEL_ENV } from "../../../plugins/opencode/src/lib/config.ts";
 import { registerEscalationGate, unregisterEscalationGate } from "../../../plugins/opencode/src/lib/escalation-gates.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";

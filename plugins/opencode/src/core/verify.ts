@@ -1,12 +1,10 @@
 // --verify: run a shell command after a task and, while it fails and
 // --verify-retries allows, send the failure back to the OpenCode session
 // (Schedule.recurs) before the next run. The command is a scoped child
-// process: interruption kills its process tree and waits for it. The job hook
-// loads this module once a task run has finished, so the commands that only
-// load the packs stay light.
+// process: interruption kills its process tree and waits for it.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { Cause, Deferred, Effect, Exit, Fiber, Option, Ref, Schedule } from "effect";
+import { Deferred, Effect, Exit, Fiber, Option, Ref, Schedule } from "effect";
 import { killProcessTree, mergeEnv } from "../lib/process.ts";
 import {
   describeVerifyFailure, OUTPUT_LIMIT, PIPE_DRAIN_MS, tailText, TERMINATING, verifyShell, VERIFY_TIMEOUT_MS, type VerifyCommandOptions,
@@ -128,15 +126,6 @@ export const runVerifyCommand = (cmd: string, { cwd, timeoutMs = VERIFY_TIMEOUT_
   })).pipe(
     Effect.catch((error: unknown) => Effect.succeed({ passed: false, exitCode: null, timedOut: false, output: String(error) } satisfies VerifyRun)),
   );
-
-/** runVerifyCommand for promise-based callers; an aborted `signal` rejects with its reason. */
-export const runVerifyCommandPromise = async (cmd: string, { cwd, signal, timeoutMs }: VerifyCommandOptions): Promise<VerifyRun> => {
-  signal?.throwIfAborted();
-  const exit = await Effect.runPromiseExit(runVerifyCommand(cmd, { cwd, ...(timeoutMs === undefined ? {} : { timeoutMs }) }), signal ? { signal } : {});
-  if (Exit.isSuccess(exit)) return exit.value;
-  const reason: unknown = signal?.reason;
-  throw signal?.aborted ? (reason instanceof Error ? reason : new Error(String(reason))) : Cause.squash(exit.cause);
-};
 
 /** What the verify loop does, as programs. */
 export interface VerifyProgram<R = never> {

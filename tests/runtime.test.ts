@@ -1,4 +1,4 @@
-import { callHookPromise } from "../plugins/opencode/src/core/job-hooks.ts";
+import { callHookPromise } from "./promise-api/jobs.ts";
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,10 +8,10 @@ import { serveV2, cli } from "./v2-fixture.mjs";
 import { field, jsonField, records } from "./support.ts";
 import { resolveOpencodeBinary } from "../plugins/opencode/src/lib/process.ts";
 import { eventSessionId } from "../plugins/opencode/src/lib/session-events.ts";
-import { formatDiffStat, sessionDiffChanges, toolChangedFiles, turnRange, type TurnRange } from "../plugins/opencode/src/lib/session-diff.ts";
-import {
-  collectProgress, describeProgress, describeBackgroundJobs, describeActivity, mergeBackgroundJobs, messageReader, type BackgroundJob,
-} from "../plugins/opencode/src/lib/progress.ts";
+import { formatDiffStat, toolChangedFiles, turnRange, type TurnRange } from "../plugins/opencode/src/lib/session-changes.ts";
+import { sessionDiffChanges } from "./promise-api/worktrees.ts";
+import { describeProgress, describeBackgroundJobs, describeActivity, mergeBackgroundJobs, type BackgroundJob } from "../plugins/opencode/src/lib/progress.ts";
+import { collectProgress, messageReader } from "./promise-api/opencode.ts";
 import { bundledClientVersion, parseVersion, versionWarning } from "../plugins/opencode/src/lib/version-check.ts";
 import { renderStatus, renderResult } from "../plugins/opencode/src/lib/render.ts";
 import { autoPrune, pruneWorkspace } from "../plugins/opencode/src/lib/prune.ts";

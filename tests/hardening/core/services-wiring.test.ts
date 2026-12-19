@@ -10,7 +10,7 @@ import { JobHealer, JobHealerLive } from "../../../plugins/opencode/src/core/ser
 import { Worktree, WorktreeLive } from "../../../plugins/opencode/src/core/services/Worktree.ts";
 import { Settings, SettingsLive } from "../../../plugins/opencode/src/core/services/Settings.ts";
 import { ReviewGate, ReviewGateLive } from "../../../plugins/opencode/src/core/services/ReviewGate.ts";
-import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../../promise-api/process.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
 import { permissionItem, formItem } from "../../../plugins/opencode/src/lib/inbox.ts";

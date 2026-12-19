@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { readAudit } from "../../../plugins/opencode/src/lib/audit.ts";
 import { getScopeConfig, GLOBAL_SCOPE, MODEL_ENV } from "../../../plugins/opencode/src/lib/config.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
-import { runRoutedTask } from "../../../plugins/opencode/src/lib/model-routing.ts";
+import { runRoutedTask } from "../../promise-api/jobs.ts";
 import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
 import { createGitRepo } from "../../helpers.mjs";
 import { serveV2 } from "../../v2-fixture.mjs";

@@ -3,8 +3,7 @@
 import { costOf, totalCostUSD } from "./audit.ts";
 import { isRecord } from "./json.ts";
 import { localDate } from "./local-day.ts";
-import type { ModelReference } from "./opencode-server.ts";
-import type { MessagePager, TokenCounts, Usage, UsageMessage } from "./usage.ts";
+import type { TokenCounts } from "./usage.ts";
 
 /** Two decimals from $1, up to four below. A cost under $0.0001 shows as "<$0.0001". */
 export function formatUSD(value: number | null | undefined): string {
@@ -26,29 +25,6 @@ const tierSize = (tier: { readonly tier?: unknown }): number => {
 /** The base price tier: the one without a context threshold, or the one with the lowest threshold. */
 export function baseTier<T extends { readonly tier?: unknown }>(tiers: ReadonlyArray<T>): T | undefined {
   return tiers.find((tier) => !tier.tier) ?? [...tiers].sort((a, b) => tierSize(a) - tierSize(b))[0];
-}
-
-export interface UsageClient<M extends UsageMessage> extends MessagePager<M> {
-  readonly listModels: () => Promise<{ readonly data: ReadonlyArray<unknown> }>;
-}
-
-/**
- * The session's usage plus `cacheSavingsUSD` for the model that answered,
- * priced by the shared price table (src/core/services/Pricing.ts).
- * Null when the server cannot be read. `messages` are the window's messages, already read.
- */
-export async function sessionUsage<M extends UsageMessage>(
-  client: UsageClient<M>,
-  sessionId: string,
-  sinceMs: number,
-  modelRef: string | ModelReference | null | undefined,
-  messages: ReadonlyArray<UsageMessage> | null = null,
-  directory: string = process.cwd(),
-): Promise<Usage | null> {
-  const [{ sessionUsage: priced }, { promiseMessages }, { request }] = await Promise.all([
-    import("../core/opencode/services-facades.ts"), import("../core/opencode/usage.ts"), import("../core/opencode/request.ts"),
-  ]);
-  return priced({ messages: promiseMessages(client), listModels: request(() => client.listModels()) }, sessionId, sinceMs, modelRef, messages, directory);
 }
 
 /** Every token of a usage record, in either shape the server or the companion stores. */

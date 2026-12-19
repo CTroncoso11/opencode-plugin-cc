@@ -5,14 +5,12 @@ import { describe, it } from "node:test";
 import { makeRepo, useTempData, write } from "./repo-fixture.ts";
 import { createNonRepoDir } from "../../helpers.mjs";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
-import {
-  captureIsolation, hasPendingWorktree, isolationFiles, isolationPatchPath, isolationState, isolationTree, jobWorktree, recordJobEnd,
-  recordStoppedJob, requireFinishedJob, runStartMs, sessionChangedFiles, sweepSnapshots, taskIsolation,
-} from "../../../plugins/opencode/src/lib/isolation.ts";
-import type { MessageClient } from "../../../plugins/opencode/src/lib/session-diff.ts";
+import { hasPendingWorktree, isolationFiles, isolationPatchPath, isolationState, isolationTree, jobWorktree, runStartMs } from "../../../plugins/opencode/src/lib/isolation-state.ts";
+import { captureIsolation, recordJobEnd, recordStoppedJob, requireFinishedJob, sessionChangedFiles, sweepSnapshots, taskIsolation, createJobWorktree, pinnedRefs, pinSnapshots } from "../../promise-api/worktrees.ts";
+import type { MessageClient } from "../../../plugins/opencode/src/lib/session-changes.ts";
 import type { JobData } from "../../../plugins/opencode/src/lib/state.ts";
 import { loadState, saveState, upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
-import { createJobWorktree, pinnedRefs, pinSnapshots, snapshotRefRoot } from "../../../plugins/opencode/src/lib/worktree.ts";
+import { snapshotRefRoot } from "../../../plugins/opencode/src/lib/worktree-files.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 
 const WT = { path: "/x/wt", branch: "opencode/j", base: "abc" };
@@ -72,7 +70,7 @@ describe("taskIsolation", () => {
     const { repo } = await makeRepo(t);
     const bare = fs.mkdtempSync(path.join(path.dirname(repo), "hard-safety-empty-"));
     t.after(() => fs.rmSync(bare, { recursive: true, force: true }));
-    await import("../../../plugins/opencode/src/lib/process.ts").then(({ runCommand }) => runCommand("git", ["init", "-q"], { cwd: bare }));
+    await import("../../promise-api/process.ts").then(({ runCommand }) => runCommand("git", ["init", "-q"], { cwd: bare }));
     await assert.rejects(taskIsolation(bare, { mode: "worktree" }), (error: unknown) =>
       error instanceof CompanionError && error.exitCode !== EXIT.USAGE && /Worktree isolation could not create a worktree/.test(error.message));
   });

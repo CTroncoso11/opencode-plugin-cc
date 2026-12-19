@@ -1,4 +1,4 @@
-import { callHookPromise } from "../../../plugins/opencode/src/core/job-hooks.ts";
+import { callHookPromise } from "../../promise-api/jobs.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,7 +15,7 @@ import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import type { CompanionClient } from "../../../plugins/opencode/src/lib/opencode-server.ts";
 import { permissionRules, type PermissionRule } from "../../../plugins/opencode/src/lib/path-rules.ts";
 import { loadState, saveState, retainJobsWhen, upsertJob, type JobData } from "../../../plugins/opencode/src/lib/state.ts";
-import { createJobWorktree, pinSnapshots } from "../../../plugins/opencode/src/lib/worktree.ts";
+import { createJobWorktree, pinSnapshots } from "../../promise-api/worktrees.ts";
 import { readJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 
 const AWS_KEY = ["AKIA", "IOSFODNN7EXAMPLQ"].join("");

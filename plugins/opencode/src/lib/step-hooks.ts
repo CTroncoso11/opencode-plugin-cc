@@ -36,11 +36,3 @@ export function listStepHooks(): StepHook[] {
 
 /** Whether the hook asked for this event. */
 export const wantsEvent = (hook: StepHook, event: StepEvent): boolean => !hook.events || hook.events.includes(event._tag);
-
-/**
- * Run every hook that wants the event; a failing hook is logged. A promise
- * facade of runStepEvent in src/core/step-hooks.ts that never rejects.
- */
-export function runStepHooks(event: StepEvent, ctx: JobContext): Promise<void> {
-  return import("../core/step-hooks.ts").then(({ runStepEventPromise }) => runStepEventPromise(event, ctx));
-}

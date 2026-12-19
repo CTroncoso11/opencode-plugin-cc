@@ -3,7 +3,7 @@
 import { Effect, Ref } from "effect";
 import { describeActivity, isOpen, progressFromUsage, summarizeBackgroundJob, type MeasuredProgress, type ProgressOptions } from "../../lib/progress.ts";
 import { MAX_BACKGROUND_JOBS } from "../../lib/progress-text.ts";
-import { createdAt, toolChangedFiles } from "../../lib/session-diff.ts";
+import { createdAt, toolChangedFiles } from "../../lib/session-changes.ts";
 import { isRecord, numberOrNull, recordOf } from "../../lib/json.ts";
 import { sumUsage, type UsageMessage } from "../../lib/usage.ts";
 import type { BackgroundJob } from "../domain/progress.ts";

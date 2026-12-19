@@ -5,9 +5,8 @@
 
 import { Effect } from "effect";
 import { listJobHooks } from "../lib/job-hooks.ts";
-import type { JobContext, JobHookEvent, ProgressSnapshot, RunResult } from "./domain/hooks.ts";
+import type { JobContext, ProgressSnapshot, RunResult } from "./domain/hooks.ts";
 import { commandFailed, defectsAsFailures, legacyErrorOfFailure, type CompanionFailure } from "./errors.ts";
-import { toPromise } from "./promise.ts";
 
 const isHookEffect = (value: unknown): value is Effect.Effect<unknown, unknown> => Effect.isEffect(value);
 
@@ -33,9 +32,6 @@ export const callHook = (call: () => unknown): Effect.Effect<void, CompanionFail
     Effect.mapError(commandFailed),
     defectsAsFailures,
   );
-
-/** callHook for a promise-based caller that calls a hook callback itself (a test, a script). */
-export const callHookPromise = (call: () => unknown): Promise<void> => toPromise(callHook(call));
 
 /** Stop when a hook (or the run's interruption) aborted the context; the failure is the abort reason. */
 const unlessAborted = (ctx: JobContext) => Effect.try({ try: () => ctx.signal.throwIfAborted(), catch: commandFailed });
@@ -71,14 +67,3 @@ export const runAfterRun = (ctx: JobContext, result: RunResult): Effect.Effect<v
     }
     yield* unlessAborted(ctx);
   });
-
-const isProgress = (payload: ProgressSnapshot | RunResult | undefined): payload is ProgressSnapshot => payload !== undefined && "terminal" in payload;
-const isResult = (payload: ProgressSnapshot | RunResult | undefined): payload is RunResult => payload !== undefined && "ok" in payload;
-
-/** Run the hooks of one event. A payload that does not belong to the event runs no hook of it, but the abort check still applies. */
-export const runHooks = (event: JobHookEvent, ctx: JobContext, payload?: ProgressSnapshot | RunResult): Effect.Effect<void, CompanionFailure> => {
-  if (event === "onBeforePrompt") return runBeforePrompt(ctx);
-  if (event === "onProgress" && isProgress(payload)) return runProgress(ctx, payload);
-  if (event === "onAfterRun" && isResult(payload)) return runAfterRun(ctx, payload);
-  return unlessAborted(ctx);
-};

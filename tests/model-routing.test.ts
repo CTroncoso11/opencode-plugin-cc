@@ -7,11 +7,12 @@ import { parseArgs } from "../plugins/opencode/src/lib/args.ts";
 import {
   escalationBlocker, escalationChain, escalationPrompt, nextEscalation, noEscalationReason, remainingLimits,
 } from "../plugins/opencode/src/lib/model-routing.ts";
-import { listModelsSettled, validateModel, type ListedModel } from "../plugins/opencode/src/lib/opencode-server.ts";
+import { type ListedModel } from "../plugins/opencode/src/lib/opencode-server.ts";
+import { listModelsSettled, validateModel } from "./promise-api/opencode.ts";
 import { usageError } from "../plugins/opencode/src/lib/errors.ts";
 import { catalog, formatPrice, formatTokens } from "../plugins/opencode/src/core/commands/models.ts";
 import type { ModelEntry } from "../plugins/opencode/src/core/domain/models.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { cli, serveV2, type CliRunner, type RecordedCall, type V2Fixture, type V2Options } from "./v2-fixture.mjs";
 import { field, jsonField, records, storedJobs, useDataDir, waitFor } from "./support.ts";

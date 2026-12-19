@@ -2,9 +2,8 @@ import "./fast-env.ts";
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { createClient } from "../../../plugins/opencode/src/lib/opencode-server.ts";
-import {
-  createJobContext, JobAbortError, listJobHooks, registerJobHook, runAfterRunHooks, runJobHooks, unregisterJobHook, type JobContext, type RunResult,
-} from "../../../plugins/opencode/src/lib/job-hooks.ts";
+import { createJobContext, JobAbortError, listJobHooks, registerJobHook, unregisterJobHook, type JobContext, type RunResult } from "../../../plugins/opencode/src/lib/job-hooks.ts";
+import { runAfterRunHooks, runJobHooks } from "../../promise-api/jobs.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import { setConfigValue } from "../../../plugins/opencode/src/lib/config.ts";
 import { appendAudit } from "../../../plugins/opencode/src/lib/audit.ts";

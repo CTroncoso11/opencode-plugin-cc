@@ -1,4 +1,4 @@
-import { callHookPromise } from "../../../plugins/opencode/src/core/job-hooks.ts";
+import { callHookPromise } from "../../promise-api/jobs.ts";
 import "./fixtures/fast-polling.ts";
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";

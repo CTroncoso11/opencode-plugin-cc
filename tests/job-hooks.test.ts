@@ -2,9 +2,8 @@ import { describe, it, before, after, afterEach, type TestContext } from "node:t
 import assert from "node:assert/strict";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { callWhere, field } from "./support.ts";
-import {
-  registerJobHook, unregisterJobHook, listJobHooks, createJobContext, runJobHooks, JobAbortError,
-} from "../plugins/opencode/src/lib/job-hooks.ts";
+import { registerJobHook, unregisterJobHook, listJobHooks, createJobContext, JobAbortError } from "../plugins/opencode/src/lib/job-hooks.ts";
+import { runJobHooks } from "./promise-api/jobs.ts";
 import type { JobRecord } from "../plugins/opencode/src/core/domain/job.ts";
 import type { V2Options, serveV2 as ServeV2 } from "./v2-fixture.mjs";
 
@@ -14,10 +13,11 @@ let serveV2: typeof ServeV2;
 
 // Read when src/lib/opencode-server.ts loads, so every module that imports it loads below.
 const load = async () => ({
-  ...await import("../plugins/opencode/src/lib/task-runner.ts"),
   ...await import("../plugins/opencode/src/lib/tracked-jobs.ts"),
   ...await import("../plugins/opencode/src/lib/job-control.ts"),
   ...await import("../plugins/opencode/src/lib/opencode-server.ts"),
+  ...await import("./promise-api/jobs.ts"),
+  ...await import("./promise-api/opencode.ts"),
 });
 let lib: Awaited<ReturnType<typeof load>>;
 

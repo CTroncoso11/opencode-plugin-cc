@@ -63,13 +63,3 @@ export function sumUsage(messages: ReadonlyArray<UsageMessage>): Usage {
   const prompt = tokens.input + tokens.cacheRead + tokens.cacheWrite;
   return { tokens, costUSD, steps, cacheHitRatio: prompt > 0 ? tokens.cacheRead / prompt : null };
 }
-
-/** A session's messages created at or after `sinceMs` (server clock; 0 reads the whole session), newest page first. */
-export async function sessionMessages<M extends UsageMessage>(client: MessagePager<M>, sessionID: string, sinceMs = 0): Promise<M[]> {
-  return (await import("../core/opencode/facades.ts")).sessionMessages(client, sessionID, sinceMs);
-}
-
-/** Usage of a session's messages created at or after `sinceMs`; 0 counts the whole session. */
-export async function usageForSession<M extends UsageMessage>(client: MessagePager<M>, sessionID: string, sinceMs = 0): Promise<Usage> {
-  return (await import("../core/opencode/facades.ts")).usageForSession(client, sessionID, sinceMs);
-}

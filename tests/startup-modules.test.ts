@@ -6,7 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { resolveExecutable, runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { resolveExecutable } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { cleanupTmpDir, createTmpDir, entryPoint } from "./helpers.mjs";
 import { jsonField, records } from "./support.ts";
 import { cli, serveV2 } from "./v2-fixture.mjs";
@@ -24,8 +25,8 @@ const MAX_BUNDLE_BYTES = 400 * 1024;
 const HOOK_MODULES = [
   "lib/errors.ts", "lib/file-lock.ts", "lib/fs.ts", "lib/git.ts", "lib/inbox.ts", "lib/job-control.ts", "lib/jobs.ts", "lib/json.ts",
   "lib/plugin-paths.ts", "lib/process.ts", "lib/state.ts", "lib/win-processes.ts", "lib/workspace.ts",
-  // Loaded on the first git or process call of the facades in lib/process.ts, git.ts, git-state.ts and workspace.ts.
-  "core/errors.ts", "core/git.ts", "core/lib-facades.ts", "core/promise.ts", "core/services/Git.ts", "core/services/Process.ts", "core/services/Workspace.ts", "lib/run-signal.ts",
+  // Loaded on the first workspace resolution of lib/workspace.ts.
+  "core/errors.ts", "core/git.ts", "core/promise.ts", "core/services/Git.ts", "core/services/Process.ts", "core/services/Workspace.ts", "lib/run-signal.ts",
 ];
 
 const COMMAND_MODULES = [

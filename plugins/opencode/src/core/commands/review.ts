@@ -10,7 +10,7 @@ import { printJobReport } from "../../lib/cli.ts";
 import type { ExitCode } from "../../lib/errors.ts";
 import { findJob } from "../../lib/job-control.ts";
 import {
-  formatModel, parseModel, validateModel, type CompanionClient, type SessionMessage,
+  formatModel, parseModel, type CompanionClient, type SessionMessage,
 } from "../../lib/opencode-server.ts";
 import {
   addUsage, adversarialModel, buildAdversarialPrompt, buildReviewPrompt, nothingToReview, readReviewCache,

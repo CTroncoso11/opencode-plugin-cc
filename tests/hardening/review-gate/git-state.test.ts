@@ -2,12 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import {
-  diffSnapshots, getGitRoot, gitOutput, literalPathspec, snapshotWorktree, withPrivateIndex, worktreeChanges,
-} from "../../../plugins/opencode/src/lib/git.ts";
-import {
-  currentBranch, hasUncommittedChanges, mergeBase, resolveRev, stagedTree, worktreeFingerprint,
-} from "../../../plugins/opencode/src/lib/git-state.ts";
+import { literalPathspec } from "../../../plugins/opencode/src/lib/git.ts";
+import { diffSnapshots, getGitRoot, gitOutput, snapshotWorktree, withPrivateIndex, worktreeChanges, currentBranch, hasUncommittedChanges, mergeBase, resolveRev, stagedTree, worktreeFingerprint } from "../../promise-api/git.ts";
 import { commitFile, git, gitRepo, plainDir } from "./support.ts";
 
 describe("git helpers", () => {

@@ -3,13 +3,13 @@
 // `batch.maxTasks` tasks per session. Each task keeps its own job, status and
 // result; the shared session saves the session start and warms the provider cache.
 
-import { Effect, Layer, Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { queueFile, readQueue } from "../lib/queue.ts";
 import { batchable } from "./domain/prompt-pack.ts";
 import type { CompanionFailure } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
-import { FileLock, FileLockLive } from "./services/FileLock.ts";
-import { Settings, SettingsLive } from "./services/Settings.ts";
+import { FileLock } from "./services/FileLock.ts";
+import { Settings } from "./services/Settings.ts";
 
 export const BatchMark = Schema.Struct({ sessionId: Schema.String, index: Schema.Number });
 export type BatchMark = typeof BatchMark.Type;
@@ -48,7 +48,3 @@ export const chainNextQueued = ({ workspace, sessionId, index, shareable }: Fini
 
 /** batchMarkOf for the promise-based job hooks. */
 export const batchMarkOrNull = (request: Readonly<Record<string, unknown>>): BatchMark | null => Option.getOrNull(batchMarkOf(request));
-
-/** chainNextQueued for the promise-based job hooks. */
-export const chainNextQueuedPromise = (finished: FinishedQueuedTask): Promise<BatchMark | null> =>
-  Effect.runPromise(chainNextQueued(finished).pipe(Effect.map(Option.getOrNull), Effect.provide(Layer.mergeAll(FileLockLive, SettingsLive))));

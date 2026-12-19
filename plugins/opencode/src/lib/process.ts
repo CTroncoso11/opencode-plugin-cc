@@ -171,13 +171,6 @@ export function opencodeServiceCommand(): string[] | undefined {
   return [bin, "serve", "--service"];
 }
 
-/**
- * Run a command to completion; a spawn failure is exit code 1 with the error on stderr.
- * Facade of the Process program; it loads Effect on first use.
- */
-export const runCommand = (cmd: string, args: string[], opts: RunOptions = {}): Promise<CommandResult> =>
-  import("../core/lib-facades.ts").then((facades) => facades.runCommand(cmd, args, opts));
-
 /** Spawn a detached background process with no console window. */
 export function spawnDetached(cmd: string, args: string[], opts: DetachedOptions = {}): ChildProcess {
   const env = mergeEnv(opts.env);
@@ -207,15 +200,6 @@ export interface OrphanSpec {
   readonly cwd?: string | undefined;
   readonly logFile?: string | undefined;
 }
-
-/**
- * Start a detached process through a short-lived launcher, so the process is
- * not a child of the caller. Killing the caller's process tree (a Bash
- * timeout, Esc in Claude Code, `taskkill /T`) then leaves it running.
- * Resolves to the pid of the started process. Facade of the Process program.
- */
-export const spawnOrphan = (cmd: string, args: string[], opts: DetachedOptions = {}): Promise<number> =>
-  import("../core/lib-facades.ts").then((facades) => facades.spawnOrphan(cmd, args, opts));
 
 export function isProcessAlive(pid: number | null | undefined): boolean {
   if (!pid) return false;

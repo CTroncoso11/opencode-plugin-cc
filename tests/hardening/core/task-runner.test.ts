@@ -1,7 +1,8 @@
 import "./fast-env.ts";
 import assert from "node:assert/strict";
 import { before, test, type TestContext } from "node:test";
-import { abortFailure, runTaskPromise } from "../../../plugins/opencode/src/core/task-runner.ts";
+import { abortFailure } from "../../../plugins/opencode/src/core/task-runner.ts";
+import { runTaskPromise } from "../../promise-api/jobs.ts";
 import { BudgetExceededError, CommandFailedError, SizeExceededError, TimeoutExceededError } from "../../../plugins/opencode/src/core/errors.ts";
 import { JobAbortError } from "../../../plugins/opencode/src/lib/job-hooks.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";

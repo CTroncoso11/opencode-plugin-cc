@@ -1,11 +1,9 @@
 // Wait for jobs that other processes run: shared by run, task --wait,
 // wait-and-result and the parent jobs of fanout, best-of and queue. The
-// waiting runs in the Effect core (src/core/job-wait.ts), which loads on the
-// first wait, so the modules that import this one stay light.
+// waiting runs in the Effect core (src/core/job-wait.ts).
 
 import { usageError } from "./errors.ts";
 import type { WaitWindow } from "../core/job-wait.ts";
-import { runSignal } from "./run-signal.ts";
 
 export type { WaitWindow };
 
@@ -23,15 +21,4 @@ export function parseMaxWait(value: string | boolean | undefined, fallback: numb
     throw usageError(`--max-wait must be a whole number of seconds between 1 and ${limit}.`);
   }
   return seconds;
-}
-
-const core = () => import("../core/job-wait.ts");
-
-/**
- * Wait until the job ends or the deadline passes, then print its report, or
- * one JSON line for a job still running. Resolves to the exit code.
- */
-export async function awaitJobReport(workspace: string, jobId: string, window: WaitWindow): Promise<number> {
-  const wait = await core();
-  return wait.awaitJobReportPromise(workspace, jobId, window, runSignal());
 }

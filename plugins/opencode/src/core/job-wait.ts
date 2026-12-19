@@ -15,7 +15,6 @@ import type { CompanionFailure } from "./errors.ts";
 import { lastAttempt, stillRuns } from "../lib/attempts.ts";
 import { legacy } from "./legacy.ts";
 import { refreshInbox } from "./opencode/inbox-refresh.ts";
-import { toPromise } from "./promise.ts";
 import { InboxWithDeps } from "./services/Inbox.ts";
 import { JobHealer, JobHealerLive } from "./services/JobHealer.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
@@ -194,10 +193,3 @@ export const awaitJobReport = (workspace: string, jobId: string, window: WaitWin
   });
 
 export const layer = Layer.mergeAll(JobHealerLive, ProcessLive, StateStoreWithLock);
-
-/** Run a wait for promise-based callers: a failure rejects with the error they expect. */
-const runWait = <A>(program: Effect.Effect<A, CompanionFailure, JobWaitServices>, signal?: AbortSignal): Promise<A> =>
-  toPromise(program.pipe(Effect.provide(layer)), signal);
-
-export const awaitJobReportPromise = (workspace: string, jobId: string, window: WaitWindow, signal?: AbortSignal) =>
-  runWait(awaitJobReport(workspace, jobId, window), signal);

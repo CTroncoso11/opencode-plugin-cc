@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
-import {
-  answerHint, describeInboxItem, formAnswer, formItem, isWaitingForInput, permissionDecision, permissionItem, pickInboxItem,
-  planReply, readPendingInput, renderInbox, sendReply, waitingInputLines, WAITING_STATUS,
-  type FormItem, type InboxItem, type InboxReply, type InboxReplier, type PermissionItem,
-} from "../../../plugins/opencode/src/lib/inbox.ts";
+import { answerHint, describeInboxItem, formAnswer, formItem, isWaitingForInput, permissionDecision, permissionItem, pickInboxItem, planReply, renderInbox, waitingInputLines, WAITING_STATUS, type FormItem, type InboxItem, type InboxReply, type PermissionItem } from "../../../plugins/opencode/src/lib/inbox.ts";
+import type { InboxReplier } from "../../promise-api/opencode.ts";
+import { readPendingInput, sendReply } from "../../promise-api/opencode.ts";
 
 const usage = (pattern: RegExp) => (error: unknown): boolean =>
   error instanceof CompanionError && error.exitCode === EXIT.USAGE && pattern.test(error.message);

@@ -1,11 +1,10 @@
 // The --escalate chain as programs: run a task, and when it fails, create the
 // job that retries it with the next profile until one succeeds or the list
 // ends. An interrupted run is never retried, and its chain is still recorded.
-// The pure parts (the chain, the prompt, the limits) stay in src/lib/model-routing.ts,
-// which loads this module on first use.
+// The pure parts (the chain, the prompt, the limits) are in src/lib/model-routing.ts.
 
 import { Cause, Effect, Exit, Layer, Option, Ref } from "effect";
-import { childAttempt, escalationAttempts } from "../lib/attempts.ts";
+import { escalationAttempts } from "../lib/attempts.ts";
 import {
   chainSince, decideEscalation, escalationPrompt, type AttemptEnd, type EscalatedJob, type RoutedRun,
 } from "../lib/model-routing.ts";
@@ -16,7 +15,6 @@ import { newJobRecord } from "../lib/tracked-jobs.ts";
 import type { Usage } from "./domain/usage.ts";
 import { legacyErrorOf, type CompanionFailure } from "./errors.ts";
 import { legacyPromise } from "./legacy.ts";
-import { toPromise } from "./promise.ts";
 import type { AuditLog } from "./services/AuditLog.ts";
 import { Git } from "./services/Git.ts";
 import { OpenCode } from "./services/OpenCode.ts";
@@ -160,21 +158,3 @@ export const runRoutedTask = (workspace: string, jobId: string, request: Readonl
   });
 
 export const layer = Layer.mergeAll(taskLayer, SettingsLive);
-
-/** runRoutedTask for promise-based callers; `signal` interrupts it. An interrupted run resolves with its last attempt, failed. */
-export const runRoutedTaskPromise = async (workspace: string, jobId: string, request: Readonly<JsonRecord>, signal?: AbortSignal): Promise<RoutedRun> => {
-  const exit = await Effect.runPromiseExit(runRoutedTask(workspace, jobId, request).pipe(Effect.provide(layer)), signal ? { signal } : {});
-  if (Exit.isSuccess(exit)) return exit.value;
-  const error = legacyErrorOf(exit.cause);
-  if (Cause.hasInterruptsOnly(exit.cause)) return { jobId: childAttempt(workspace, jobId)?.id ?? jobId, ok: false, error };
-  throw error;
-};
-
-export const escalateJobPromise = (
-  workspace: string,
-  jobId: string,
-  request: Readonly<JsonRecord>,
-  tried: Array<string | null>,
-  attemptEnd?: AttemptEnd,
-): Promise<EscalatedJob | null> =>
-  toPromise(escalateJob(workspace, jobId, request, tried, attemptEnd).pipe(Effect.provide(layer)));

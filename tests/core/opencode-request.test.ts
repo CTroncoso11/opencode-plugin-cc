@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Effect, Exit, Fiber, Option } from "effect";
 import { request, toPlainOpenCodeError } from "../../plugins/opencode/src/core/services/OpenCode.ts";
-import { readPendingInput, sendReply } from "../../plugins/opencode/src/lib/inbox.ts";
+import { readPendingInput, sendReply } from "../promise-api/opencode.ts";
 
 class SessionNotFoundError extends Error {
   override readonly name = "SessionNotFoundError";

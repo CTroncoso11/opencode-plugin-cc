@@ -1,7 +1,6 @@
 // Start a recorded task job: in the foreground with its report, or in a
 // detached worker, optionally waiting for it. Shared by the subcommands that
-// start task jobs. The pure parts (the blocking wait window) stay in
-// src/lib/task-launch.ts, which loads this module on first use.
+// start task jobs. The blocking wait window is in src/lib/task-launch.ts.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -10,13 +9,11 @@ import { printJobReport } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { isRecord, stringField, type JsonRecord } from "../lib/json.ts";
 import { entryArgs } from "../lib/plugin-paths.ts";
-import { runSignal } from "../lib/run-signal.ts";
 import type { LaunchOptions } from "../lib/task-launch.ts";
 import { attempt, CommandFailedError, type CompanionFailure } from "./errors.ts";
 import { awaitJobReport, layer as waitLayer, type JobWaitServices } from "./job-wait.ts";
 import { legacy } from "./legacy.ts";
 import { layer as routingLayer, runRoutedTask, type RoutingServices } from "./model-routing.ts";
-import { toPromise } from "./promise.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
 import { StateStore } from "./services/StateStore.ts";
 import { nowIso } from "./time.ts";
@@ -78,9 +75,3 @@ export const launchTask = (
 
 /** The services of the programs above. */
 export const layer = Layer.mergeAll(waitLayer, routingLayer, ProcessLive);
-
-export const spawnJobProcessPromise = (workspace: string, jobId: string, subcommand: string): Promise<number> =>
-  toPromise(spawnJobProcess(workspace, jobId, subcommand).pipe(Effect.provide(layer)));
-
-export const launchTaskPromise = (workspace: string, job: { readonly id: string; readonly request?: unknown }, options?: LaunchOptions): Promise<ExitCode> =>
-  toPromise(launchTask(workspace, job, options).pipe(Effect.provide(layer)), runSignal());

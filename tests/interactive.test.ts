@@ -6,14 +6,12 @@ import { Effect } from "effect";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { cli, serveV2, type CliRunner, type RecordedCall } from "./v2-fixture.mjs";
-import {
-  formItem, permissionItem, readPendingInput, pickInboxItem, permissionDecision, formAnswer,
-  describeInboxItem, renderInbox, waitingInputLines, type InboxItem,
-} from "../plugins/opencode/src/lib/inbox.ts";
+import { formItem, permissionItem, pickInboxItem, permissionDecision, formAnswer, describeInboxItem, renderInbox, waitingInputLines, type InboxItem } from "../plugins/opencode/src/lib/inbox.ts";
+import { readPendingInput } from "./promise-api/opencode.ts";
 import { saveInbox } from "../plugins/opencode/src/lib/inbox-state.ts";
 import { findJob } from "../plugins/opencode/src/lib/job-control.ts";
 import { renderStatus } from "../plugins/opencode/src/lib/render.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { upsertJob } from "../plugins/opencode/src/lib/state.ts";
 import { Inbox, InboxWithDeps } from "../plugins/opencode/src/core/services/Inbox.ts";
 import { createTmpDir } from "./helpers.mjs";

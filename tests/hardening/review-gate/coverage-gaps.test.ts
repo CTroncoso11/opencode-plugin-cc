@@ -8,7 +8,7 @@ import { OpenCodeError } from "../../../plugins/opencode/src/core/errors.ts";
 import { ReviewGate, ReviewGateLive } from "../../../plugins/opencode/src/core/services/ReviewGate.ts";
 import { GLOBAL_SCOPE, setConfigValue } from "../../../plugins/opencode/src/lib/config.ts";
 import { crossReviewMessage } from "../../../plugins/opencode/src/lib/cross-review.ts";
-import { targetHasChanges } from "../../../plugins/opencode/src/lib/review.ts";
+import { targetHasChanges } from "../../promise-api/reviews.ts";
 import { listReportSections, type ReportJob } from "../../../plugins/opencode/src/lib/render.ts";
 import "../../../plugins/opencode/src/lib/report-sections/review.ts";
 import { loadState } from "../../../plugins/opencode/src/lib/state.ts";

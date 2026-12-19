@@ -1,6 +1,6 @@
 // Job lifecycle tracking and progress reporting for the OpenCode companion.
-// The programs live in src/core/tracked-jobs.ts; the promise exports here
-// load it on first use, so the modules that import this one stay light.
+// The programs live in src/core/tracked-jobs.ts; the listeners, records and
+// types are here.
 
 import path from "node:path";
 import type { JobFinishedListener } from "../core/domain/hooks.ts";
@@ -46,14 +46,6 @@ export const finishedListeners = (): ReadonlyArray<JobFinishedListener> => [...f
 
 /** The `onJobWaiting` listeners registered now, in registration order. */
 export const waitingListeners = (): ReadonlyArray<JobFinishedListener> => [...waiting];
-
-const core = () => import("../core/tracked-jobs.ts");
-
-export const announceFinished = async (workspace: string, jobId: string): Promise<void> =>
-  (await core()).announceFinishedPromise(workspace, jobId);
-
-export const announceWaiting = async (workspace: string, jobId: string): Promise<void> =>
-  (await core()).announceWaitingPromise(workspace, jobId);
 
 /** A new pending job record, not stored yet. */
 export function newJobRecord(workspace: string, type: string, meta: JsonRecord = {}): JobData {
@@ -150,14 +142,6 @@ export function failTrackedJob(workspace: string, jobId: string, error: unknown,
   if (findJob(workspace, jobId)?.status !== "completed") log(`[failed] Job ${jobId} failed: ${message}`);
 }
 
-/**
- * Run a tracked job with full lifecycle management. Progress goes to the
- * job log only; stdout and stderr stay free for the caller.
- */
-export async function runTrackedJob<R extends TrackedResult>(workspace: string, job: { readonly id: string }, runner: (log: JobLog) => Promise<R>): Promise<R> {
-  return (await core()).runTrackedJobPromise(workspace, job.id, runner);
-}
-
 export interface OutcomeRequest {
   readonly model?: string | null | undefined;
   readonly agentName?: string | null | undefined;
@@ -174,20 +158,7 @@ export interface RunOutcome {
   readonly sinceMs?: number | undefined;
 }
 
-/**
- * Store what the job really used and changed: the model, its usage and the
- * files it changed. Without `response` (a failed, cancelled or healed run) the
- * session is first given a moment to settle, and the model comes from the
- * request or the session.
- */
-export const recordOutcome = async (workspace: string, jobId: string, outcome: RunOutcome): Promise<void> =>
-  (await core()).recordOutcomePromise(workspace, jobId, outcome);
-
 /** When a stored job's usage starts: a resumed session counts only from the job (epoch ms), else 0. */
 export function jobUsageSince(job: Pick<StoredJob, "resumeSessionId" | "createdAt">): number {
   return job.resumeSessionId ? Date.parse(job.createdAt ?? "") || 0 : 0;
 }
-
-/** recordOutcome for a stored job whose runner did not finish it (cancel, auto-heal). Never throws. */
-export const recordJobOutcome = async (workspace: string, job: StoredJob | null | undefined, client: CompanionClient, response: SessionMessage | null = null): Promise<void> =>
-  (await core()).recordJobOutcomePromise(workspace, job, client, response);

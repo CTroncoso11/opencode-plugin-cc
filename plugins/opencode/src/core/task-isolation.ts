@@ -12,7 +12,7 @@ import {
 import { readJob, workspaceJobs } from "../lib/job-control.ts";
 import { stringField } from "../lib/json.ts";
 import { generateJobId, stateRoot, type JobData } from "../lib/state.ts";
-import type { MessageClient } from "../lib/session-diff.ts";
+import type { MessageClient } from "../lib/session-changes.ts";
 import { snapshotRefRoot } from "../lib/worktree-files.ts";
 import type { IsolationInfo, WorktreeInfo } from "./domain/worktree.ts";
 import { attempt, CommandFailedError, UsageError } from "./errors.ts";

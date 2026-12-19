@@ -6,7 +6,7 @@ import { Effect } from "effect";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { field, jsonField, records, useDataDir } from "./support.ts";
 import { cli, serveV2, type CliRunner } from "./v2-fixture.mjs";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { parseTasksFile, readTasks } from "../plugins/opencode/src/core/commands/fanout.ts";
 import { candidateRefs, distinctCandidates, isFollowUp } from "../plugins/opencode/src/core/commands/best-of.ts";
 import {
@@ -15,7 +15,7 @@ import {
 import { decodeQueue } from "../plugins/opencode/src/lib/queue.ts";
 import { CompanionError } from "../plugins/opencode/src/lib/errors.ts";
 import type { StoredJob } from "../plugins/opencode/src/lib/job-control.ts";
-import { runVerifyCommand } from "../plugins/opencode/src/lib/verify.ts";
+import { runVerifyCommand } from "./promise-api/jobs.ts";
 import { extendOptions } from "../plugins/opencode/src/lib/args.ts";
 
 async function gitRepo(t: TestContext): Promise<string> {

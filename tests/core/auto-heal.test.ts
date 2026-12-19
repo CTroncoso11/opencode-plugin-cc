@@ -6,7 +6,7 @@ import { serveV2 } from "../v2-fixture.mjs";
 import { readAudit } from "../../plugins/opencode/src/lib/audit.ts";
 import { findJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import { upsertJob } from "../../plugins/opencode/src/lib/state.ts";
-import { autoHealJob, autoHealJobs } from "../../plugins/opencode/src/lib/auto-heal.ts";
+import { autoHealJob, autoHealJobs } from "../promise-api/jobs.ts";
 
 const outcomes = (workspace: string) => readAudit({ workspace }).map((entry) => [entry["jobId"], entry["outcome"]]);
 

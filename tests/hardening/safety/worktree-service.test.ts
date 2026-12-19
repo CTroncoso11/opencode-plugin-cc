@@ -7,7 +7,8 @@ import { makeRepo, read, write } from "./repo-fixture.ts";
 import type { WorktreeInfo } from "../../../plugins/opencode/src/core/domain/worktree.ts";
 import { GitError, WorktreeConflictError } from "../../../plugins/opencode/src/core/errors.ts";
 import { Worktree, WorktreeLive, type WorktreePolicy } from "../../../plugins/opencode/src/core/services/Worktree.ts";
-import { pinnedRefs, snapshotRefRoot } from "../../../plugins/opencode/src/lib/worktree.ts";
+import { snapshotRefRoot } from "../../../plugins/opencode/src/lib/worktree-files.ts";
+import { pinnedRefs } from "../../promise-api/worktrees.ts";
 
 const use = <A, E>(program: Effect.Effect<A, E, Worktree>): Promise<A> => Effect.runPromise(program.pipe(Effect.provide(WorktreeLive)));
 const exitOf = <A, E>(program: Effect.Effect<A, E, Worktree>): Promise<Exit.Exit<A, E>> => Effect.runPromise(Effect.exit(program).pipe(Effect.provide(WorktreeLive)));

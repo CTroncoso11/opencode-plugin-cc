@@ -8,11 +8,9 @@ import { WorktreePoolLive } from "../../../plugins/opencode/src/core/services/Wo
 import { WorkspaceOnGit } from "../../../plugins/opencode/src/core/services/Workspace.ts";
 import { setConfigValue } from "../../../plugins/opencode/src/lib/config.ts";
 import { tryAcquireLock, releaseLock } from "../../../plugins/opencode/src/lib/file-lock.ts";
-import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
-import { createJobWorktree, discardJobWorktree } from "../../../plugins/opencode/src/lib/worktree.ts";
-import {
-  claimPooledWorktree, clearPool, fillPool, linkSharedModules, moveWorktree, poolPaths, poolSize, poolStatus, unlinkSharedModules,
-} from "../../../plugins/opencode/src/lib/worktree-pool.ts";
+import { runCommand } from "../../promise-api/process.ts";
+import { createJobWorktree, discardJobWorktree, claimPooledWorktree, clearPool, fillPool, linkSharedModules, moveWorktree } from "../../promise-api/worktrees.ts";
+import { poolPaths, poolSize, poolStatus, unlinkSharedModules } from "../../../plugins/opencode/src/lib/worktree-pool-files.ts";
 import { Layer } from "effect";
 import { createGitRepo, createTmpDir } from "../../helpers.mjs";
 import { useDataDir, waitFor } from "../../support.ts";

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Schema } from "effect";
-import { runCommand } from "../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../promise-api/process.ts";
 import { entryPoint } from "../helpers.mjs";
 
 const LIVE_DIR = process.env["OPENCODE_LIVE_SMOKE_DIR"];

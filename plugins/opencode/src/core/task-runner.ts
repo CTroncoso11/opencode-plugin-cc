@@ -11,7 +11,7 @@ import { createJobContext, JobAbortError, listJobHooks, type JobContext, type Ru
 import { watchdogStopKind } from "../lib/jobs.ts";
 import { extractResponseText, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import { jobDataPath } from "../lib/state.ts";
-import type { JobLog, RunOutcome, TrackedResult } from "../lib/tracked-jobs.ts";
+import type { JobLog, RunOutcome } from "../lib/tracked-jobs.ts";
 import { planBudget, withBudgetWatch, type BudgetWatchInput } from "./budget-watch.ts";
 import { JobRequest } from "./domain/job.ts";
 import {
@@ -27,7 +27,7 @@ import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { withStepEvents } from "./step-events.ts";
 import { recordOutcome, trackedJob } from "./tracked-jobs.ts";
 
-const INTERRUPTED = "The task run was interrupted.";
+export const INTERRUPTED = "The task run was interrupted.";
 
 export { trackedJob };
 
@@ -209,14 +209,3 @@ export const runTaskFrom = (workspace: string, jobId: string, request: unknown) 
   isTaskRequest(request)
     ? runTask(workspace, jobId, request)
     : Effect.fail(commandFailed(new Error(`Task ${jobId} has no valid request.`)));
-
-/**
- * runTask for promise-based callers: resolves to the job's result, or rejects
- * with the error the run ended with. `signal` interrupts the run.
- */
-export function runTaskPromise(workspace: string, jobId: string, request: unknown, signal?: AbortSignal): Promise<TrackedResult> {
-  return Effect.runPromiseExit(runTaskFrom(workspace, jobId, request).pipe(Effect.provide(layer)), { signal }).then((exit) => {
-    if (exit._tag === "Success") return exit.value;
-    throw legacyErrorOf(exit.cause, INTERRUPTED);
-  });
-}

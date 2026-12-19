@@ -3,10 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { GLOBAL_SCOPE, setConfigValue } from "../../../plugins/opencode/src/lib/config.ts";
-import {
-  gateLastOf, gateSkipDecision, parseStopReviewOutput, recordGateStop, resetGateBaseline, resolveGateModel,
-} from "../../../plugins/opencode/src/lib/review-gate.ts";
-import { worktreeFingerprint } from "../../../plugins/opencode/src/lib/git-state.ts";
+import { gateLastOf, parseStopReviewOutput, recordGateStop } from "../../../plugins/opencode/src/lib/review-gate.ts";
+import { gateSkipDecision, resetGateBaseline, resolveGateModel } from "../../promise-api/reviews.ts";
+import { worktreeFingerprint } from "../../promise-api/git.ts";
 import { loadState, updateState } from "../../../plugins/opencode/src/lib/state.ts";
 import { commitFile, gitRepo, model, modelLister, plainDir, withDataDir } from "./support.ts";
 
@@ -155,7 +154,7 @@ describe("gateSkipDecision", () => {
   it("a repository without commits has no head tree, so its first stop is reviewed", async (t) => {
     withDataDir(t);
     const dir = plainDir(t);
-    const { runCommand } = await import("../../../plugins/opencode/src/lib/process.ts");
+    const { runCommand } = await import("../../promise-api/process.ts");
     await runCommand("git", ["init", "-q"], { cwd: dir });
     const decision = await gateSkipDecision(dir, {});
     assert.equal(decision.skip, false);

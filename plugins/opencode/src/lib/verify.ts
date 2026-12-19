@@ -87,14 +87,6 @@ export interface VerifyCommandOptions {
   readonly timeoutMs?: number | undefined;
 }
 
-/**
- * Run a verify command through a shell in `cwd`; the program is in
- * src/core/verify.ts, which loads on the first run. An aborted `signal`
- * kills the command and rejects with its reason.
- */
-export const runVerifyCommand = async (cmd: string, options: VerifyCommandOptions): Promise<VerifyRun> =>
-  (await import("../core/verify.ts")).runVerifyCommandPromise(cmd, options);
-
 /** One line that says how a verify run failed. */
 export function describeVerifyFailure(cmd: string, run: VerifyRun): string {
   const how = run.timedOut ? "timed out" : run.exitCode === null ? "could not start" : `exited with code ${run.exitCode}`;

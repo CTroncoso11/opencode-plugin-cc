@@ -19,7 +19,6 @@ let cli: typeof Cli;
 // Read when src/lib/opencode-server.ts loads, so every module that imports it loads below.
 const load = async () => {
   const modules = {
-    ...await import("../plugins/opencode/src/lib/task-runner.ts"),
     ...await import("../plugins/opencode/src/lib/tracked-jobs.ts"),
     ...await import("../plugins/opencode/src/lib/job-control.ts"),
     ...await import("../plugins/opencode/src/lib/state.ts"),
@@ -30,10 +29,13 @@ const load = async () => {
     ...await import("../plugins/opencode/src/lib/render.ts"),
     ...await import("../plugins/opencode/src/lib/config.ts"),
     ...await import("../plugins/opencode/src/lib/report-sections/cost-limits.ts"),
-    ...await import("../plugins/opencode/src/lib/session-diff.ts"),
+    ...await import("../plugins/opencode/src/lib/session-changes.ts"),
     ...await import("../plugins/opencode/src/lib/auto-heal.ts"),
     ...await import("../plugins/opencode/src/core/spend.ts"),
     ...await import("../plugins/opencode/src/core/services/AuditLog.ts"),
+    ...await import("./promise-api/jobs.ts"),
+    ...await import("./promise-api/opencode.ts"),
+    ...await import("./promise-api/worktrees.ts"),
   };
   await import("../plugins/opencode/src/lib/job-hooks/cost-limits.ts");
   return modules;

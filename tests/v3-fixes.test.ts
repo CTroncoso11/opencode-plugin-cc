@@ -1,4 +1,4 @@
-import { callHookPromise } from "../plugins/opencode/src/core/job-hooks.ts";
+import { callHookPromise } from "./promise-api/jobs.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -8,17 +8,18 @@ import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
 import { field, jsonField, records, useDataDir, waitFor } from "./support.ts";
 import { cli, runStopHook, serveV2, type CliRunner } from "./v2-fixture.mjs";
 import { readAudit } from "../plugins/opencode/src/lib/audit.ts";
-import { autoHealJob } from "../plugins/opencode/src/lib/auto-heal.ts";
+import { autoHealJob, runAfterRunHooks, runTrackedJob } from "./promise-api/jobs.ts";
 import { CompanionError } from "../plugins/opencode/src/lib/errors.ts";
 import { EXTENSIONS } from "../plugins/opencode/src/lib/extensions.ts";
 import { withFileLock } from "../plugins/opencode/src/lib/file-lock.ts";
-import { snapshotWorktree } from "../plugins/opencode/src/lib/git.ts";
-import { requireFinishedJob } from "../plugins/opencode/src/lib/isolation.ts";
+import { snapshotWorktree } from "./promise-api/git.ts";
+import { requireFinishedJob, applyPatch, snapshotPatch } from "./promise-api/worktrees.ts";
 import { findJob, latestTaskSession, toStoredJob, type StoredJob } from "../plugins/opencode/src/lib/job-control.ts";
-import { createJobContext, listJobHooks, registerJobHook, runAfterRunHooks, unregisterJobHook, type RunResult } from "../plugins/opencode/src/lib/job-hooks.ts";
+import { createJobContext, listJobHooks, registerJobHook, unregisterJobHook, type RunResult } from "../plugins/opencode/src/lib/job-hooks.ts";
 import { createClient, type CompanionClient } from "../plugins/opencode/src/lib/opencode-server.ts";
 import { withTaskOptions } from "../plugins/opencode/src/lib/parallel.ts";
-import { isScriptProcess, runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { isScriptProcess } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { selectJobsToKeep } from "../plugins/opencode/src/lib/prune.ts";
 import { claimIn, enqueueIn, newItem, readQueue, reconcileQueue } from "../plugins/opencode/src/lib/queue.ts";
 import { renderResult } from "../plugins/opencode/src/lib/render.ts";
@@ -27,8 +28,7 @@ import { scanSecrets } from "../plugins/opencode/src/lib/secret-scan.ts";
 import { updateState, upsertJob, type JobData } from "../plugins/opencode/src/lib/state.ts";
 import { blockingWait } from "../plugins/opencode/src/lib/task-launch.ts";
 import { TASK_SCHEMA } from "../plugins/opencode/src/lib/task-options.ts";
-import { createJobRecord, runTrackedJob } from "../plugins/opencode/src/lib/tracked-jobs.ts";
-import { applyPatch, snapshotPatch } from "../plugins/opencode/src/lib/worktree.ts";
+import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
 
 /** Run the test with its own companion data folder and return a workspace. */
 function useData(t: TestContext): string {

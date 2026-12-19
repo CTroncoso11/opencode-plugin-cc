@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  connect, createClient, discoverServer, ensureServer, extractResponseText, formatModel, isServerRunning, listModelsSettled, parseModel,
-  serverVersion, validateAgent, validateModel, type AgentInfo, type ListedModel,
-} from "../../../plugins/opencode/src/lib/opencode-server.ts";
+import { createClient, extractResponseText, formatModel, parseModel, type AgentInfo, type ListedModel } from "../../../plugins/opencode/src/lib/opencode-server.ts";
+import { connect, discoverServer, ensureServer, isServerRunning, listModelsSettled, serverVersion, validateAgent, validateModel } from "../../promise-api/opencode.ts";
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import { callWhere } from "../../support.ts";
 import { serveV2 } from "../../v2-fixture.mjs";

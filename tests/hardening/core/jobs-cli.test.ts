@@ -12,11 +12,9 @@ import {
   activeChildJobs, enrichJob, findJob, isFlowChild, latestTaskSession, locateJob, readJob, resolveCancelableJob, toStoredJob, workspaceJobs,
   type StoredJob,
 } from "../../../plugins/opencode/src/lib/job-control.ts";
-import { blockingWait, launchTask, spawnJobProcess } from "../../../plugins/opencode/src/lib/task-launch.ts";
-import {
-  cancelledBeforeFinish, completeJobIn, createJobRecord, failTrackedJob, jobLog, jobUsageSince, onJobFinished, recordJobOutcome, runTrackedJob,
-  startTrackedJob, summaryOf,
-} from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
+import { blockingWait } from "../../../plugins/opencode/src/lib/task-launch.ts";
+import { launchTask, spawnJobProcess, recordJobOutcome, runTrackedJob } from "../../promise-api/jobs.ts";
+import { cancelledBeforeFinish, completeJobIn, createJobRecord, failTrackedJob, jobLog, jobUsageSince, onJobFinished, startTrackedJob, summaryOf } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
 import { jobDataPath, jobLogPath, saveState, upsertJob, type StateData } from "../../../plugins/opencode/src/lib/state.ts";
 import { isProcessAlive } from "../../../plugins/opencode/src/lib/process.ts";
 import { writeJson } from "../../../plugins/opencode/src/lib/fs.ts";

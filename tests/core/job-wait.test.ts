@@ -5,18 +5,18 @@ import { TestClock, TestConsole } from "effect/testing";
 import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 import { withEnv } from "../hardening/runtime-ux/helpers.ts";
 import { jsonField, useDataDir } from "../support.ts";
-import {
-  awaitJobReport, awaitJobReportPromise, jobPoller, layer as waitLayer, runJobs, waitForJob, WORKER_EXITED, type JobWaitServices,
-} from "../../plugins/opencode/src/core/job-wait.ts";
+import { awaitJobReport, jobPoller, layer as waitLayer, runJobs, waitForJob, WORKER_EXITED, type JobWaitServices } from "../../plugins/opencode/src/core/job-wait.ts";
+import { awaitJobReportPromise } from "../promise-api/jobs.ts";
 import { JobHealer } from "../../plugins/opencode/src/core/services/JobHealer.ts";
 import { ProcessLive } from "../../plugins/opencode/src/core/services/Process.ts";
 import { StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { permissionItem, WAITING_STATUS } from "../../plugins/opencode/src/lib/inbox.ts";
-import { awaitJobReport as awaitJobReportLib, HEAL_INTERVAL_MS } from "../../plugins/opencode/src/lib/job-wait.ts";
+import { HEAL_INTERVAL_MS } from "../../plugins/opencode/src/lib/job-wait.ts";
+import { awaitJobReport as awaitJobReportLib } from "../promise-api/jobs.ts";
 import { serveV2 } from "../v2-fixture.mjs";
 import { EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { findJob } from "../../plugins/opencode/src/lib/job-control.ts";
-import { runCommand } from "../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../promise-api/process.ts";
 import { upsertJob } from "../../plugins/opencode/src/lib/state.ts";
 import { createJobRecord } from "../../plugins/opencode/src/lib/tracked-jobs.ts";
 

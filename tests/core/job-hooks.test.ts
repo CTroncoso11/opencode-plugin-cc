@@ -10,11 +10,10 @@ import { runStepEvent } from "../../plugins/opencode/src/core/step-hooks.ts";
 import { StepEvent } from "../../plugins/opencode/src/core/domain/step-events.ts";
 import type { JobContext, ProgressSnapshot, RunResult } from "../../plugins/opencode/src/core/domain/hooks.ts";
 import { createClient } from "../../plugins/opencode/src/lib/opencode-server.ts";
-import {
-  createJobContext, listJobHooks, registerJobHook, runAfterRunHooks, runJobHooks, unregisterJobHook,
-} from "../../plugins/opencode/src/lib/job-hooks.ts";
+import { createJobContext, listJobHooks, registerJobHook, unregisterJobHook } from "../../plugins/opencode/src/lib/job-hooks.ts";
+import { runAfterRunHooks, runJobHooks, runStepHooks } from "../promise-api/jobs.ts";
 import { toPromise } from "../../plugins/opencode/src/core/promise.ts";
-import { listStepHooks, registerStepHook, runStepHooks, unregisterStepHook } from "../../plugins/opencode/src/lib/step-hooks.ts";
+import { listStepHooks, registerStepHook, unregisterStepHook } from "../../plugins/opencode/src/lib/step-hooks.ts";
 
 afterEach(() => {
   for (const hook of listJobHooks()) unregisterJobHook(hook.id);

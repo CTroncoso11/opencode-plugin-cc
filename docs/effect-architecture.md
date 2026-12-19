@@ -1,10 +1,12 @@
 # Effect architecture
 
 The companion is TypeScript on [Effect](https://effect.website) 4.1.0, the
-version `@opencode/client` already depends on. Every subcommand is an Effect
-program in `plugins/opencode/src/core/`. The hooks and the start of every
-subcommand load only `plugins/opencode/src/lib/`, promise-based modules with no
-Effect at run time. This document is the design.
+version `@opencode/client` already depends on. Everything that waits, retries,
+locks, can be cancelled, starts a process or holds a resource is an Effect
+program in `plugins/opencode/src/core/`. `plugins/opencode/src/lib/` keeps pure
+functions and short synchronous helpers, and the few promise functions listed
+under "Code without Effect, on purpose". The hooks and the start of every
+subcommand load no Effect at run time. This document is the design.
 
 Read [build.md](build.md) first: it explains the bundles, the strict
 TypeScript settings and the lint rules this design relies on.
@@ -21,8 +23,8 @@ TypeScript settings and the lint rules this design relies on.
 - **Fast cold starts.** Every companion call is a new process. Effect is
   bundled, tree-shaken and loaded only by the subcommands that use it.
 - **One interface per side effect.** A service interface says what the
-  commands need; its live Layer may wrap a promise-based module of `src/lib`
-  that the hooks share. Command code does not depend on how it is done.
+  commands need; its live Layer may wrap a plain module of `src/lib` that the
+  hooks share. Command code does not depend on how it is done.
 
 ## Layout
 
@@ -31,7 +33,7 @@ plugins/opencode/src/
   opencode-companion.ts, *-hook.ts   entry points; bundled into dist/<name>.mjs
   api.ts, script-runner.ts           code mode: the promise-based API and the script runner
 plugins/opencode/src/lib/
-  *.ts                 promise-based modules, no Effect at run time; shared by the hooks and the core
+  *.ts                 pure functions, types and short synchronous helpers, no Effect at run time; shared by the hooks and the core
   commands.ts          subcommand names; runCommand loads core/main.ts lazily
   errors.ts            exit codes and CompanionError
   jobs.ts              pure job helpers (match, sort, enrich, phase, duration, title, watchdog kind)
@@ -42,18 +44,29 @@ plugins/opencode/src/core/
   runtime.ts           runs a program: Layers, logging, signals, exit code
   errors.ts            tagged errors, exit code mapping, fromLegacy, outcomeOf, attempt
   legacy.ts            calls into src/lib: legacy, legacyPromise, loadPacks, extendedCommandInput
+  promise.ts           toPromise and settledPromise: the bridge between a program and a promise
   cli.ts               commandInput(): parse argv with a spec from domain/flags.ts, resolve workspace
   task-runner.ts       one task run: trackedJob, prompt, hooks, watchdogs
   budget-watch.ts      daily and per-job budget enforced during a run (review and task)
   job-wait.ts          job poller, runJobs, awaitJobReport
+  task-launch.ts       start a task job: in the foreground, or in a detached worker with an optional wait
+  model-routing.ts     runRoutedTask and escalateJob: retry a failed run with the next profile
+  tracked-jobs.ts      trackedJob lifecycle, recordOutcome, announceFinished and announceWaiting
+  task-isolation.ts    --isolate: worktree per task, the after-state of every run, undo snapshots
+  git.ts, review-target.ts, job-changes.ts   read-only git programs, the review target, what a job changed
+  verify.ts, plan-first.ts, auto-heal.ts     the verify loop, plan approval, session healing
   parallel.ts          fanout, best-of and queue coordination
   time.ts, fs.ts       Clock-based time helpers; atomic JSON writes with Schedule retries
   domain/*.ts          Schemas and types shared by every module (see migration-guide.md)
+  opencode/            the OpenCode V2 programs: api.ts (the client calls), client.ts, discovery.ts, models.ts,
+                       usage.ts, progress.ts, inbox.ts, session-wait.ts; bridge.ts runs them for createClient
+  job-hooks/, costs/   the programs behind the job hooks of the packs and the `costs` subcommands
   services/*.ts        one Context service per file: tag, interface, live Layer
   commands/*.ts        one Effect program per subcommand plus its `layer`
 tests/core/
   fakes.ts             in-memory test Layers, TestConsole + TestClock runner
   *.test.ts            unit tests (node:test, also run by bun test)
+tests/promise-api/     test-only promise versions of the programs (git, worktrees, opencode, jobs, reviews, warm, process)
   live-smoke.test.ts   end-to-end against the local service, opt-in
 ```
 
@@ -78,7 +91,7 @@ Command programs get a service with `yield* Name`; the command module exports
 | `OpenCode` | The V2 service: probe, version, providers, models, last activity, background jobs, sessions, prompts, server commands | promise client, decodes with Schema |
 | `Inbox` | Questions and permissions a session waits on, and their answers | on `OpenCode` and `StateStore` |
 | `ReviewGate` | The stop gate baseline | on `src/lib/review-gate.ts` |
-| `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | on `src/lib/worktree.ts` |
+| `Worktree` | Scoped job worktree with apply/discard, snapshot patches and pins | on `src/lib/worktree-files.ts` |
 | `AuditLog` | Audit lines of finished jobs, decoded with Schema | native on `src/lib/audit.ts` |
 | `PriceCache` | `<data dir>/prices.json`, decoded with Schema | native |
 | `Pricing` | The price table: the fresh cache, else the server's model prices (cached), else the stale cache; `pricing.fallback` fills the gaps; TTL on `Clock` | on `OpenCode`, `Settings`, `PriceCache` (`makePricing(source)` for other sources) |
@@ -205,10 +218,10 @@ interrupts the session before the effect ends. A hook's `ctx.abort(reason)`
 completes a `Deferred` that races the prompt (`Effect.raceFirst`), so a
 watchdog interrupts the run; the failure is `BudgetExceededError`,
 `SizeExceededError` or `TimeoutExceededError` by the stop reason's prefix.
-Promise-based callers (`runRoutedTask`) use `runTask` from
-`src/lib/task-runner.ts`, which loads the core task runner on the first run
-and passes the run signal of the calling command, so SIGINT and SIGTERM reach a
-task started deep inside `src/lib`.
+`runRoutedTask` (`src/core/model-routing.ts`) and `launchTask`
+(`src/core/task-launch.ts`) are programs too, so an interruption of the command
+reaches the task they run. A promise that starts a task (a job hook, a run
+shortcut) gets the run signal of its command from `src/lib/run-signal.ts`.
 
 v3 packs extend a command's options with `extendOptions`. A command defines its
 own options with `defineOptions` (one Schema per command) and reads the pack
@@ -358,6 +371,11 @@ interfaces with a fixed key order: they are the public contract
 | Contract | The bundled CLI against `tests/v2-fixture.mjs`, a fake V2 HTTP server: the tests that covered the v3 JavaScript subcommands, so output stays identical | `tests/cli.test.ts` and the other process tests |
 | Live smoke | `setup`, a tiny read-only task, `status` against the local service | `tests/core/live-smoke.test.ts`, opt-in |
 
+Tests of the old promise functions of `src/lib` use `tests/promise-api/<area>.ts`.
+Each file exports the same names, and each export runs a program with its live
+Layer through `toPromise`. They are test code only; the plugin has no such
+function any more.
+
 `tests/core/fakes.ts` gives `makeWorld(world)` (test Layers and a recorder of
 writes and heal calls) and `run(program, layer, drive)`, which forks the
 program, runs `drive` (for example `TestClock.adjust("5 seconds")`) beside it
@@ -474,16 +492,23 @@ promise-based modules (`isolation`, `parallel`) and several commands through
 | `locateJob` in `src/core/job-lookup.ts` (on `StateStore`) | `locateJob` in `src/lib/job-control.ts` |
 | `requireJob` in `src/core/job-lookup.ts` (`NotFoundError`; used by `answer`) | `requireJob` in `src/lib/cli.ts` |
 
-### Code without Effect, on purpose
-
-| Module | Why |
-| --- | --- |
-| `src/api.ts` | The code mode API is promise-based for scripts. |
-| `priceWith` in `src/core/services/Pricing.ts` | Its callers (`sessionUsage` in `src/lib/cost.ts`) are promise-based; it runs the `Pricing` program and loads it with a dynamic `import()`. |
-| `src/lib/step-hooks.ts`, `src/lib/tokens.ts`, `src/lib/capabilities.ts`, `src/lib/job-labels.ts` | Packs in `src/lib/job-hooks/` and the hooks use them; they must not load the Effect chunk (cold start). |
-| `src/lib/run-shortcuts.ts` | `runRoutedTask` (promise-based) asks it before every run; a shortcut loads its Effect program with a dynamic `import()` only when it applies (`reuseResultPromise` in `src/core/result-cache.ts`). |
-| `src/core/domain/prompt-helpers.ts`, `src/lib/prompt-pack.ts` | The prompt pack's hooks and the report section read the `promptPack` field and the sticky, batch and codegraph helpers through these two files. They import no `effect` at run time (`readPromptPack` mirrors the Schema in `prompt-pack.ts`; a test keeps them equal). |
-| Option validators in `src/lib/job-hooks/prompt.ts` (sticky topic, `--redact-secrets`) | `extendOptions` validators are synchronous; the hooks of that file run their Effect programs (`core/result-cache.ts`, `core/queue-batch.ts`, `core/prompt-shape.ts`, `core/codegraph-run.ts`) through the promise functions those modules export, loaded with dynamic imports. |
-| `src/lib/warm-client.ts` | The warm status line client runs before the core loads; loading Effect would cost what the warm path saves. |
-| `src/lib/worktree-pool.ts` | `createJobWorktree` (promise-based, shared by `src/lib/isolation.ts` and the `Worktree` service) takes pooled slots; the `WorktreePool` service wraps it for `pool`. |
-| `src/lib/win-processes.ts`, `src/lib/log-rotation.ts` | Called by `src/lib/process.ts` and the job log writers, which the hooks and workers load without Effect. |
+### Code without Effect, on purpose
+
+Plain code stays where a caller needs a promise, or where loading Effect would
+cost the cold start. Everything else is a program in `src/core`.
+
+| Module | Why |
+| --- | --- |
+| `src/api.ts`, `src/script-runner.ts` | The code mode API is promise-based for scripts and packs. `src/core/api.ts` runs the programs and settles each call. |
+| `src/mcp/tools.ts` | The MCP server answers with promises. It calls `src/api.ts` and `resolveWorkspace`. |
+| `createClient` in `src/lib/opencode-server.ts` | The promise client is part of the pack and script API. Each method runs a program of `src/core/opencode/api.ts` through `src/core/opencode/bridge.ts`, which loads on the first call. |
+| Job hook and listener callbacks (`src/lib/job-hooks.ts`, `step-hooks.ts`, `tracked-jobs.ts`, `src/lib/job-hooks/`) | Packs write them as plain functions or promises. The runner in `src/core/job-hooks.ts` calls them with `callHook`. The registries and the hooks must not load the Effect chunk (cold start). |
+| `src/lib/run-shortcuts.ts` | A pack shortcut is a promise. `runRoutedTask` asks it before every run; a shortcut loads its Effect program with a dynamic `import()` only when it applies (`reuseResultPromise` in `src/core/result-cache.ts`). |
+| `loadExtensions` (`src/lib/extensions.ts`), `commandContext` (`src/lib/cli.ts`) and `resolveWorkspace`, `resolveJobWorkspace` (`src/lib/workspace.ts`) | Packs add options and validators in plain code, so argument parsing and the workspace it needs stay promises. `legacyPromise` and `loadPacks` in `src/core/legacy.ts` call them from a program. The workspace functions load their program on first use. |
+| `withRunSignal`, `runSignal` (`src/lib/run-signal.ts`) | The run signal follows promise code across awaits, so a task started deep inside a hook stops with its command. |
+| `warmOrCold` (`src/lib/warm-client.ts`) | The warm status line client runs before the core loads; loading Effect would cost what the warm path saves. |
+| `runCommand` (`src/lib/commands.ts`) | The entry point loads `core/main.ts` on demand and returns the exit code as a promise. |
+| `src/lib/tokens.ts`, `src/lib/capabilities.ts`, `src/lib/job-labels.ts` | The packs in `src/lib/job-hooks/` and the hooks use them; they must not load the Effect chunk. |
+| `src/core/domain/prompt-helpers.ts`, `src/lib/prompt-pack.ts` | The prompt pack's hooks and the report section read the `promptPack` field and the sticky, batch and codegraph helpers through these two files. They import no `effect` at run time (`readPromptPack` mirrors the Schema in `prompt-pack.ts`; a test keeps them equal). |
+| Option validators in `src/lib/job-hooks/prompt.ts` (sticky topic, `--redact-secrets`) | `extendOptions` validators are synchronous. The hooks of that file run their Effect programs (`core/result-cache.ts`, `core/queue-batch.ts`, `core/prompt-shape.ts`, `core/codegraph-run.ts`) through the promise functions those modules export, loaded with dynamic imports. |
+| `src/lib/win-processes.ts`, `src/lib/log-rotation.ts` | Called by `src/lib/process.ts` and the job log writers, which the hooks and workers load without Effect. |

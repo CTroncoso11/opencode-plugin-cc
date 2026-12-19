@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import * as oc from "../plugins/opencode/src/api.ts";
 import { isRecord, type JsonRecord } from "../plugins/opencode/src/lib/json.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
 import { startMcpServer } from "../scripts/mcp-client.mjs";
 import { serveFake, useRepo, writingAgent } from "./hardening/flows/helpers.ts";

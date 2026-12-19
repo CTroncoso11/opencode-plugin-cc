@@ -4,10 +4,8 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { test } from "node:test";
 import { Effect, Exit, Fiber, Option } from "effect";
-import {
-  buildSpawnCommand, escapeCmdArgument, isProcessAlive, isScriptProcess, killProcessTree, mergeEnv, opencodeServiceCommand,
-  processCommandLine, resolveExecutable, runCommand, spawnDetached, spawnOrphan,
-} from "../../../plugins/opencode/src/lib/process.ts";
+import { buildSpawnCommand, escapeCmdArgument, isProcessAlive, isScriptProcess, killProcessTree, mergeEnv, opencodeServiceCommand, processCommandLine, resolveExecutable, spawnDetached } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand, spawnOrphan } from "../../promise-api/process.ts";
 import { ProcessLive, Process } from "../../../plugins/opencode/src/core/services/Process.ts";
 import { CommandFailedError } from "../../../plugins/opencode/src/core/errors.ts";
 import { tempDir, withEnv } from "./harness.ts";

@@ -4,19 +4,10 @@ import type { Activity } from "../core/domain/job.ts";
 import type { BackgroundJob, JobProgress } from "../core/domain/progress.ts";
 import type { Usage } from "../core/domain/usage.ts";
 import { isRecord, numberOrNull, recordOf, stringOrNull, type JsonRecord } from "./json.ts";
-import type { MessageClient } from "./session-diff.ts";
 import type { JobData } from "./state.ts";
 
 export { describeBackgroundJobs, describeProgress, hasRunningBackgroundJobs, mergeBackgroundJobs } from "./progress-text.ts";
 export type { Activity, BackgroundJob, JobProgress };
-
-/** A client that lists the background jobs of a session. */
-export interface JobLister {
-  readonly listJobs: (sessionID: string) => Promise<unknown>;
-}
-
-/** What collectProgress reads: messages and background jobs. */
-export type ProgressClient = MessageClient & JobLister;
 
 type Usagelike = Pick<Usage, "steps" | "tokens" | "costUSD">;
 
@@ -64,29 +55,12 @@ export function summarizeBackgroundJob(raw: unknown): BackgroundJob {
   };
 }
 
-const facades = () => import("../core/opencode/facades.ts");
-
-/** The background jobs (shells, subagents, media) of a session and its children; null when the server cannot list them. */
-export async function fetchBackgroundJobs(client: JobLister, sessionId: string): Promise<BackgroundJob[] | null> {
-  return (await facades()).fetchBackgroundJobs(client, sessionId);
-}
-
 const OPEN_TYPES: ReadonlySet<unknown> = new Set(["assistant", "shell", "compaction"]);
 
 export const isOpen = (message: unknown): boolean => {
   const value = recordOf(message);
   return OPEN_TYPES.has(value["type"]) && !recordOf(value["time"])["completed"];
 };
-
-/**
- * A reader of a running session's messages created at or after `sinceMs`.
- * Finished messages are kept between reads, so each read fetches only the
- * messages from the oldest unfinished one on.
- */
-export function messageReader(client: MessageClient, sessionId: string, sinceMs = 0): () => Promise<unknown[]> {
-  let reader: Promise<() => Promise<unknown[]>> | undefined;
-  return async () => (await (reader ??= facades().then((core) => core.messageReader(client, sessionId, sinceMs))))();
-}
 
 export function progressFromUsage(usage: Usagelike | null | undefined, files: ReadonlyArray<string> | null, tool: string | null = null): JobProgress {
   return {
@@ -111,15 +85,6 @@ export interface MeasuredProgress {
   readonly progress: JobProgress;
   readonly backgroundJobs: BackgroundJob[] | null;
 }
-
-/**
- * Measure a running task: steps, tokens and cost so far, the current tool,
- * the files its write tools touched and the session's background jobs.
- */
-export async function collectProgress(client: ProgressClient, sessionId: string, options: ProgressOptions = {}): Promise<MeasuredProgress> {
-  return (await facades()).collectProgress(client, sessionId, options);
-}
-
 /** A job that may have an OpenCode session and saved background jobs. */
 export interface SessionJob extends JobData {
   opencodeSessionId?: unknown;
@@ -128,12 +93,3 @@ export interface SessionJob extends JobData {
 
 export const isBackgroundJob = (value: unknown): value is BackgroundJob =>
   isRecord(value) && typeof value["id"] === "string" && typeof value["kind"] === "string" && typeof value["status"] === "string";
-
-/**
- * Refresh the background jobs of jobs that have an OpenCode session. The jobs
- * are updated in place; `persist` also saves the list on the job record.
- * Unreachable servers leave the jobs as they are.
- */
-export async function refreshBackgroundJobs(workspace: string, jobs: SessionJob[], options: { readonly persist?: boolean } = {}): Promise<void> {
-  return (await import("../core/opencode/services-facades.ts")).refreshBackgroundJobs(workspace, jobs, options);
-}

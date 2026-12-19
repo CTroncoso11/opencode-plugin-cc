@@ -3,11 +3,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import {
-  createdAt, formatDiffStat, jobChanges, patchLines, sessionDiffChanges, toolChangedFiles, toolChanges, turnRange,
-  type SessionDiffClient,
-} from "../../../plugins/opencode/src/lib/session-diff.ts";
-import { snapshotWorktree } from "../../../plugins/opencode/src/lib/git.ts";
+import { createdAt, formatDiffStat, patchLines, toolChangedFiles, toolChanges, turnRange, type SessionDiffClient } from "../../../plugins/opencode/src/lib/session-changes.ts";
+import { jobChanges, sessionDiffChanges } from "../../promise-api/worktrees.ts";
+import { snapshotWorktree } from "../../promise-api/git.ts";
 import { tmp } from "./helpers.ts";
 
 const tool = (name: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}, status = "completed") =>

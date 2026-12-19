@@ -49,21 +49,6 @@ export const isV2 = (version: string | null | undefined): boolean => typeof vers
 export const endpointHeaders = (endpoint: Endpoint): Record<string, string> =>
   Service.headers(endpoint.auth ? { url: endpoint.url, auth: endpoint.auth } : { url: endpoint.url }) ?? {};
 
-const facades = () => import("../core/opencode/facades.ts");
-
-export const discoverServer = async (): Promise<Endpoint | undefined> => (await facades()).discoverServer();
-
-/**
- * The version of the OpenCode server, whatever its major release, so a
- * server the plugin cannot use can still be reported. `anyVersion: false`
- * finds only V2 servers. Null when no server answers.
- */
-export const serverVersion = async (options: { readonly anyVersion?: boolean } = {}): Promise<string | null> => (await facades()).serverVersion(options);
-
-export const isServerRunning = async (): Promise<boolean> => (await facades()).isServerRunning();
-
-export const ensureServer = async (): Promise<Endpoint> => (await facades()).ensureServer();
-
 /** Parse "provider/model" or "provider/model#variant". */
 export function parseModel(model: string): ModelRef;
 export function parseModel<T>(model: T): T;
@@ -118,42 +103,6 @@ export interface ListedModel {
 
 export interface ModelLister<M extends ListedModel = ModelInfo> {
   readonly listModels: (input?: { readonly types?: ReadonlyArray<string> | undefined }) => Promise<Listed<M>>;
-}
-
-export interface AgentLister {
-  readonly listAgents: () => Promise<Listed<AgentInfo>>;
-}
-
-export interface SettleOptions<M> {
-  readonly types?: ReadonlyArray<string> | undefined;
-  /** A list already read. */
-  readonly first?: ReadonlyArray<M> | undefined;
-  /** Stops the reads when it aborts. */
-  readonly signal?: AbortSignal | undefined;
-}
-
-/** The server's model list once it stops changing. */
-export async function listModelsSettled<M extends ListedModel = ModelInfo>(client: ModelLister<M>, options: SettleOptions<M> = {}): Promise<SettledList<M>> {
-  return (await facades()).listModelsSettled(client, options);
-}
-
-/**
- * Check a model reference against the server's model list. A model that is
- * missing from the first answer is checked again once the list is complete.
- * Skipped (false) when the list cannot be read, so validation never blocks a
- * working setup. An aborted `signal` stops the check with its reason.
- */
-export async function validateModel<M extends ListedModel>(client: ModelLister<M>, model: string, signal?: AbortSignal): Promise<boolean> {
-  return (await facades()).validateModel(client, model, signal);
-}
-
-/**
- * Check an agent name against the server's agents. An agent missing from the
- * first answer is checked again once the list is complete. Skipped when the
- * list cannot be read, so validation never blocks a working setup.
- */
-export async function validateAgent(client: AgentLister, agent: string): Promise<void> {
-  return (await facades()).validateAgent(client, agent);
 }
 
 export interface TextContent {
@@ -246,6 +195,8 @@ export const directoryHeader = (directory: string): string => (/^[\x20-\x7e]*$/.
 
 type ClientProgram<A> = Effect.Effect<A, CompanionFailure>;
 
+const bridge = () => import("../core/opencode/bridge.ts");
+
 /**
  * The promise client of one server and folder: each call runs the Effect
  * program of `core/opencode/api.ts`. `native` and `directory` let the Effect
@@ -257,10 +208,10 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
   const native = OpenCode.make({ baseUrl, headers });
   const { directory } = opts;
   const run = <A>(use: (api: OpenCodeApi) => ClientProgram<A>, signal?: AbortSignal): Promise<A> =>
-    facades().then((core) => core.runWith(native, directory, use, signal));
+    bridge().then((core) => core.runWith(native, directory, use, signal));
   const subscribeEvents = (options: SubscribeInput = {}) => native.event.subscribe(options);
   const waitFor = (sessionID: string, startedAt: number, options: WaitOptions): Promise<SessionMessage> =>
-    facades().then((core) => core.runWith(native, directory, (api) => core.waitForSession(api, sessionID, startedAt, options, subscribeEvents), options.signal));
+    bridge().then((core) => core.runWith(native, directory, (api) => core.waitForSession(api, sessionID, startedAt, options, subscribeEvents), options.signal));
 
   return {
     baseUrl,
@@ -300,7 +251,7 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
     sendPromptAsync: (sessionID: string, text: string, options: PromptOptions = {}) => run((api) => api.sendPromptAsync(sessionID, text, options)),
     waitForSession: waitFor,
     sendPrompt: (sessionID: string, text: string, options: PromptOptions = {}): Promise<SessionMessage> =>
-      facades().then((core) => core.runWith(native, directory, (api) => core.sendPrompt(api, sessionID, text, options, subscribeEvents), options.signal)),
+      bridge().then((core) => core.runWith(native, directory, (api) => core.sendPrompt(api, sessionID, text, options, subscribeEvents), options.signal)),
   };
 }
 
@@ -311,8 +262,4 @@ export interface ConnectOptions {
   /** false: only use a running service, never start one. */
   readonly start?: boolean | undefined;
   readonly cwd?: string | undefined;
-}
-
-export async function connect(opts: ConnectOptions = {}): Promise<ConnectedClient> {
-  return (await facades()).connect(opts);
 }

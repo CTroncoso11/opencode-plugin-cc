@@ -1,13 +1,11 @@
 // A tracked job's lifecycle as programs: running, then completed or failed,
 // audited once, with the finished listeners called once. Also what a run
-// really used and changed (recordOutcome). The promise-based callers keep
-// their names in src/lib/tracked-jobs.ts, which loads this module on first use.
+// really used and changed (recordOutcome). Listeners, records and types are in src/lib/tracked-jobs.ts.
 
 import { Cause, Effect, Layer, Option, Ref, Schedule } from "effect";
 import type { StoredJob } from "../lib/job-control.ts";
 import { formatModel, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import { jobDataPath } from "../lib/state.ts";
-import { runSignal } from "../lib/run-signal.ts";
 import {
   cancelledBeforeFinish, completeJobIn, failTrackedJob, finishedListeners, jobCancelled, jobUsageSince, settleTimeout, startTrackedJob, summaryOf,
   waitingListeners, type JobLog, type RunOutcome, type TrackedResult,
@@ -18,13 +16,12 @@ import { writeJsonAtomic } from "./fs.ts";
 import { jobChanges } from "./job-changes.ts";
 import { pricedUsage } from "./opencode/priced-usage.ts";
 import { promiseMessages, sessionMessages } from "./opencode/usage.ts";
-import { toPromise } from "./promise.ts";
-import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
+import { AuditLog } from "./services/AuditLog.ts";
 import { GitLive } from "./services/Git.ts";
 import { request as clientRequest } from "./services/OpenCode.ts";
 import { PriceCacheLive } from "./services/Pricing.ts";
 import { SettingsLive } from "./services/Settings.ts";
-import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
+import { StateStore } from "./services/StateStore.ts";
 import { nowIso } from "./time.ts";
 
 const INTERRUPTED = "The task run was interrupted.";
@@ -171,27 +168,3 @@ export const recordJobOutcome = (
     sinceMs: jobUsageSince(job),
   }).pipe(Effect.ignore);
 };
-
-/** The services of the programs above, for promise-based callers. */
-export const layer = Layer.mergeAll(AuditLogLive, StateStoreWithLock);
-
-export const recordOutcomePromise = (workspace: string, jobId: string, outcome: RunOutcome): Promise<void> =>
-  toPromise(recordOutcome(workspace, jobId, outcome).pipe(Effect.provide(layer)));
-
-export const recordJobOutcomePromise = (
-  workspace: string,
-  job: StoredJob | null | undefined,
-  client: CompanionClient,
-  response?: SessionMessage | null,
-): Promise<void> => toPromise(recordJobOutcome(workspace, job, client, response).pipe(Effect.provide(layer))).catch(() => undefined);
-
-export const announceFinishedPromise = (workspace: string, jobId: string): Promise<void> =>
-  toPromise(announceFinished(workspace, jobId).pipe(Effect.provide(layer)));
-
-export const announceWaitingPromise = (workspace: string, jobId: string): Promise<void> =>
-  toPromise(announceWaiting(workspace, jobId).pipe(Effect.provide(layer)));
-
-/** runTrackedJob for a promise-based runner: rejects with the runner's own error. */
-export const runTrackedJobPromise = <R extends TrackedResult>(workspace: string, jobId: string, runner: (log: JobLog) => Promise<R>): Promise<R> =>
-  toPromise(trackedJob(workspace, jobId, (log) => attemptPromise(() => runner(log))).pipe(Effect.provide(layer)), runSignal());
-

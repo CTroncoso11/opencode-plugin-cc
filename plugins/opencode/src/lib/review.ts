@@ -3,9 +3,7 @@
 import { jobLabels } from "./job-labels.ts";
 import fs from "node:fs";
 import path from "node:path";
-import type {
-  AdversarialResult, AdversaryChoice, ReviewCacheEntry, ReviewCacheParts, ReviewTarget,
-} from "../core/domain/review.ts";
+import type { AdversarialResult, AdversaryChoice, ReviewCacheEntry, ReviewTarget } from "../core/domain/review.ts";
 import { usageOrNull, type Usage } from "../core/domain/usage.ts";
 import { verdictRecordOf } from "../core/domain/verdict.ts";
 import type { OptionSchema } from "./args.ts";
@@ -33,46 +31,11 @@ export const CACHE_LIMIT = 20;
 export const CACHE_VERSION = 2;
 export const LOCAL_BASES: ReadonlyArray<string> = ["main", "master"];
 
-/** The server calls a review target needs. */
-export interface ReviewClient {
-  readonly vcsStatus: () => Promise<ReadonlyArray<unknown>>;
-  readonly vcsBase: () => Promise<{ readonly name?: string | undefined } | null | undefined>;
-}
-
 export const workingTree = (note?: string): ReviewTarget =>
   ({ kind: "working-tree", label: "working tree changes", ...(note ? { note } : {}) });
 
 export const branchDiff = (base: string, note?: string): ReviewTarget =>
   ({ kind: "branch", label: `branch diff against ${base}`, base, ...(note ? { note } : {}) });
-
-const target = () => import("../core/review-target.ts");
-
-/**
- * Decide what a review looks at. When the server detects no base branch, a
- * local main or master branch is used. Without a usable base branch (none
- * found, or the current branch is the base itself) the review falls back to
- * the working tree and says so in `note`.
- */
-export const resolveReviewTarget = (
-  client: ReviewClient,
-  workspace: string,
-  options: { readonly scope?: string | undefined; readonly base?: string | undefined } = {},
-): Promise<ReviewTarget> => target().then((core) => core.resolveReviewTargetPromise(client, workspace, options));
-
-/**
- * Reject a --base that git cannot resolve before any job or session starts.
- * Outside a repository with commits git cannot tell, so the base is kept.
- */
-export const assertReviewBase = (workspace: string, base: string | undefined): Promise<void> =>
-  target().then((core) => core.assertReviewBasePromise(workspace, base));
-
-/**
- * Whether the target has anything to review: the working tree or the staged
- * changes differ from HEAD, or HEAD has commits the base does not have. Null
- * when git cannot tell (no repository, no commit, unknown base).
- */
-export const targetHasChanges = (workspace: string, reviewTarget: ReviewTarget): Promise<boolean | null> =>
-  target().then((core) => core.targetHasChangesPromise(workspace, reviewTarget));
 
 export function nothingToReview(target: ReviewTarget): string {
   const hint = target.kind === "staged"
@@ -153,14 +116,6 @@ export function addUsage(a: Usage | null, b: Usage | null): Usage | null {
   const prompt = tokens.input + tokens.cacheRead + tokens.cacheWrite;
   return { tokens, costUSD: a.costUSD + b.costUSD, steps: a.steps + b.steps, cacheHitRatio: prompt > 0 ? tokens.cacheRead / prompt : null };
 }
-
-/**
- * A key for the review cache: the same changes, target, model, focus and
- * adversarial model give the same key. Null when git cannot describe the
- * changes (no repository, no commit, unknown base).
- */
-export const reviewCacheKey = (workspace: string, reviewTarget: ReviewTarget, parts: ReviewCacheParts): Promise<string | null> =>
-  target().then((core) => core.reviewCacheKeyPromise(workspace, reviewTarget, parts));
 
 export const cacheDir = (workspace: string): string => path.join(stateRoot(workspace), "review-cache");
 

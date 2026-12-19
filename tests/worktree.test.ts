@@ -3,10 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createTmpDir, cleanupTmpDir, setupTestEnv } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
-import {
-  createJobWorktree, diffJobWorktree, applyJobWorktree, discardJobWorktree, parseApplyConflicts, jobWorktreePath,
-} from "../plugins/opencode/src/lib/worktree.ts";
+import { runCommand } from "./promise-api/process.ts";
+import { parseApplyConflicts, jobWorktreePath } from "../plugins/opencode/src/lib/worktree-files.ts";
+import { createJobWorktree, diffJobWorktree, applyJobWorktree, discardJobWorktree } from "./promise-api/worktrees.ts";
 
 let repo = "";
 let dataDir = "";

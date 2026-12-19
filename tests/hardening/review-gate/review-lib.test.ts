@@ -7,10 +7,8 @@ import { emptyUsage, type Usage } from "../../../plugins/opencode/src/core/domai
 import { CompanionError, EXIT } from "../../../plugins/opencode/src/lib/errors.ts";
 import { setConfigValue, GLOBAL_SCOPE } from "../../../plugins/opencode/src/lib/config.ts";
 import { stateRoot } from "../../../plugins/opencode/src/lib/state.ts";
-import {
-  addUsage, adversarialModel, assertReviewBase, buildAdversarialPrompt, buildReviewPrompt, nothingToReview, readReviewCache,
-  renderReview, resolveReviewTarget, reviewCacheKey, targetHasChanges, writeReviewCache,
-} from "../../../plugins/opencode/src/lib/review.ts";
+import { addUsage, adversarialModel, buildAdversarialPrompt, buildReviewPrompt, nothingToReview, readReviewCache, renderReview, writeReviewCache } from "../../../plugins/opencode/src/lib/review.ts";
+import { assertReviewBase, resolveReviewTarget, reviewCacheKey, targetHasChanges } from "../../promise-api/reviews.ts";
 import { commitFile, git, gitRepo, plainDir, reviewClient, withDataDir } from "./support.ts";
 
 const WORKING_TREE: ReviewTarget = { kind: "working-tree", label: "working tree changes" };

@@ -7,7 +7,8 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import { sleepSync } from "../../../plugins/opencode/src/lib/fs.ts";
 import { isRecord, type JsonRecord } from "../../../plugins/opencode/src/lib/json.ts";
-import { resolveExecutable, runCommand, type CommandResult, type Env } from "../../../plugins/opencode/src/lib/process.ts";
+import { resolveExecutable, type CommandResult, type Env } from "../../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../../promise-api/process.ts";
 import { waitFor } from "../../support.ts";
 
 export const FIXTURES = path.join(import.meta.dirname, "fixtures");

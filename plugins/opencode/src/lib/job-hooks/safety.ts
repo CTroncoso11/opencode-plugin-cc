@@ -4,7 +4,7 @@
 import { extendOptions, readPrompt } from "../args.ts";
 import { guardRun, recordRunEnd } from "../../core/job-hooks/safety.ts";
 import { usageError } from "../errors.ts";
-import { hasPendingWorktree, isolationMode } from "../isolation.ts";
+import { hasPendingWorktree, isolationMode } from "../isolation-state.ts";
 import { registerJobHook } from "../job-hooks.ts";
 import { isStringArray } from "../json.ts";
 import { normalizePathGlob } from "../path-rules.ts";

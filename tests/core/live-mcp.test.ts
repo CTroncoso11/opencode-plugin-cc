@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { runCommand } from "../../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "../promise-api/process.ts";
 import { startMcp } from "../mcp-support.ts";
 
 const LIVE_DIR = process.env["OPENCODE_LIVE_SMOKE_DIR"];

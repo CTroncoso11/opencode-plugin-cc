@@ -6,16 +6,14 @@ import { test, type TestContext } from "node:test";
 import { cleanupTmpDir, createGitRepo, createTmpDir } from "./helpers.mjs";
 import { field, jsonField, useDataDir, verdictText } from "./support.ts";
 import { cli, runStopHook, serveV2, type RecordedCall, type V2Options } from "./v2-fixture.mjs";
-import { stagedTree } from "../plugins/opencode/src/lib/git-state.ts";
+import { stagedTree } from "./promise-api/git.ts";
 import { emptyUsage } from "../plugins/opencode/src/core/domain/usage.ts";
 import type { ReviewTarget } from "../plugins/opencode/src/core/domain/review.ts";
 import { GLOBAL_SCOPE, setConfigValue } from "../plugins/opencode/src/lib/config.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
-import {
-  addUsage, adversarialModel, buildAdversarialPrompt, buildReviewPrompt, readReviewCache, renderReview, resolveReviewTarget,
-  reviewCacheKey, targetHasChanges, writeReviewCache, type ReviewClient,
-} from "../plugins/opencode/src/lib/review.ts";
-import { resetGateBaseline } from "../plugins/opencode/src/lib/review-gate.ts";
+import { runCommand } from "./promise-api/process.ts";
+import { addUsage, adversarialModel, buildAdversarialPrompt, buildReviewPrompt, readReviewCache, renderReview, writeReviewCache } from "../plugins/opencode/src/lib/review.ts";
+import type { ReviewClient } from "./promise-api/reviews.ts";
+import { resolveReviewTarget, reviewCacheKey, targetHasChanges, resetGateBaseline } from "./promise-api/reviews.ts";
 import { loadState, stateRoot, updateState } from "../plugins/opencode/src/lib/state.ts";
 
 function gitRepo(t: TestContext, branch = "main"): Promise<string> {

@@ -6,7 +6,7 @@ import { createTmpDir, cleanupTmpDir, createGitRepo } from "./helpers.mjs";
 import { cli, serveV2, type RecordedCall } from "./v2-fixture.mjs";
 import { callWhere, field, jsonField, keysOf, records, verdictText } from "./support.ts";
 import { JOB_VIEW_KEYS } from "../plugins/opencode/src/core/domain/job-view.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 
 const TRICKY_PROMPT = [
   `Line 1: "double" and 'single' quotes, $HOME and \`backticks\``,

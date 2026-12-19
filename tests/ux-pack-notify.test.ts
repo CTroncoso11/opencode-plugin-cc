@@ -78,7 +78,7 @@ describe("remote notification of a finished job", () => {
     await import("../plugins/opencode/src/lib/job-hooks/remote-notify.ts");
     const { setConfigValue } = await import("../plugins/opencode/src/lib/config.ts");
     const { upsertJob } = await import("../plugins/opencode/src/lib/state.ts");
-    const { announceFinished } = await import("../plugins/opencode/src/lib/tracked-jobs.ts");
+    const { announceFinished } = await import("./promise-api/jobs.ts");
     setConfigValue("global", "notifications", { ntfy: `${base}/topic`, events: ["completed", "failed"] });
     received.length = 0;
     upsertJob(workspace, { id: "task-notify1", type: "task", status: "completed", title: "Ship it" });
@@ -93,7 +93,7 @@ describe("remote notification of a finished job", () => {
     await import("../plugins/opencode/src/lib/job-hooks/remote-notify.ts");
     const { setConfigValue } = await import("../plugins/opencode/src/lib/config.ts");
     const { upsertJob } = await import("../plugins/opencode/src/lib/state.ts");
-    const { announceWaiting } = await import("../plugins/opencode/src/lib/tracked-jobs.ts");
+    const { announceWaiting } = await import("./promise-api/jobs.ts");
     setConfigValue("global", "notifications", { ntfy: `${base}/topic`, events: ["waiting"], minSeconds: 60 });
     received.length = 0;
     const waiting = { type: "task", status: "waiting-input", title: "Ask me" };

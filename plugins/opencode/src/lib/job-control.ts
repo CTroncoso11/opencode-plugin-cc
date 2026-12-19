@@ -173,9 +173,3 @@ export function latestTaskSession<J extends StoredJob>(
 export function healableJobs<J extends StoredJob>(jobs: ReadonlyArray<J> | null | undefined): J[] {
   return (jobs ?? []).filter((job) => job.opencodeSessionId && isActiveJob(job) && !isProcessAlive(job.pid));
 }
-
-/** Reconcile jobs whose worker may have exited after the server finished; the server client loads only when there is one. */
-export async function healJobs(workspace: string, jobs: ReadonlyArray<StoredJob> | null | undefined): Promise<void> {
-  const stuck = healableJobs(jobs);
-  if (stuck.length > 0) await (await import("./auto-heal.ts")).autoHealJobs(workspace, stuck);
-}

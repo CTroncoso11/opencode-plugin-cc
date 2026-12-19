@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
-import { getGitRoot, snapshotWorktree, worktreeChanges } from "../plugins/opencode/src/lib/git.ts";
+import { runCommand } from "./promise-api/process.ts";
+import { getGitRoot, snapshotWorktree, worktreeChanges } from "./promise-api/git.ts";
 
 let tmpDir = "";
 

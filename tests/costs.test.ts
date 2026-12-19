@@ -20,11 +20,11 @@ const sent: string[] = [];
 
 // Read when src/lib/opencode-server.ts loads, so every module that imports it loads below.
 const load = async () => ({
-  ...await import("../plugins/opencode/src/lib/task-runner.ts"),
   ...await import("../plugins/opencode/src/lib/tracked-jobs.ts"),
   ...await import("../plugins/opencode/src/lib/job-control.ts"),
   ...await import("../plugins/opencode/src/lib/config.ts"),
   ...await import("../plugins/opencode/src/lib/state.ts"),
+  ...await import("./promise-api/jobs.ts"),
 });
 let lib: Awaited<ReturnType<typeof load>>;
 

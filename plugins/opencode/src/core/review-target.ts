@@ -3,13 +3,11 @@
 
 import crypto from "node:crypto";
 import { Effect } from "effect";
-import { branchDiff, CACHE_VERSION, LOCAL_BASES, workingTree, type ReviewClient } from "../lib/review.ts";
+import { branchDiff, CACHE_VERSION, LOCAL_BASES, workingTree } from "../lib/review.ts";
 import type { ReviewCacheParts, ReviewTarget } from "./domain/review.ts";
 import { UsageError, type CompanionFailure, type OpenCodeError } from "./errors.ts";
 import { currentBranch, hasUncommittedChanges, mergeBase, resolveRev, snapshotWorktree, stagedTree } from "./git.ts";
-import { request } from "./opencode/request.ts";
-import { toPromise } from "./promise.ts";
-import { Process, ProcessLive } from "./services/Process.ts";
+import { Process } from "./services/Process.ts";
 
 export interface TargetRequest {
   readonly scope?: string | undefined;
@@ -109,17 +107,3 @@ export const reviewCacheKey = (workspace: string, target: ReviewTarget, parts: R
     const material = JSON.stringify({ v: CACHE_VERSION, head, content, kind: target.kind, base: target.kind === "branch" ? target.base : null, ...parts });
     return crypto.createHash("sha256").update(material).digest("hex").slice(0, 32);
   });
-
-const onProcess = <A>(program: Effect.Effect<A, CompanionFailure, Process>) => toPromise(program.pipe(Effect.provide(ProcessLive)));
-
-const promiseSource = (client: ReviewClient): ReviewSource => ({
-  vcsStatus: request(() => client.vcsStatus()),
-  vcsBase: request(() => client.vcsBase()),
-});
-
-export const resolveReviewTargetPromise = (client: ReviewClient, workspace: string, options?: TargetRequest) =>
-  onProcess(resolveReviewTarget(promiseSource(client), workspace, options));
-export const assertReviewBasePromise = (workspace: string, base: string | undefined) => onProcess(assertReviewBase(workspace, base));
-export const targetHasChangesPromise = (workspace: string, target: ReviewTarget) => onProcess(targetHasChanges(workspace, target));
-export const reviewCacheKeyPromise = (workspace: string, target: ReviewTarget, parts: ReviewCacheParts) =>
-  onProcess(reviewCacheKey(workspace, target, parts));

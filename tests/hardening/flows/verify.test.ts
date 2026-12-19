@@ -8,9 +8,8 @@ import { waitFor } from "./helpers.ts";
 import { usageError } from "../../support.ts";
 import type { VerifyRun } from "../../../plugins/opencode/src/core/domain/verify.ts";
 import { verifyLoop, type VerifySteps } from "../../../plugins/opencode/src/core/verify.ts";
-import {
-  describeVerifyFailure, MAX_VERIFY_RETRIES, runVerifyCommand, tailText, validateVerifyOptions, verifyDirectory, verifyRetryPrompt, verifyShell,
-} from "../../../plugins/opencode/src/lib/verify.ts";
+import { describeVerifyFailure, MAX_VERIFY_RETRIES, tailText, validateVerifyOptions, verifyDirectory, verifyRetryPrompt, verifyShell } from "../../../plugins/opencode/src/lib/verify.ts";
+import { runVerifyCommand } from "../../promise-api/jobs.ts";
 
 const PASS: VerifyRun = { passed: true, exitCode: 0, timedOut: false, output: "ok" };
 const FAIL: VerifyRun = { passed: false, exitCode: 1, timedOut: false, output: "broken" };

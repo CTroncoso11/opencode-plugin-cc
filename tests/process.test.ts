@@ -2,9 +2,8 @@ import { describe, it, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  runCommand, resolveExecutable, buildSpawnCommand, escapeCmdArgument, spawnDetached, isProcessAlive, treeWithout,
-} from "../plugins/opencode/src/lib/process.ts";
+import { resolveExecutable, buildSpawnCommand, escapeCmdArgument, spawnDetached, isProcessAlive, treeWithout } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { childExit, createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 
 const IS_WINDOWS = process.platform === "win32";

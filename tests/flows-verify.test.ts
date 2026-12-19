@@ -5,7 +5,7 @@ import path from "node:path";
 import { Effect } from "effect";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { callWhere, field, jsonField, records } from "./support.ts";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 import { decodeJobs, type JobRecord } from "../plugins/opencode/src/core/domain/job.ts";
 import type { CompanionFailure } from "../plugins/opencode/src/core/errors.ts";
 import type { StateStore } from "../plugins/opencode/src/core/services/StateStore.ts";
@@ -28,7 +28,6 @@ const HOOK_SCRIPT = path.resolve("plugins/opencode/src/cross-review-hook.ts");
 
 // Read when src/lib/opencode-server.ts loads, so every module that imports it loads below.
 const load = async () => ({
-  ...await import("../plugins/opencode/src/lib/task-runner.ts"),
   ...await import("../plugins/opencode/src/lib/tracked-jobs.ts"),
   ...await import("../plugins/opencode/src/lib/job-control.ts"),
   ...await import("../plugins/opencode/src/lib/state.ts"),
@@ -41,6 +40,7 @@ const load = async () => ({
   ...await import("../plugins/opencode/src/lib/auto-heal.ts"),
   ...await import("../plugins/opencode/src/lib/job-hooks.ts"),
   ...await import("../plugins/opencode/src/core/approval.ts"),
+  ...await import("./promise-api/jobs.ts"),
   StateStoreWithLock: (await import("../plugins/opencode/src/core/services/StateStore.ts")).StateStoreWithLock,
 });
 let lib: Awaited<ReturnType<typeof load>>;

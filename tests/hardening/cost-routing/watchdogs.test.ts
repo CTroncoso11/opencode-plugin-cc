@@ -8,7 +8,7 @@ import { appendAudit } from "../../../plugins/opencode/src/lib/audit.ts";
 import { GLOBAL_SCOPE, setConfigValue } from "../../../plugins/opencode/src/lib/config.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import type { JsonRecord } from "../../../plugins/opencode/src/lib/json.ts";
-import { runTask } from "../../../plugins/opencode/src/lib/task-runner.ts";
+import { runTask } from "../../promise-api/jobs.ts";
 import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
 import { createGitRepo } from "../../helpers.mjs";
 import { field } from "../../support.ts";

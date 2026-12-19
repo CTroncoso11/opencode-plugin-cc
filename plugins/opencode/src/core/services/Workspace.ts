@@ -45,3 +45,8 @@ export const WorkspaceLive = Layer.effect(Workspace, Effect.gen(function* () {
 
 /** Workspace resolution on git. */
 export const WorkspaceOnGit = WorkspaceLive.pipe(Layer.provide(GitLive));
+
+/** The programs above on git, for the promise functions of src/lib/workspace.ts. */
+export const resolveWorkspaceOnGit = (cwd?: string) => resolveWorkspace(cwd).pipe(Effect.provide(GitLive));
+
+export const resolveJobWorkspaceOnGit = (cwd?: string) => resolveJobWorkspace(cwd).pipe(Effect.provide(GitLive));

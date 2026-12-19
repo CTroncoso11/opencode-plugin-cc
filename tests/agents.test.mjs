@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { serveV2 } from "./v2-fixture.mjs";
-import { resolveExecutable, runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { resolveExecutable } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 
 const PLUGIN = path.resolve("plugins/opencode");
 const AGENTS = ["opencode-worker", "opencode-investigator"];

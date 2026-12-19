@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
-import { discoverServer, ensureServer, isServerRunning, serverVersion } from "../../../plugins/opencode/src/lib/opencode-server.ts";
-import { refreshBackgroundJobs, type SessionJob } from "../../../plugins/opencode/src/lib/progress.ts";
+import { discoverServer, ensureServer, isServerRunning, serverVersion, refreshBackgroundJobs } from "../../promise-api/opencode.ts";
+import { type SessionJob } from "../../../plugins/opencode/src/lib/progress.ts";
 import { serveV2 } from "../../v2-fixture.mjs";
 import { tmp, withEnv } from "./helpers.ts";
 

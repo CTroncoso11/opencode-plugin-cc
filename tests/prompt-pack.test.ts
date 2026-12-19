@@ -12,7 +12,6 @@ let serveV2: typeof ServeV2;
 let cli: typeof Cli;
 
 const load = async () => ({
-  ...await import("../plugins/opencode/src/lib/task-runner.ts"),
   ...await import("../plugins/opencode/src/lib/model-routing.ts"),
   ...await import("../plugins/opencode/src/lib/tracked-jobs.ts"),
   ...await import("../plugins/opencode/src/lib/job-control.ts"),
@@ -22,6 +21,7 @@ const load = async () => ({
   ...await import("../plugins/opencode/src/lib/task-options.ts"),
   ...await import("../plugins/opencode/src/lib/queue.ts"),
   ...await import("../plugins/opencode/src/lib/job-hooks/prompt.ts"),
+  ...await import("./promise-api/jobs.ts"),
 });
 let lib: Awaited<ReturnType<typeof load>>;
 

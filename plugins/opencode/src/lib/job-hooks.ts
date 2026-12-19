@@ -94,26 +94,3 @@ export function createJobContext({
   };
   return ctx;
 }
-
-/**
- * Run every hook registered for `event`, then stop if one of them aborted. A
- * promise facade of the program in src/core/job-hooks.ts, loaded on first use.
- */
-export function runJobHooks(event: "onBeforePrompt", ctx: JobContext): Promise<void>;
-export function runJobHooks(event: "onProgress", ctx: JobContext, snapshot: ProgressSnapshot): Promise<void>;
-export function runJobHooks(event: "onAfterRun", ctx: JobContext, result: RunResult): Promise<void>;
-export function runJobHooks(event: JobHookEvent, ctx: JobContext, payload?: ProgressSnapshot | RunResult): Promise<void> {
-  return Promise.all([import("../core/job-hooks.ts"), import("../core/promise.ts")])
-    .then(([{ runHooks }, { toPromise }]) => toPromise(runHooks(event, ctx, payload)));
-}
-
-/**
- * Run every onAfterRun hook, also after one of them throws: a thrown error
- * fails the run like `result.ok = false`, and the later hooks see it. The
- * first error is kept in `result.error`. A promise facade of runAfterRun in
- * src/core/job-hooks.ts.
- */
-export function runAfterRunHooks(ctx: JobContext, result: RunResult): Promise<void> {
-  return Promise.all([import("../core/job-hooks.ts"), import("../core/promise.ts")])
-    .then(([{ runAfterRun }, { toPromise }]) => toPromise(runAfterRun(ctx, result)));
-}

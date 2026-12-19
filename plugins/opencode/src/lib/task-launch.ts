@@ -1,29 +1,10 @@
-// Start a recorded task job: in the foreground with its report, or in a
-// detached worker, optionally waiting for it. Shared by the subcommands that
-// start task jobs. The programs (src/core/task-launch.ts) load on first use;
-// what stays here is the blocking-wait window.
+// The blocking-wait window shared by the subcommands that start task jobs.
+// Starting the job, in the foreground or in a detached worker, is in src/core/task-launch.ts.
 
 import { BLOCKING_WAIT_SECONDS, parseMaxWait, RUN_MAX_WAIT_LIMIT } from "./job-wait.ts";
 import { commandName } from "./cli.ts";
-import { usageError, type ExitCode } from "./errors.ts";
+import { usageError } from "./errors.ts";
 import { progressEnabled } from "./progress-text.ts";
-
-const core = () => import("../core/task-launch.ts");
-
-/**
- * Run `<subcommand> --job-id <jobId> --cwd <workspace>` in a detached process
- * that logs to the job's log. It is not a child of this process, so it keeps
- * running when a blocking call is killed. The job is queued before the process
- * starts and gets its pid right after, so cancel can stop it. Resolves to the pid.
- */
-export const spawnJobProcess = async (workspace: string, jobId: string, subcommand: string): Promise<number> =>
-  (await core()).spawnJobProcessPromise(workspace, jobId, subcommand);
-
-/**
- * Start the background worker of a task job. The worker reads the prompt from
- * the job record, so the prompt never passes through a command line.
- */
-export const startTaskWorker = (workspace: string, jobId: string): Promise<number> => spawnJobProcess(workspace, jobId, "task-worker");
 
 /** The window of a blocking wait, in epoch milliseconds. */
 export interface WaitWindow {
@@ -56,7 +37,3 @@ export interface LaunchOptions {
   /** Start a worker and wait for it until the deadline. */
   readonly wait?: WaitWindow | null;
 }
-
-/** Start a task job recorded by createJobRecord with its request; resolves to the exit code. */
-export const launchTask = async (workspace: string, job: { readonly id: string; readonly request?: unknown }, options: LaunchOptions = {}): Promise<ExitCode> =>
-  (await core()).launchTaskPromise(workspace, job, options);

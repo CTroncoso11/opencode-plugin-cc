@@ -153,10 +153,3 @@ export function supersedePlans(workspace: string, sessionId: string, byJobId: st
 }
 
 export type SessionAccess = Pick<CompanionClient, "getSession" | "setSessionPermissions">;
-
-/**
- * Remove the read-only denies the plan run left on the session, so the build
- * run of an approval may edit. Other rules stay. The program is in src/core/plan-first.ts.
- */
-export const liftPlanRestrictions = async (client: SessionAccess, sessionId: string): Promise<void> =>
-  (await import("../core/plan-first.ts")).liftPlanRestrictionsPromise(client, sessionId);

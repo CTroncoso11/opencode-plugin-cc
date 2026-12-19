@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { makeRepo, read, useTempData, write } from "./repo-fixture.ts";
 import { findJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import { dataRoot, jobLimit, loadPluginConfig, loadState, listWorkspaceStates, pruneJobs, saveState, stateFilePath, updatePluginConfig, upsertJob, workspaceStatesWith } from "../../../plugins/opencode/src/lib/state.ts";
-import { applyJobWorktree, createJobWorktree } from "../../../plugins/opencode/src/lib/worktree.ts";
+import { applyJobWorktree, createJobWorktree } from "../../promise-api/worktrees.ts";
 
 const STATE_MODULE = new URL("../../../plugins/opencode/src/lib/state.ts", import.meta.url).href;
 

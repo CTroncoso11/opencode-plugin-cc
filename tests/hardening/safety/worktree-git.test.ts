@@ -5,11 +5,9 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { makeRepo, read, write } from "./repo-fixture.ts";
 import { createNonRepoDir } from "../../helpers.mjs";
-import { runCommand } from "../../../plugins/opencode/src/lib/process.ts";
-import {
-  applyJobWorktree, applyPatch, createJobWorktree, deleteRefs, diffJobWorktree, discardJobWorktree, ignoredFiles, jobWorktreePath,
-  parseApplyConflicts, pinnedRefs, pinSnapshots, snapshotPatch, snapshotRefRoot, unpinSnapshots, worktreeExists,
-} from "../../../plugins/opencode/src/lib/worktree.ts";
+import { runCommand } from "../../promise-api/process.ts";
+import { jobWorktreePath, parseApplyConflicts, snapshotRefRoot } from "../../../plugins/opencode/src/lib/worktree-files.ts";
+import { applyJobWorktree, applyPatch, createJobWorktree, deleteRefs, diffJobWorktree, discardJobWorktree, ignoredFiles, pinnedRefs, pinSnapshots, snapshotPatch, unpinSnapshots, worktreeExists } from "../../promise-api/worktrees.ts";
 
 describe("parseApplyConflicts", () => {
   it("reads every kind of git apply error and ignores noise", () => {

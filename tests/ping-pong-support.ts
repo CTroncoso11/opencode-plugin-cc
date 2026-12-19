@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { runCommand } from "../plugins/opencode/src/lib/process.ts";
+import { runCommand } from "./promise-api/process.ts";
 
 const PLUGIN_ROOT = path.resolve("plugins/opencode").replaceAll("\\", "/");
 const SKILL = fs.readFileSync(path.join(PLUGIN_ROOT, "skills/opencode-ping-pong/SKILL.md"), "utf8");
