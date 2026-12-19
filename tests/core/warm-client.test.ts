@@ -223,3 +223,10 @@ test("the daemon start backs off after an attempt and the start does not block t
   await waitFor("the second start to run", () => starts === 2);
   fs.rmSync(path.dirname(marker), { recursive: true, force: true });
 });
+
+test("a socket that closed before the exchange is a lost connection at once", async () => {
+  const client = new net.Socket();
+  client.destroy();
+  const reply = await Effect.runPromise(exchange(client, {}, 60_000).pipe(Effect.timeout(Duration.seconds(2))));
+  assert.deepEqual(reply, { kind: "fallback", reason: "connection lost" });
+});

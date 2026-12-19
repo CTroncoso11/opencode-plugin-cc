@@ -81,6 +81,8 @@ export const openWarm = (socket: string, timeoutMs = CONNECT_TIMEOUT_MS): Effect
 /** Send one JSON line and read the one-line reply; the socket is destroyed afterwards. */
 export const exchange = (client: net.Socket, message: unknown, timeoutMs = REPLY_TIMEOUT_MS): Effect.Effect<WarmReply> =>
   Effect.callback<WarmReply>((resume) => {
+    // A socket that closed before this call sends no more events.
+    if (client.destroyed) return resume(Effect.succeed(fallback("connection lost")));
     let data = "";
     const onData = (chunk: string) => {
       data += chunk;
