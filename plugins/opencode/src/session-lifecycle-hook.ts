@@ -7,12 +7,14 @@
 
 import process from "node:process";
 import { Effect } from "effect";
-import { attempt, attemptPromise } from "./core/errors.ts";
+import { attempt } from "./core/errors.ts";
 import { runHook } from "./core/hook-main.ts";
-import { healJobs, isActiveJob, readJob, workspaceJobs, type StoredJob } from "./lib/job-control.ts";
+import { GitLive } from "./core/services/Git.ts";
+import { JobHealer, JobHealerLive } from "./core/services/JobHealer.ts";
+import { resolveWorkspace } from "./core/services/Workspace.ts";
+import { isActiveJob, readJob, workspaceJobs, type StoredJob } from "./lib/job-control.ts";
 import { isProcessAlive } from "./lib/process.ts";
 import { upsertJobWhen } from "./lib/state.ts";
-import { resolveWorkspace } from "./lib/workspace.ts";
 
 const event = process.argv[2];
 
@@ -31,10 +33,10 @@ const failOrphans = (workspace: string) =>
 
 const program = Effect.gen(function* () {
   if (event !== "SessionEnd") return;
-  const workspace = yield* attemptPromise(() => resolveWorkspace());
+  const workspace = yield* resolveWorkspace().pipe(Effect.provide(GitLive));
   const stuck = workspaceJobs(workspace).filter(orphaned);
   if (stuck.length === 0) return;
-  yield* attemptPromise(() => healJobs(workspace, stuck)).pipe(Effect.ignore);
+  yield* Effect.flatMap(JobHealer, (healer) => healer.heal(workspace, stuck.map((job) => job.id))).pipe(Effect.provide(JobHealerLive), Effect.ignore);
   yield* failOrphans(workspace);
 });
 

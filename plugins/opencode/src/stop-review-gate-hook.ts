@@ -11,12 +11,13 @@ import { Console, Effect } from "effect";
 import { WAITING_STATUS } from "./lib/inbox.ts";
 import type { GateSkipDecision } from "./core/domain/review.ts";
 import { readHookInput } from "./lib/hook-input.ts";
-import { attempt, attemptPromise, defectsAsFailures } from "./core/errors.ts";
+import { attempt, defectsAsFailures } from "./core/errors.ts";
 import { runHook } from "./core/hook-main.ts";
 import { isActiveJob, readJob } from "./lib/job-control.ts";
 import { isRecord } from "./lib/json.ts";
 import { loadState, type StateData } from "./lib/state.ts";
-import { resolveWorkspace } from "./lib/workspace.ts";
+import { GitLive } from "./core/services/Git.ts";
+import { resolveWorkspace } from "./core/services/Workspace.ts";
 
 const HOOK_STARTED_AT = Date.now();
 
@@ -38,7 +39,7 @@ const logNote = (message: string | null) => (message ? Console.error(message) : 
 
 const program = Effect.gen(function* () {
   const input = yield* attempt(readHookInput);
-  const workspace = yield* attemptPromise(() => resolveWorkspace(input.cwd || process.env["CLAUDE_PROJECT_DIR"]));
+  const workspace = yield* resolveWorkspace(input.cwd || process.env["CLAUDE_PROJECT_DIR"]).pipe(Effect.provide(GitLive));
   const state = yield* attempt(() => loadState(workspace));
   const note = runningTaskNote(state, input.session_id);
 
@@ -46,6 +47,7 @@ const program = Effect.gen(function* () {
 
   const gate = yield* Effect.promise(() => import("./core/gate-state.ts"));
   const decision = yield* gate.gateSkipDecision(workspace, state).pipe(
+    Effect.provide(gate.layer),
     defectsAsFailures,
     Effect.catch((): Effect.Effect<GateSkipDecision> => Effect.succeed({ skip: false, fingerprint: null })),
   );

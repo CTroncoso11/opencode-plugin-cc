@@ -8,7 +8,7 @@
 
 import process from "node:process";
 import { Console, Effect, Layer, Option } from "effect";
-import { attempt, attemptPromise } from "./core/errors.ts";
+import { attempt } from "./core/errors.ts";
 import { runHook } from "./core/hook-main.ts";
 import { readHookInput, type HookInput } from "./lib/hook-input.ts";
 import type { JsonRecord } from "./lib/json.ts";
@@ -43,7 +43,8 @@ const program = Effect.gen(function* () {
   const input = yield* attempt(readHookInput);
   if (event === "PostToolUse" && (input.agent_id || !isCompanionCall(input))) return;
 
-  const { resolveWorkspace } = yield* Effect.promise(() => import("./lib/workspace.ts"));
+  const { resolveWorkspace } = yield* Effect.promise(() => import("./core/services/Workspace.ts"));
+  const { GitLive } = yield* Effect.promise(() => import("./core/services/Git.ts"));
   const { crossReviewMessage } = yield* Effect.promise(() => import("./lib/cross-review.ts"));
   const { claimCrossReviews } = yield* Effect.promise(() => import("./core/cross-review.ts"));
   const folders = [
@@ -53,7 +54,7 @@ const program = Effect.gen(function* () {
   const workspaces = new Set<string>();
   for (const folder of folders) {
     // A folder that no longer exists has nothing to review.
-    const workspace = yield* Effect.option(attemptPromise(() => resolveWorkspace(folder)));
+    const workspace = yield* Effect.option(resolveWorkspace(folder).pipe(Effect.provide(GitLive)));
     if (Option.isSome(workspace)) workspaces.add(workspace.value);
   }
   const claimed = yield* Effect.forEach([...workspaces], (workspace) => claimCrossReviews(workspace, { sessionId: input.session_id }));

@@ -6,9 +6,10 @@ import { Effect } from "effect";
 import { claimCrossReviews } from "../../plugins/opencode/src/core/cross-review.ts";
 import { resetGateBaseline, recordGateStop, layer as gateLayer } from "../../plugins/opencode/src/core/gate-state.ts";
 import { runHook } from "../../plugins/opencode/src/core/hook-main.ts";
-import { CommandFailedError } from "../../plugins/opencode/src/core/errors.ts";
+import { CommandFailedError, OpenCodeError } from "../../plugins/opencode/src/core/errors.ts";
 import { readCache, writeCache } from "../../plugins/opencode/src/core/review-cache.ts";
 import { assertReviewBase, resolveReviewTarget } from "../../plugins/opencode/src/core/review-target.ts";
+import { ProcessLive } from "../../plugins/opencode/src/core/services/Process.ts";
 import { StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
 import { GLOBAL_SCOPE, setConfigValue } from "../../plugins/opencode/src/lib/config.ts";
 import { cacheDir } from "../../plugins/opencode/src/lib/review.ts";
@@ -74,8 +75,8 @@ describe("the review target programs", () => {
   it("fall back to the working tree when the server has no base and the repository has none", async (t) => {
     withDataDir(t);
     const repo = await gitRepo(t, "main");
-    const client = { vcsStatus: () => Promise.resolve([]), vcsBase: () => Promise.reject(new Error("no vcs")) };
-    const target = await Effect.runPromise(resolveReviewTarget(client, repo));
+    const source = { vcsStatus: Effect.succeed([]), vcsBase: Effect.fail(new OpenCodeError({ message: "no vcs" })) };
+    const target = await Effect.runPromise(resolveReviewTarget(source, repo).pipe(Effect.provide(ProcessLive)));
     assert.equal(target.kind, "working-tree");
     assert.match(target.note ?? "", /Fell back to working tree/);
   });
@@ -83,7 +84,7 @@ describe("the review target programs", () => {
   it("reject an unknown base with a usage failure", async (t) => {
     withDataDir(t);
     const repo = await gitRepo(t);
-    const failure = await Effect.runPromise(Effect.flip(assertReviewBase(repo, "no-such-ref")));
+    const failure = await Effect.runPromise(Effect.flip(assertReviewBase(repo, "no-such-ref").pipe(Effect.provide(ProcessLive))));
     assert.equal(failure._tag, "UsageError");
   });
 });

@@ -4,11 +4,11 @@ import { Effect } from "effect";
 import { classifyTask, EMPTY_STATS, isOutageFailure } from "../domain/routing.ts";
 import { getConfig } from "../../lib/config.ts";
 import { stringField } from "../../lib/json.ts";
-import { validateModel } from "../../lib/opencode-server.ts";
 import { routeTask } from "../../lib/task-routing.ts";
 import { messageOf } from "../../lib/errors.ts";
 import type { JobContext, RunResult } from "../domain/hooks.ts";
-import { attemptPromise } from "../errors.ts";
+import { validateModel } from "../opencode/models.ts";
+import { request } from "../opencode/request.ts";
 import { RoutingStats, RoutingStatsWithLock } from "../services/RoutingStats.ts";
 
 const flagsOf = (ctx: JobContext): Readonly<Record<string, unknown>> => ctx.options.flags ?? {};
@@ -33,7 +33,7 @@ export const routeRun = (ctx: JobContext) =>
       stats,
     });
     if (!routed || !model || model === ctx.options.model) return;
-    const usable = yield* attemptPromise(() => validateModel(ctx.client, model)).pipe(
+    const usable = yield* validateModel((types) => request(() => ctx.client.listModels({ types })), model).pipe(
       Effect.as(true),
       Effect.catch((failure) => Effect.sync(() => {
         ctx.log(`[routing] ${tier} model ${model} is not usable, keeping ${ctx.options.model ?? "the agent default"}: ${failure.message}`);

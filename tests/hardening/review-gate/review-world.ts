@@ -8,6 +8,7 @@ import { useDataDir, verdictText } from "../../support.ts";
 import { serveV2, type V2Options } from "../../v2-fixture.mjs";
 import { makeWorld, run, type World } from "../../core/fakes.ts";
 import { review } from "../../../plugins/opencode/src/core/commands/review.ts";
+import { ProcessLive } from "../../../plugins/opencode/src/core/services/Process.ts";
 import { StateStoreWithLock } from "../../../plugins/opencode/src/core/services/StateStore.ts";
 import type { SessionMessage } from "../../../plugins/opencode/src/lib/opencode-server.ts";
 
@@ -52,7 +53,7 @@ export async function reviewSetup(t: TestContext, world: World = {}) {
 
 /** Run `review` on the TestClock; the result is the exit of the program. */
 export const runReview = (argv: ReadonlyArray<string>, layer: Parameters<typeof run>[1]) =>
-  run(Effect.exit(review(argv).pipe(Effect.provide(StateStoreWithLock))), layer);
+  run(Effect.exit(review(argv).pipe(Effect.provide(StateStoreWithLock), Effect.provide(ProcessLive))), layer);
 
 /** The tag of the failure of an exit, or null. */
 export function failureTag<A, E extends { readonly _tag: string }>(exit: Exit.Exit<A, E>): string | null {

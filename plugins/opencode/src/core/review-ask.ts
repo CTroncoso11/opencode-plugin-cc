@@ -5,13 +5,14 @@
 import { Effect } from "effect";
 import { escalationChain, nextEscalation, type CurrentModel, type EscalationStep } from "../lib/model-routing.ts";
 import { getConfig } from "../lib/config.ts";
-import { extractResponseText, validateModel, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
+import { extractResponseText, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import type { JobLog } from "../lib/tracked-jobs.ts";
 import { passedLimit, withBudgetWatch, type BudgetWatchInput } from "./budget-watch.ts";
 import { isOutageFailure } from "./domain/routing.ts";
 import { parseVerdict, VERDICT_FOLLOW_UP, withVerdictRequest, type Verdict } from "./domain/verdict.ts";
 import { attempt, defectsAsFailures, legacyErrorOfFailure, type CompanionFailure } from "./errors.ts";
-import { legacyPromise } from "./legacy.ts";
+import { apiOf } from "./opencode/client.ts";
+import { validateModel } from "./opencode/models.ts";
 import { OpenCode } from "./services/OpenCode.ts";
 import type { StateStore } from "./services/StateStore.ts";
 
@@ -68,7 +69,7 @@ const nextFallback = ({ client, fallbacks, log }: ReviewAsk, current: CurrentMod
       const step = nextEscalation(fallbacks, current, tried);
       if (!step) return null;
       tried.push(step.model);
-      const usable = yield* legacyPromise(() => validateModel(client, step.model)).pipe(
+      const usable = yield* validateModel((types) => apiOf(client).listModels({ types }), step.model).pipe(
         Effect.as(true),
         Effect.catch((failure) => attempt(() => log.log(`[routing] Fallback ${step.model} is not usable: ${failure.message}`)).pipe(Effect.as(false))),
       );

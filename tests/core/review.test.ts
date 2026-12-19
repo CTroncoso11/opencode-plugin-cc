@@ -13,6 +13,7 @@ import { OpenCodeError } from "../../plugins/opencode/src/core/errors.ts";
 import { GLOBAL_SCOPE, setConfigValue } from "../../plugins/opencode/src/lib/config.ts";
 import { EXIT } from "../../plugins/opencode/src/lib/errors.ts";
 import { emptyUsage } from "../../plugins/opencode/src/lib/usage.ts";
+import { ProcessLive } from "../../plugins/opencode/src/core/services/Process.ts";
 import { StateStoreWithLock } from "../../plugins/opencode/src/core/services/StateStore.ts";
 
 const SERVER_ENV = ["OPENCODE_SERVER_URL", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SERVER_USERNAME", "OPENCODE_SETTLE_TIMEOUT_MS"] as const;
@@ -49,7 +50,7 @@ async function finalAnswer(t: TestContext) {
   return answer;
 }
 
-const runReview = (argv: ReadonlyArray<string>) => review(argv).pipe(Effect.provide(StateStoreWithLock));
+const runReview = (argv: ReadonlyArray<string>) => review(argv).pipe(Effect.provide(StateStoreWithLock), Effect.provide(ProcessLive));
 
 test("review reports a clean tree without creating an OpenCode session", async (t) => {
   const { repo, layer, recorder } = await setup(t);

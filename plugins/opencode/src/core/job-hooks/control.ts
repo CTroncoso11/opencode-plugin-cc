@@ -3,20 +3,21 @@
 // stalled job, and the time breakdown of a run (the registration is in
 // src/lib/job-hooks/control.ts; the pure core is in core/domain/control.ts).
 
-import { Clock, Effect, Option } from "effect";
+import { Clock, Effect, Layer, Option } from "effect";
 import { getConfig } from "../../lib/config.ts";
 import { WAITING_STATUS } from "../../lib/inbox.ts";
 import { findJob } from "../../lib/job-control.ts";
 import type { PermissionRule } from "../../lib/opencode-server.ts";
 import type { StepEvent } from "../../lib/step-hooks.ts";
-import { pinSnapshots } from "../../lib/worktree.ts";
 import {
   controlOf, handoffHint, idleStall, initialControlState, observeStep, resetStall, timeBreakdown,
   type ControlLimits, type ControlRecord, type ControlState, type PauseReason, type Stall, type TimelineStep,
 } from "../domain/control.ts";
 import type { JobContext } from "../domain/hooks.ts";
-import { attemptPromise, messageOf } from "../errors.ts";
+import { messageOf } from "../errors.ts";
 import { Git, GitLive } from "../services/Git.ts";
+import { ProcessLive } from "../services/Process.ts";
+import { pinSnapshots } from "../snapshot-refs.ts";
 import { sessionOf, setPermissions } from "./client.ts";
 
 /** Asks before every tool call: the next call waits in the job's inbox. */
@@ -130,8 +131,8 @@ const recordStep = (ctx: JobContext, run: Run, ended: TimelineStep) =>
       )
       : null;
     if (snapshot) {
-      yield* attemptPromise(() => pinSnapshots(ctx.workspace, ctx.job.id, { [`step-${ended.step}`]: snapshot })).pipe(
-        Effect.catch((failure) => Effect.sync(() => ctx.log(`[history] Snapshot of step ${ended.step} is not pinned and may be pruned: ${failure.message}`))),
+      yield* pinSnapshots(ctx.workspace, ctx.job.id, { [`step-${ended.step}`]: snapshot }).pipe(
+        Effect.catchDefect((defect) => Effect.sync(() => ctx.log(`[history] Snapshot of step ${ended.step} is not pinned and may be pruned: ${messageOf(defect)}`))),
       );
     }
     run.timeline.push({ ...ended, snapshot });
@@ -184,7 +185,7 @@ export const followStep = (event: StepEvent, ctx: JobContext) =>
     if (seen.files) recordFiles(ctx, run, seen.files);
     if (seen.stall) yield* onStall(ctx, run, seen.stall, event.at).pipe(logged(ctx, "stall"));
     if (seen.checkpoint !== null) yield* onCheckpoint(ctx, run, seen.checkpoint, event.at).pipe(logged(ctx, "checkpoint"));
-  }).pipe(Effect.provide(GitLive));
+  }).pipe(Effect.provide(Layer.mergeAll(GitLive, ProcessLive)));
 
 /** On each progress poll: count the time the job waits for an answer, and look for an idle stall. */
 export const watchIdle = (ctx: JobContext) =>

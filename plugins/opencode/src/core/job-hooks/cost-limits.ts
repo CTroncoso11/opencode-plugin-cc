@@ -6,12 +6,13 @@ import { Clock, Effect } from "effect";
 import { getConfig } from "../../lib/config.ts";
 import { findJob } from "../../lib/job-control.ts";
 import {
-  changeSizeOf, dailyBudget, limitBreaches, resolveLimits, runUsageOf, timeoutReason, watchIntervalMs, type ChangeSize,
+  changeSizeOf, dailyBudget, limitBreaches, resolveLimits, runUsageOf, timeoutReason, watchIntervalMs,
 } from "../../lib/limits.ts";
-import { jobChanges } from "../../lib/session-diff.ts";
 import type { JobContext, RunResult } from "../domain/hooks.ts";
 import type { Limits } from "../domain/limits.ts";
-import { attemptPromise } from "../errors.ts";
+import { jobChanges } from "../job-changes.ts";
+import { messageOf } from "../errors.ts";
+import { GitLive } from "../services/Git.ts";
 
 const TIMEOUT_GRACE_MS = 60_000;
 
@@ -29,12 +30,9 @@ const runs = new WeakMap<JobContext, Watch>();
 const watchesSize = (watch: Watch): boolean => Boolean(watch.limits.maxFiles || watch.limits.maxLines);
 
 const changesOf = (ctx: JobContext, watch: Watch) =>
-  attemptPromise(async (): Promise<ChangeSize | null> => {
-    const changes: unknown = await jobChanges({
-      directory: ctx.directory, before: ctx.job.worktreeBefore ?? null, client: ctx.client, sessionId: ctx.sessionId, sinceMs: watch.sinceMs,
-    });
-    return changeSizeOf(changes);
-  });
+  jobChanges({
+    directory: ctx.directory, before: ctx.job.worktreeBefore ?? null, client: ctx.client, sessionId: ctx.sessionId, sinceMs: watch.sinceMs,
+  }).pipe(Effect.provide(GitLive), Effect.map(changeSizeOf));
 
 /** Resolve the run's limits from the flags and the settings, record them, and extend the prompt timeout. */
 export const startWatch = (ctx: JobContext) =>
@@ -67,8 +65,8 @@ export const checkLimits = (ctx: JobContext) =>
     if (!watchesSize(watch) || now - watch.checkedAt < watchIntervalMs()) return;
     watch.checkedAt = now;
     const size = yield* changesOf(ctx, watch).pipe(
-      Effect.catch((failure) => Effect.sync(() => {
-        ctx.log(`[watchdog] check skipped: ${failure.message}`);
+      Effect.catchDefect((defect) => Effect.sync(() => {
+        ctx.log(`[watchdog] check skipped: ${messageOf(defect)}`);
         return undefined;
       })),
     );

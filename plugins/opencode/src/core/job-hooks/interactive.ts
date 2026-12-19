@@ -3,12 +3,13 @@
 
 import { Effect } from "effect";
 import { saveInbox } from "../../lib/inbox-state.ts";
-import { readPendingInput, WAITING_STATUS } from "../../lib/inbox.ts";
+import { WAITING_STATUS } from "../../lib/inbox.ts";
 import { findJob } from "../../lib/job-control.ts";
-import { announceWaiting } from "../../lib/tracked-jobs.ts";
 import type { JobContext } from "../domain/hooks.ts";
-import { attemptPromise, commandFailed } from "../errors.ts";
-import { settledPromise } from "../promise.ts";
+import { readPendingInput } from "../opencode/inbox.ts";
+import { request } from "../opencode/request.ts";
+import { StateStoreWithLock } from "../services/StateStore.ts";
+import { announceWaiting } from "../tracked-jobs.ts";
 
 const isWaiting = (ctx: JobContext): boolean => findJob(ctx.workspace, ctx.job.id)?.status === WAITING_STATUS;
 
@@ -16,14 +17,17 @@ const isWaiting = (ctx: JobContext): boolean => findJob(ctx.workspace, ctx.job.i
 export const relayPendingInput = (ctx: JobContext) =>
   Effect.gen(function* () {
     if (!ctx.promptOptions.relayInput) return;
-    const items = yield* settledPromise((signal) => readPendingInput(ctx.client, ctx.sessionId, signal), commandFailed).pipe(
+    const items = yield* readPendingInput({
+      listForms: (sessionId) => request((signal) => ctx.client.listForms(sessionId, signal)),
+      listPermissions: (sessionId) => request((signal) => ctx.client.listPermissions(sessionId, signal)),
+    }, ctx.sessionId).pipe(
       Effect.orElseSucceed(() => null),
     );
     if (!items) return;
     const waitedBefore = isWaiting(ctx);
     saveInbox(ctx.workspace, ctx.job.id, items);
     if (!waitedBefore && isWaiting(ctx)) {
-      yield* Effect.forkDetach(attemptPromise(() => announceWaiting(ctx.workspace, ctx.job.id)).pipe(Effect.ignore));
+      yield* Effect.forkDetach(announceWaiting(ctx.workspace, ctx.job.id).pipe(Effect.provide(StateStoreWithLock), Effect.ignore));
     }
   });
 

@@ -5,7 +5,7 @@ import { Effect, Option } from "effect";
 import {
   diffEntries, formatDiffStat, toolChanges, turnRange, type JobChanges, type MessageClient, type SessionDiffClient,
 } from "../lib/session-changes.ts";
-import { sessionMessages } from "../lib/usage.ts";
+import { promiseMessages, sessionMessages } from "./opencode/usage.ts";
 import { Git } from "./services/Git.ts";
 import { request } from "./services/OpenCode.ts";
 
@@ -29,7 +29,7 @@ export const sessionDiffChanges = (
   { directory, sinceMs = 0, messages }: SessionDiffOptions = {},
 ): Effect.Effect<JobChanges | null> =>
   Effect.gen(function* () {
-    const window = messages ?? Option.getOrNull(yield* request(() => sessionMessages(client, sessionId, sinceMs)).pipe(Effect.option));
+    const window = messages ?? Option.getOrNull(yield* sessionMessages(promiseMessages(client), sessionId, sinceMs).pipe(Effect.option));
     if (!window) return null;
     const range = turnRange(window);
     if (range && "getSessionDiff" in client) {

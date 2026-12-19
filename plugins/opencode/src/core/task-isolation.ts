@@ -13,13 +13,13 @@ import { readJob, workspaceJobs } from "../lib/job-control.ts";
 import { stringField } from "../lib/json.ts";
 import { generateJobId, stateRoot, type JobData } from "../lib/state.ts";
 import type { MessageClient } from "../lib/session-diff.ts";
-import { sessionMessages } from "../lib/usage.ts";
 import { snapshotRefRoot } from "../lib/worktree-files.ts";
 import type { IsolationInfo, WorktreeInfo } from "./domain/worktree.ts";
 import { attempt, CommandFailedError, UsageError } from "./errors.ts";
 import { Git } from "./services/Git.ts";
 import { JobHealer, JobHealerLive } from "./services/JobHealer.ts";
-import { OpenCode, request } from "./services/OpenCode.ts";
+import { promiseMessages, sessionMessages } from "./opencode/usage.ts";
+import { OpenCode } from "./services/OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { createJobWorktree, Worktree, WorktreeEnv, WorktreeLive, type WorktreeServices } from "./services/Worktree.ts";
 import { deleteRefs, pinnedRefs } from "./snapshot-refs.ts";
@@ -149,7 +149,7 @@ export const sweepSnapshots = (workspace: string) =>
  * Null when the server reports no step snapshots.
  */
 export const sessionChangedFiles = (client: MessageClient, sessionId: string, sinceMs: number) =>
-  request(() => sessionMessages(client, sessionId, sinceMs)).pipe(Effect.map(stepSnapshotFiles));
+  sessionMessages(promiseMessages(client), sessionId, sinceMs).pipe(Effect.map(stepSnapshotFiles));
 
 export interface JobEndOptions {
   readonly client?: MessageClient | null;

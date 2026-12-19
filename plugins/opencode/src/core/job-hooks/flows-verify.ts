@@ -7,16 +7,18 @@ import { findJob, matchJobReference, workspaceJobs } from "../../lib/job-control
 import { listJobHooks } from "../../lib/job-hooks.ts";
 import { extractResponseText } from "../../lib/opencode-server.ts";
 import {
-  approvalPrompt, liftPlanRestrictions, markPlanApproved, pendingPlans, planApprovalOf, planPrompt, revisePlanPrompt,
+  approvalPrompt, markPlanApproved, pendingPlans, planApprovalOf, planPrompt, revisePlanPrompt,
 } from "../../lib/plan-first.ts";
-import { recordOutcome } from "../../lib/tracked-jobs.ts";
-import { describeVerifyFailure, runVerifyCommand, verifyDirectory, verifyRetryPrompt } from "../../lib/verify.ts";
+import { describeVerifyFailure, verifyDirectory, verifyRetryPrompt } from "../../lib/verify.ts";
 import type { JobContext, ProgressSnapshot, RunResult } from "../domain/hooks.ts";
 import type { VerifyRun } from "../domain/verify.ts";
-import { attemptPromise } from "../errors.ts";
+import { commandFailed } from "../errors.ts";
 import { runProgress } from "../job-hooks.ts";
-import { toPromise } from "../promise.ts";
-import { verifyLoop } from "../verify.ts";
+import { liftPlanRestrictions } from "../plan-first.ts";
+import { settledPromise, toPromise } from "../promise.ts";
+import { StateStoreWithLock } from "../services/StateStore.ts";
+import { recordOutcome } from "../tracked-jobs.ts";
+import { runVerifyCommand, verifyProgram } from "../verify.ts";
 
 const flagsOf = (ctx: JobContext): Readonly<Record<string, unknown>> => ctx.options.flags ?? {};
 
@@ -40,7 +42,7 @@ export const startPlanOrBuild = (ctx: JobContext) =>
         ? findJob(ctx.workspace, ctx.job.parentJobId)
         : matchJobReference(workspaceJobs(ctx.workspace), String(flags["resume-job"] ?? "")).job;
       ctx.prompt = approvalPrompt(ctx.prompt);
-      yield* attemptPromise(() => liftPlanRestrictions(ctx.client, ctx.sessionId));
+      yield* liftPlanRestrictions(ctx.client, ctx.sessionId);
       if (plan) {
         if (planApprovalOf(plan["planApproval"])?.approvedBy !== ctx.job.id) markPlanApproved(ctx.workspace, plan.id, ctx.job.id);
         if (!ctx.job.parentJobId) ctx.update({ parentJobId: plan.id });
@@ -90,10 +92,10 @@ export const verifyAfterRun = (ctx: JobContext, result: RunResult) =>
     if (!result.ok || !cmd || isPlanPhase(ctx)) return;
     const retries = Number(flags["verify-retries"] ?? 0);
     const cwd = verifyDirectory({ workspace: ctx.workspace, directory: ctx.directory, flags });
-    const outcome = yield* verifyLoop({
+    const outcome = yield* verifyProgram({
       cmd,
       retries,
-      run: (signal) => runVerifyCommand(cmd, { cwd, signal }),
+      run: runVerifyCommand(cmd, { cwd }),
       starting: (attempt) => {
         ctx.update({ phase: "verifying" });
         ctx.log(`[verifying] Running ${cmd} (attempt ${attempt} of ${retries + 1})`);
@@ -102,16 +104,16 @@ export const verifyAfterRun = (ctx: JobContext, result: RunResult) =>
         ctx.update({ verify: { cmd, passed: run.passed, attempts: attempt, output: run.output } });
         ctx.log(`[verifying] ${run.passed ? "Passed" : `Failed: ${describeVerifyFailure(cmd, run)}`}`);
       },
-      fix: (run, attempt, signal) => sendFix(ctx, result, cmd, retries, run, attempt, signal),
+      fix: (run, attempt) => settledPromise((signal) => sendFix(ctx, result, cmd, retries, run, attempt, signal), commandFailed),
       signal: ctx.signal,
     });
     if (outcome.interrupted && outcome.failure) ctx.log(`[verifying] The verify retry failed: ${outcome.failure.message}`);
     if (outcome.retried) {
-      yield* attemptPromise(() => recordOutcome(ctx.workspace, ctx.job.id, {
+      yield* recordOutcome(ctx.workspace, ctx.job.id, {
         client: ctx.client, sessionId: ctx.sessionId, response: outcome.interrupted ? null : result.response ?? null,
         before: findJob(ctx.workspace, ctx.job.id)?.worktreeBefore ?? null,
         request: ctx.options, directory: ctx.directory, sinceMs: ctx.options.resumeSessionId ? runStarts.get(ctx) ?? 0 : 0,
-      })).pipe(Effect.ignore);
+      }).pipe(Effect.provide(StateStoreWithLock), Effect.ignore);
     }
     if (outcome.failure) {
       result.ok = false;

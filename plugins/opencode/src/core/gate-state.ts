@@ -1,15 +1,17 @@
 // The stop review gate's decisions: which model reviews, when a review can be
 // skipped, and what the gate remembers of a stop (`gateLast` in state.json).
 
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { getConfig, resolveProfile } from "../lib/config.ts";
-import { worktreeFingerprint } from "../lib/git-state.ts";
 import type { ListedModel, ModelLister } from "../lib/opencode-server.ts";
-import { validateModel } from "../lib/opencode-server.ts";
 import { gateLastOf, gateLastRecord, type GateStop } from "../lib/review-gate.ts";
 import type { GateFingerprint, GateModel, GateSkipDecision } from "./domain/review.ts";
-import { attempt, attemptPromise, type CompanionFailure } from "./errors.ts";
+import { attempt, type CompanionFailure } from "./errors.ts";
+import { worktreeFingerprint } from "./git.ts";
+import { validateModel } from "./opencode/models.ts";
+import { request } from "./opencode/request.ts";
 import { toPromise } from "./promise.ts";
+import { ProcessLive, type Process } from "./services/Process.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { nowIso } from "./time.ts";
 
@@ -31,7 +33,7 @@ export const resolveGateModel = (client: ModelLister<ListedModel>, workspace: st
       if (!model) break;
       if (tried.has(model)) continue;
       tried.add(model);
-      const problem = yield* attemptPromise(() => validateModel(client, model)).pipe(
+      const problem = yield* validateModel((types) => request(() => client.listModels({ types })), model).pipe(
         Effect.as(null),
         Effect.catch((failure) => Effect.succeed(`The gate model ${model} (${source}) is not available: ${failure.message}`)),
       );
@@ -49,10 +51,10 @@ export const resolveGateModel = (client: ModelLister<ListedModel>, workspace: st
  * becomes the record (`baseline`). A commit made in a turn moves HEAD, so it
  * is reviewed. Outside git the review always runs.
  */
-export const gateSkipDecision = (workspace: string, state: Readonly<Record<string, unknown>>): Effect.Effect<GateSkipDecision, CompanionFailure> =>
+export const gateSkipDecision = (workspace: string, state: Readonly<Record<string, unknown>>): Effect.Effect<GateSkipDecision, CompanionFailure, Process> =>
   Effect.gen(function* () {
     if ((yield* attempt(() => getConfig(workspace))).gate.skipUnchanged === false) return { skip: false, fingerprint: null };
-    const fingerprint = yield* attemptPromise(() => worktreeFingerprint(workspace));
+    const fingerprint = yield* worktreeFingerprint(workspace);
     if (!fingerprint) return { skip: false, fingerprint: null };
     if (state["gateLast"]) {
       const last = gateLastOf(state);
@@ -86,7 +88,7 @@ export const recordGateStop = (workspace: string, fingerprint: GateFingerprint |
  */
 export const resetGateBaseline = (workspace: string) =>
   Effect.gen(function* () {
-    const fingerprint = yield* attemptPromise(() => worktreeFingerprint(workspace)).pipe(Effect.orElseSucceed(() => null));
+    const fingerprint = yield* worktreeFingerprint(workspace);
     const baseline = fingerprint && fingerprint.tree === fingerprint.headTree ? gateLastRecord(fingerprint, { reviewed: false }, yield* nowIso) : null;
     yield* (yield* StateStore).modify(workspace, (state) => {
       const next = { ...state };
@@ -95,8 +97,8 @@ export const resetGateBaseline = (workspace: string) =>
     });
   });
 
-export const layer = StateStoreWithLock;
+export const layer = Layer.mergeAll(StateStoreWithLock, ProcessLive);
 
 export const resolveGateModelPromise = (client: ModelLister<ListedModel>, workspace: string) => toPromise(resolveGateModel(client, workspace));
-export const gateSkipDecisionPromise = (workspace: string, state: Readonly<Record<string, unknown>>) => toPromise(gateSkipDecision(workspace, state));
+export const gateSkipDecisionPromise = (workspace: string, state: Readonly<Record<string, unknown>>) => toPromise(gateSkipDecision(workspace, state).pipe(Effect.provide(ProcessLive)));
 export const resetGateBaselinePromise = (workspace: string) => toPromise(resetGateBaseline(workspace).pipe(Effect.provide(layer)));

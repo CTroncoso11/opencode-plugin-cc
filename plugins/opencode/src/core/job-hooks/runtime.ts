@@ -6,15 +6,18 @@
 import { Clock, Duration, Effect, Fiber } from "effect";
 import { findJob } from "../../lib/job-control.ts";
 import { isRecord, isStringArray, numberOrNull } from "../../lib/json.ts";
-import { collectProgress, fetchBackgroundJobs, mergeBackgroundJobs, messageReader, progressFromUsage, type MeasuredProgress } from "../../lib/progress.ts";
+import { mergeBackgroundJobs, progressFromUsage, type MeasuredProgress } from "../../lib/progress.ts";
 import { autoPrune } from "../../lib/prune.ts";
 import type { JobContext, ProgressSnapshot } from "../domain/hooks.ts";
-import { attemptPromise } from "../errors.ts";
+import { messageOf, type OpenCodeError } from "../errors.ts";
+import { collectProgress, fetchBackgroundJobs, messageReader } from "../opencode/progress.ts";
+import { request } from "../opencode/request.ts";
+import { promiseMessages } from "../opencode/usage.ts";
 
 const PROGRESS_INTERVAL_MS = Number(process.env["OPENCODE_PROGRESS_INTERVAL_MS"]) || 2_000;
 
 interface RuntimeState {
-  readonly readMessages: () => Promise<unknown[]>;
+  readonly readMessages: Effect.Effect<unknown[], OpenCodeError>;
   measuredAt: number;
   message: unknown;
   /** A measurement fiber is waiting or measuring. */
@@ -28,21 +31,26 @@ type Saved = Omit<MeasuredProgress, "progress"> & { readonly progress: MeasuredP
 
 const states = new WeakMap<JobContext, RuntimeState>();
 
-const runtimeState = (ctx: JobContext, since: number): RuntimeState => {
-  let state = states.get(ctx);
-  if (!state) {
-    state = {
-      readMessages: messageReader(ctx.client, ctx.sessionId, since),
+const progressSource = (ctx: JobContext) => ({
+  listJobs: (sessionId: string) => request(() => ctx.client.listJobs(sessionId)),
+  messages: promiseMessages(ctx.client),
+});
+
+const runtimeState = (ctx: JobContext, since: number) =>
+  Effect.gen(function* () {
+    const known = states.get(ctx);
+    if (known) return known;
+    const state: RuntimeState = {
+      readMessages: yield* messageReader(promiseMessages(ctx.client), ctx.sessionId, since),
       measuredAt: 0, message: null, scheduled: false, worker: null, dirty: false, done: false,
     };
     states.set(ctx, state);
-  }
-  return state;
-};
+    return state;
+  });
 
 /** The state of a run whose hooks started it; one that never started is created now. */
 const stateOf = (ctx: JobContext) =>
-  Effect.map(Clock.currentTimeMillis, (now) => runtimeState(ctx, ctx.options.resumeSessionId ? now : 0));
+  Effect.flatMap(Clock.currentTimeMillis, (now) => runtimeState(ctx, ctx.options.resumeSessionId ? now : 0));
 
 export const prepareRuntime = (ctx: JobContext): Effect.Effect<void> => Effect.asVoid(stateOf(ctx));
 
@@ -54,11 +62,9 @@ const measure = (ctx: JobContext, state: RuntimeState) =>
   Effect.gen(function* () {
     state.measuredAt = yield* Clock.currentTimeMillis;
     state.dirty = false;
-    const measured = yield* attemptPromise(() => collectProgress(ctx.client, ctx.sessionId, {
-      readMessages: state.readMessages, message: state.message, directory: ctx.directory,
-    }));
+    const measured = yield* collectProgress(progressSource(ctx), ctx.sessionId, { message: state.message, directory: ctx.directory }, state.readMessages);
     if (!ctx.signal.aborted && !state.done) save(ctx, measured);
-  }).pipe(Effect.catch((failure) => Effect.sync(() => ctx.log(`[progress] not measured: ${failure.message}`))));
+  }).pipe(Effect.catchDefect((defect) => Effect.sync(() => ctx.log(`[progress] not measured: ${messageOf(defect)}`))));
 
 const measureLoop = (ctx: JobContext, state: RuntimeState): Effect.Effect<void> =>
   Effect.gen(function* () {
@@ -106,11 +112,11 @@ const finalProgress = (ctx: JobContext, state: RuntimeState) =>
     if (usage) {
       const changed = recorded?.["filesChanged"];
       const files = isRecord(changed) && isStringArray(changed["files"]) ? changed["files"] : null;
-      const backgroundJobs = yield* attemptPromise(() => fetchBackgroundJobs(ctx.client, ctx.sessionId));
+      const backgroundJobs = yield* fetchBackgroundJobs(progressSource(ctx), ctx.sessionId);
       const saved: Saved = { progress: progressFromUsage(usage, files), backgroundJobs };
       return saved;
     }
-    const measured = yield* attemptPromise(() => collectProgress(ctx.client, ctx.sessionId, { readMessages: state.readMessages, directory: ctx.directory }));
+    const measured = yield* collectProgress(progressSource(ctx), ctx.sessionId, { directory: ctx.directory }, state.readMessages);
     const saved: Saved = measured.progress.steps == null ? { ...measured, progress: null } : measured;
     return saved;
   });
@@ -123,7 +129,7 @@ export const finishRuntime = (ctx: JobContext): Effect.Effect<void> =>
     if (state.worker) yield* Fiber.interrupt(state.worker);
     yield* finalProgress(ctx, state).pipe(
       Effect.map((saved) => save(ctx, saved)),
-      Effect.catch((failure) => Effect.sync(() => ctx.log(`[progress] final progress not saved: ${failure.message}`))),
+      Effect.catchDefect((defect) => Effect.sync(() => ctx.log(`[progress] final progress not saved: ${messageOf(defect)}`))),
     );
     autoPrune(ctx.workspace);
   });

@@ -9,10 +9,11 @@ import type {
 } from "../domain/worktree.ts";
 import { GitError, WorktreeConflictError } from "../errors.ts";
 import { gitOutput, gitSucceeds, gitText } from "../git.ts";
+import { apiOf } from "../opencode/client.ts";
 import { removeFolder } from "../remove-folder.ts";
 import { deleteRefs, ignoredFiles, pinnedRefs, pinSnapshots, unpinSnapshots } from "../snapshot-refs.ts";
 import { Git, GitLive } from "./Git.ts";
-import { OpenCode, OpenCodeLive, request } from "./OpenCode.ts";
+import { OpenCode, OpenCodeLive } from "./OpenCode.ts";
 import { Process, ProcessLive } from "./Process.ts";
 import { WorktreePool, WorktreePoolLive } from "./WorktreePool.ts";
 
@@ -174,7 +175,7 @@ export const applyJobWorktree = (repo: string, worktree: WorktreeInfo): Effect.E
 const releaseDirectory = (repo: string, directory: string) =>
   Effect.gen(function* () {
     const client = yield* (yield* OpenCode).client(repo, { start: false });
-    yield* request(() => client.releaseDirectory(directory));
+    yield* apiOf(client).releaseDirectory(directory);
   }).pipe(Effect.ignore);
 
 /** Remove the job's worktree and its branch. Missing pieces are ignored. A folder another process still holds open is left behind, and returned. */
