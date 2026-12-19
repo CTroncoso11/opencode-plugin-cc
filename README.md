@@ -21,6 +21,13 @@ This is a **Claude Code plugin**, not a native OpenCode plugin. It uses the
 released `@opencode/client` V2 API to connect to OpenCode's background service.
 Do not add it to OpenCode's `plugins` configuration.
 
+## What's new in 3.2
+
+- **Your model stays**: routing no longer replaces a model you name for a
+  `best-of` or `fanout` task.
+- **Dry runs**: `fanout` and `best-of` show the model and the escalation of each task.
+- **Audit log**: the live log is a hash chain; `/opencode:policy verify` checks it.
+
 ## What's new in 3.1
 
 - **MCP server and code mode**: typed tools for Claude, and a script API that

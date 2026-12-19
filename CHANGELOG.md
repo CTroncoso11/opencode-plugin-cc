@@ -6,6 +6,8 @@ written by release-please from Conventional Commits; see
 
 ## [3.2.0](https://github.com/CTroncoso11/opencode-plugin-cc/compare/source-v3.1.0...source-v3.2.0) (2026-12-19)
 
+Known test limits: as for 3.1.0.
+
 
 ### Features
 
