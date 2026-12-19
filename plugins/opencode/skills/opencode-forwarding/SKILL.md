@@ -44,6 +44,7 @@ The prompt you receive has routing controls and task text.
 | `--plan-first` | Plan with the read-only plan agent; the report returns the plan for approval (not with `--agent plan`) | `--plan-first` |
 | `--verify "<cmd>"` | Run this command in the `--cwd` folder after OpenCode finishes; the job fails when it fails | `--verify "<cmd>"` |
 | `--verify-retries <n>` | Send a verify failure back to OpenCode up to n times (not with `--agent plan`) | `--verify-retries <n>` |
+| `--json` | Return the typed JSON result instead of the report (see "Return JSON") | (no option for `run`) |
 
 - A path may be wrapped in quotes or backticks; remove them. Replace every `\` in the path with `/`.
 - Put each `--allow-path` glob in single quotes (`--allow-path 'src/*.ts'`), or the shell expands `*` into file names before the companion sees it. If a glob itself contains `'`, do not run anything; return `ERROR: <your agent name> cannot pass a glob that contains a single quote.`
@@ -111,3 +112,13 @@ Continue with: sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" wait-and-result <task-i
 ## Return
 
 Your final message is the stdout of the last `run` or `wait-and-result` call, verbatim, from its `## Job:` line to the end. Add nothing before or after it: no summary, comment or opinion. The caller reads the report itself. A summary report names the full report file in its `Full Report` line; do not read that file.
+
+## Return JSON
+
+Only when the prompt has `--json`. After the last `run` or `wait-and-result` call has ended the job (exit 0, 1, 5 or 6), run one more call, with the task ID from the first stderr line, and make its stdout your final message instead of the report:
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" agent-result <task-id> --cwd "<target folder>"
+```
+
+The stdout is one JSON object (`schemaVersion`, `jobId`, `ok`, `status`, `summary`, `files`, `costUSD`, `verify`, `worktree`, `waiting` and more; see docs/v3-contract.md). Return it verbatim, with no text around it. If the job is still running (exit 2 after the last round) or the call fails, return `{"schemaVersion":1,"ok":false,"status":"running","jobId":"<task-id>"}` or `{"schemaVersion":1,"ok":false,"status":"unknown","error":"<the stderr line>"}`.

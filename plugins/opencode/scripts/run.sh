@@ -2,7 +2,9 @@
 # Start the OpenCode companion with Bun (>= 1.4) when it is on PATH, else Node (>= 22.6).
 #
 #   sh run.sh <subcommand> [args...]     runs opencode-companion.mjs
-#   sh run.sh <entry>.mjs [args...]      runs another entry point (hooks)
+#   sh run.sh <entry>.mjs [args...]      runs another entry point (hooks, mcp-server.mjs)
+#   sh run.sh script <file> [args...]    runs a code mode script (.mjs, .mts or .ts);
+#                                        it imports the API from process.env.OPENCODE_API
 #
 # Entry points run from the bundled ../dist/<entry>.mjs. When dist/ is missing
 # (a source checkout that was not built), or OPENCODE_COMPANION_FROM_SOURCE=1,
@@ -14,6 +16,7 @@
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 root=${dir%/*}
 case "${1:-}" in
+  script) name=script-runner.mjs; shift ;;
   *.mjs) name=$1; shift ;;
   *) name=opencode-companion.mjs ;;
 esac
@@ -77,8 +80,15 @@ if ! version_at_least "$node_version" 22 6; then
   echo "opencode-companion: Node.js 22.6 or later, or Bun 1.4 or later, is required (node: ${node_version:-not found})." >&2
   exit 1
 fi
-# Node 22.6 to 22.17 runs TypeScript sources only with this flag.
-if [ "$script" = "$source" ]; then
+# Node 22.6 to 22.17 runs TypeScript sources (also a TypeScript script) only with this flag.
+strip=
+[ "$script" = "$source" ] && strip=1
+if [ "$name" = script-runner.mjs ]; then
+  case "${1:-}" in
+    *.ts | *.mts | *.cts) strip=1 ;;
+  esac
+fi
+if [ -n "$strip" ]; then
   exec node --experimental-strip-types --disable-warning=ExperimentalWarning "$script" "$@"
 fi
 exec node "$script" "$@"

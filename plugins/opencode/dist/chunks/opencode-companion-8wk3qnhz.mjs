@@ -1,5 +1,0 @@
-import{zr,Qr,Ia,cu,Ra,lu,uu,Yr,du,fu}from"./opencode-companion-f7c67s3k.mjs";import{Xa,nc}from"./opencode-companion-a9nrrpkz.mjs";import{K,Pi,Me,J,p,h,Oe,y,_,Be,cn,Xn}from"./opencode-companion-ddfac5p2.mjs";import a from"node:fs";class je extends K()("opencode/Worktree"){}var o=(r)=>J({try:r,catch:Xa}),s=(r,e)=>o(()=>cu(r,e)).pipe(_((t)=>t.conflicts.length>0?y(new nc({message:`Conflicts in ${t.conflicts.join(", ")}; nothing was applied.`,conflicts:t.conflicts})):p(t))),c=(r,e)=>J({try:()=>lu(r,{...e}),catch:Xa}).pipe(cn(()=>({leftover:e.path}))),yt=Me(je,{acquire:(r,e,t,i)=>Xn(o(()=>zr(r,e,t)),(n,f)=>{if(Pi(f))return Be(c(r,n));return i==="apply"?Be(s(r,n)):Oe}),diff:(r,e)=>o(()=>Qr(r,e)),apply:s,discard:c,present:(r)=>h(()=>a.existsSync(r.path)),exists:(r,e)=>o(()=>uu(r,e)),patch:(r,e,t,i)=>o(()=>Ia(r,e,t,i)),applyPatch:(r,e,t)=>o(()=>Ra(r,e,t)),pin:(r,e,t)=>o(()=>Yr(r,e,t)),unpin:(r,e)=>o(()=>du(r,e)),ignored:(r,e)=>o(()=>fu(r,e))});
-export{je,yt};
-
-//# debugId=5ABDC8661A097ECC64756E2164756E21
-//# sourceMappingURL=opencode-companion-8wk3qnhz.mjs.map

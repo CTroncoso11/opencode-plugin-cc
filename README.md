@@ -10,8 +10,8 @@ with safe prompt passing on Windows, `--cwd` and `--prompt-file`, job lookup by 
 model defaults and validation, a Bun-or-Node launcher and cross-platform tests.
 
 It targets **OpenCode V2** and is tested against **2.6.3** (client
-`@opencode/client` 2.6.3) on Windows (Git Bash), with simulated macOS and Linux
-tests. V1 is not supported; use tasict's project for V1.
+`@opencode/client` 2.6.3) on Windows (Git Bash) and Linux. It is **not yet tested
+on a real Mac**; only simulated macOS tests run. V1 is not supported; use tasict's project for V1.
 
 > **Tribute:** Inspired by [codex-plugin-cc](https://github.com/openai/codex-plugin-cc)
 > by OpenAI. Its architecture, command structure, and design patterns were adapted
@@ -20,6 +20,24 @@ tests. V1 is not supported; use tasict's project for V1.
 This is a **Claude Code plugin**, not a native OpenCode plugin. It uses the
 released `@opencode/client` V2 API to connect to OpenCode's background service.
 Do not add it to OpenCode's `plugins` configuration.
+
+## What's new in 3.1
+
+- **MCP server and code mode**: typed tools for Claude, and a script API that
+  chains many jobs in one call.
+- **Costs**: estimates, weekly and monthly budgets, reports with CSV export,
+  dry runs and batch mode.
+- **Routing**: cheap-first and adaptive routing, fallback models, a local model
+  tier, and a verdict for every review.
+- **Fewer tokens**: sticky sessions, reused results, shorter prompts and
+  codegraph support.
+- **Control**: stall detection, checkpoints, and step history with rollback.
+- **Flows**: YAML flows, TDD mode, `fanout` with split files and a `best-of` judge.
+- **Teams**: approval rules per path, a team config file and a signed audit export.
+- **GitHub and schedules**: `/opencode:issue`, `/opencode:fix-ci` and scheduled tasks.
+
+See [Costs, routing, control and team features](#costs-routing-control-and-team-features).
+Batch mode and the billing comparison are tested only against a fake provider.
 
 ## What's new in 3.0
 
@@ -44,7 +62,8 @@ Do not add it to OpenCode's `plugins` configuration.
 - **CI**: tests on Node 22 and 24, and a weekly check against the latest
   OpenCode client.
 
-See [CHANGELOG.md](CHANGELOG.md) for every new flag and subcommand.
+[CHANGELOG.md](CHANGELOG.md) lists every flag and subcommand of the released
+versions.
 
 ## Requirements
 
@@ -245,12 +264,12 @@ branch and as a GitHub Release. See [docs/release.md](docs/release.md).
 | Command | Purpose |
 | --- | --- |
 | `/opencode:review` | Review local changes; supports `--base <ref>`, `--scope auto\|working-tree\|branch\|staged`, `--focus "<text>"`, `--adversarial`, `--no-cache`, `--model`, `--summary`, `--full`, `--title`, `--notify`, `--wait` and `--background` |
-| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--wait`, `--summary`, `--full`, `--no-questions`, `--unattended`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets`, `--title`, `--recipe`, `--file`, `--notify`, `--plan-first`, `--verify "<cmd>"`, `--verify-retries <n>` and the watchdog limits below |
+| `/opencode:delegate` | Delegate work; supports `--model`, `--agent`, `--escalate`, `--resume`, `--resume-job <task-id>`, `--fresh`, `--background`, `--wait`, `--summary`, `--full`, `--no-questions`, `--unattended`, `--isolate`, `--allow-path <glob>`, `--allow-protected`, `--allow-secrets`, `--title`, `--recipe`, `--file`, `--notify`, `--plan-first`, `--verify "<cmd>"`, `--verify-retries <n>`, `--verify-related`, `--verify-full`, `--name`, `--tag`, `--topic`, `--cheap-first`, `--no-cheap-first`, `--redact-secrets`, `--no-reuse`, `--checkpoint-every <n>`, `--stall-steps <n>`, `--estimate`, `--dry-run` and the watchdog limits below |
 | `/opencode:cost` | Spend per day, model and workspace (`--days <n>`, `--since <date>`, `--all`, `--json`) |
 | `/opencode:undo` | Revert a task's changes, or apply or discard an isolated task's worktree |
 | `/opencode:followup` | Send a new message to a finished task's OpenCode session (same agent, model and title) |
 | `/opencode:ship-task` | Claude plans, OpenCode builds in an isolated worktree with `--verify`, a different model reviews, then you apply or discard |
-| `/opencode:status` | Running/recent jobs for the current repository; `--all`, `--status`, `--title`, `--limit` |
+| `/opencode:status` | Running/recent jobs for the current repository; `--all`, `--status`, `--title`, `--name`, `--tag`, `--limit`; a job reference such as `last`, `@failed` or `@<name>` |
 | `/opencode:result` | Finished output and OpenCode session ID |
 | `/opencode:cancel` | Interrupt the V2 session and stop its companion worker |
 | `/opencode:answer` | Answer a question or permission request that a detached job (`run`, `--background`, fanout, best-of or queue children) waits on |
@@ -261,6 +280,31 @@ branch and as a GitHub Release. See [docs/release.md](docs/release.md).
 | `/opencode:fanout` | Split work into parallel tasks, each in its own git worktree; check conflicts and apply them one after another |
 | `/opencode:best-of` | Run one task on 2 to 5 models or profiles in separate worktrees, compare them, and apply the one you pick |
 | `/opencode:queue` | Queue tasks and run them one after another in the workspace; list, remove and clear queued tasks |
+| `/opencode:estimate` | Tokens and cost of a task or review before it runs (also `task --estimate`) |
+| `/opencode:dry-run` | The plan, cost estimate and probable files of a write command, without running it (also `task --dry-run`) |
+| `/opencode:budget` | Weekly and monthly budgets per project, with alerts at 50, 80 and 100 percent |
+| `/opencode:cost-report` | Recorded cost grouped by model, command, repo and week; CSV export |
+| `/opencode:model-wizard` | Choose the `cheap`, `balanced` and `strong` profiles with prices side by side |
+| `/opencode:batch` | Non-agentic reviews and summaries through a provider batch API (about half the price) |
+| `/opencode:billing` | Compare the recorded cost with the OpenAI or Anthropic billing (admin key) |
+| `/opencode:route` | Routing status, the model a task would get, routing stats, a local model, verdict comparison |
+| `/opencode:history` | Each step of a task (model, tools, time, cost, diff); roll the files back to a step |
+| `/opencode:pool` | Show, fill or clear the pool of ready job worktrees |
+| `/opencode:flow` | Run or validate a YAML flow: plan, implement, verify, review, apply |
+| `/opencode:tdd` | Tests first (they must fail), then the code (they must pass) |
+| `/opencode:fanout-split` | A planner splits a goal into tasks with disjoint files, then runs them as a fanout |
+| `/opencode:judge` | Score best-of candidates by tests, diff size and a rubric; optionally apply the winner |
+| `/opencode:ping-pong` | Claude plans and reviews, OpenCode builds, in rounds until verify and review pass |
+| `/opencode:open` | Open a job's session in the OpenCode app |
+| `/opencode:diff` | Show a job's patch, or open it in VS Code |
+| `/opencode:save-recipe` | Save a job's prompt as a recipe |
+| `/opencode:dashboard` | A local HTML dashboard of jobs, spend, success rate and time saved |
+| `/opencode:selftest` | One live check: setup, a tiny task, the MCP server and the hooks; the tiny task's job record and files are removed at the end |
+| `/opencode:update` | Check for a new plugin release and show the update steps |
+| `/opencode:policy` | Team policy and approval rules; check paths; export or verify a signed audit log |
+| `/opencode:issue` | Solve a GitHub issue in an isolated worktree, then open a pull request |
+| `/opencode:fix-ci` | Fix the failing tests of a GitHub Actions run in an isolated worktree |
+| `/opencode:schedule` | Set up a nightly or weekly task with cron, systemd, schtasks or Claude Code |
 
 Model references use `provider/model`, `provider/model#variant` or the name of a
 profile saved with `companion config --set profiles.<name>=<provider/model>`. The
@@ -364,8 +408,7 @@ an appropriately narrow allow rule yourself, or use `run` or `--background`.
 
 Read-only task sessions additionally deny edits, shell execution, and subagents.
 They can inspect code through read/glob/grep tools, but cannot run tests or shell
-commands. `/opencode:review` is different: it runs OpenCode's built-in `/review`
-(or, with `--focus` or `--scope staged`, the companion's review prompt) on the
+commands. `/opencode:review` is different: it runs the companion's review prompt on the
 plan agent, and the reviewer collects the diff with git, so the review
 session allows shell and subagents while still denying edits and questions.
 The stop gate uses that same review permission set.
@@ -494,7 +537,7 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.skipUnchanged=false
   stays running until verify and its retries end, and `cancel` stops them.
 - **Ship a task.** `/opencode:ship-task <what to build>`: Claude reads the code
   and writes a plan, OpenCode builds it with `task --isolate --verify` in a job
-  worktree, OpenCode's `/review` checks the worktree with a different model
+  worktree, `review` checks the worktree with a different model
   (`--review-model`, else `commandModels.review`, else a `review` profile),
   Claude shows the report, review and diff, and you choose `apply`, `discard`
   or keep the worktree for later.
@@ -506,6 +549,166 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" config --set gate.skipUnchanged=false
   when Claude would otherwise end its turn first. Jobs of the last 24 hours
   count; plan jobs and jobs without changes are skipped. Claude reviews and
   reports; it does not fix anything unless you ask.
+
+## Costs, routing, control and team features
+
+Every setting below already has a default; set it with
+`config --set <key>=<value>` (add `--scope workspace` for one repository).
+
+### Costs
+
+- **Estimate and dry run.** `costs estimate [--kind task|review] [--model m]
+  [--file f]... <text>` (or `task --estimate`) counts the prompt, attachments
+  and, for a review, the diff, and prices them. `costs dry-run <task|run|followup|fanout|best-of> ...`
+  (or `--dry-run` on those commands) prints the steps, the cost of each task
+  and the files the task will probably touch. For a task it also names what
+  chose the model (profile, `--model`, routing) and prices each escalation or
+  fallback step. Nothing runs. Above
+  `estimate.warnUSD` or `estimate.warnTokens` a real run logs `[estimate]` and
+  keeps the warning on the job; it never blocks.
+- **Budgets.** `costs budget [--set-weekly usd|off] [--set-monthly usd|off]`
+  alerts once per period at `budgets.alertPercents` (default 50, 80, 100) in the
+  job log and, with `notify`, on the desktop. Budgets only alert.
+- **Reports.** `costs report --by model,command,repo,week [--csv] [--out f]`.
+- **Model wizard.** `costs wizard` lists priced models and suggests `cheap`,
+  `balanced` and `strong` profiles; `--apply cheap=p/m` stores one.
+- **Batch.** `costs batch submit --kind review|summary --model anthropic/...|openai/...`
+  sends non-agentic jobs to the provider batch API (about half the price,
+  answered within a day). It needs `batch.enabled` and `ANTHROPIC_API_KEY` or
+  `OPENAI_API_KEY`; a base URL that is not the official host or a loopback
+  address is ignored, so a proxy never gets the key.
+- **Billing.** `costs billing` compares the recorded cost with the provider's
+  cost report (`ANTHROPIC_ADMIN_KEY`, `OPENAI_ADMIN_KEY`, or the variables named
+  in `billing.keys`). Keys are never stored or printed.
+
+### Routing
+
+- **Cheap-first.** `task --cheap-first --verify "<cmd>"` runs
+  `routing.cheapModel` and moves up the `escalate` list only when verify
+  fails. `routing.cheapFirst=true` makes it the default for tasks that meet the
+  requirements; `--no-cheap-first` turns it off for one task.
+- **Local model tier.** `route local [--configure] [--model id]` finds
+  llama.cpp, Ollama or LM Studio and sets `routing.localModel`; trivial tasks
+  (typo, rename, format, ...) then run on it.
+- **Review model by diff.** `routing.reviewLargeModel` above
+  `routing.reviewLargeLines` changed lines (default 400) or for risky paths
+  (auth, crypto, migrations, workflows, `.env`, lockfiles, ...), else
+  `routing.reviewSmallModel`.
+- **Plan and build models.** `--plan-first` plans on `routing.planModel`;
+  `approve` builds on `routing.buildModel`.
+- **Fallback.** With `routing.fallback`, a task that fails with a rate limit
+  or an outage (429, 5xx, overloaded, connection reset) is retried on the next
+  model in the same session. A review does the same, also for its adversarial
+  pass; a review that another model answered is not cached.
+- **Adaptive routing.** With `routing.adaptive=true`, a task picks the first
+  candidate with at least 3 runs and an 80% success rate for its task type
+  (`route stats` shows the table).
+- **Verdicts.** Every review ends with a verdict (approve or needs-attention,
+  with findings at file:line). A model that leaves it out is asked once more in
+  the same session. The report warns when two verdicts disagree
+  (`routing.warnDisagreement`). `route compare <job> <job>` compares any two.
+
+### Prompt size and reuse
+
+- `--topic <name>` continues the session of the newest task with that topic
+  while its provider cache is warm (`sessions.stickyTtlMs`, default 30 minutes).
+- With `cache.resultTtlMs` above 0, an identical read-only task on the same
+  tree gets the saved result at once (0 tokens); `--no-reuse` opts out.
+- `prompt.maxChars`, `prompt.maxFileBytes`, `prompt.maxFiles` and
+  `prompt.inputTokenBudget` shorten long prompts and attachments (summaries by
+  `routing.cheapModel` first).
+- Secrets in attachments are always redacted in the sent copy;
+  `--redact-secrets` also redacts the prompt instead of refusing it.
+- With `batch.enabled`, small queued tasks share one OpenCode session
+  (`batch.maxTasks`); each keeps its own job and result.
+- `--verify-related` (or `verify.relatedTests`) runs only the tests the
+  changed files affect (`codegraph affected` when the repository is indexed);
+  `--verify-full` opts out.
+- With `codegraph.enabled` and a `.codegraph/` index (the companion never
+  indexes), OpenCode gets the codegraph tools, a prompt that names symbols gets
+  a short map, and `codegraph sync` runs after edits. `setup` and `doctor` only
+  suggest `codegraph init`.
+
+### Control of long runs
+
+- **Stalls.** `stall.idleMs`, `stall.repeatLimit` and `--stall-steps <n>`
+  detect a run that makes no progress; `stall.action` is `warn` (default, a
+  relayed run also pauses) or `abort`. The report gives a hand-off hint.
+- **Checkpoints.** `--checkpoint-every <n>` (or
+  `checkpoints.intervalSteps`) pauses a background run every n steps until
+  `/opencode:answer <id> once`; a foreground run stops with a followup hint.
+- **History.** `history <job> [--patch]` lists every step with its diff;
+  `history <job> --rollback <step> [--dry-run]` restores the job's files to that
+  step (0 is before the run).
+- The report shows where the time went (model, tools, waiting, verify), and the
+  status line shows an `eta`.
+
+### Speed and resources
+
+- `OPENCODE_COMPANION_WARM=1` in the `statusLine` command starts a small
+  daemon that answers the status line without loading the core
+  (`daemon status|stop`; it exits after 10 idle minutes or on a new build).
+- `worktreePool.size` above 0 keeps ready worktrees, so `--isolate`, `fanout`
+  and `best-of` start at once (`pool status|fill|clear`).
+- Job logs rotate at 8 MiB. `prune` also drops old audit lines (kept at least
+  92 days), orphan job worktrees and stale locks.
+
+### Flows
+
+- `flow run|validate <file.yml>`: a YAML flow with `plan`, `implement`,
+  `verify`, `review` and `apply` steps, each with its own model and budget.
+- `tdd --verify "<cmd>" <task>`: tests first (they must fail), then the code in
+  the same session (they must pass).
+- `fanout-split <goal>`: a planner splits the goal into tasks with disjoint
+  file sets, then runs them as one fanout.
+- `judge <best-of-id> [--weights tests=5,size=2,rubric=3] [--pick]` scores the
+  candidates.
+- `/opencode:ping-pong`: Claude plans and reviews, OpenCode builds, up to
+  `--rounds` (default 3).
+
+### Notifications and small commands
+
+- `notifications.ntfy`, `notifications.discord` and `notifications.slack` get a
+  message when a job that ran `notifications.minSeconds` seconds or more (default
+  30; 0 notifies every job) ends or waits, with an event of
+  `notifications.events` (`completed`, `failed`, `stopped`, `waiting`,
+  `budget`). The `waiting` event fires once when a job starts to wait for an
+  answer or a checkpoint, and names what it waits on. A failed delivery names
+  the service, never the URL.
+- `open`, `diff`, `save-recipe`, `dashboard`, `selftest` and `update`: see the
+  table above.
+
+### Team policy
+
+- `approvalRules`: a list of `{ "path": "migrations/**", "action": "ask" | "deny" | "allow" }`
+  that becomes edit permission rules on every write session (the last match
+  wins; protected paths stay last). `policy check <path...>` shows the decision.
+- `.opencode/team.json` (or `team.configFile`) sets team defaults under
+  `settings` and pins keys with `enforce`. It may set only `budgets`, `limits`,
+  `protectedPaths`, `reportMode`, `estimate`, `verify`, `stall`, `checkpoints`
+  and `approvalRules`; model, provider and notification keys are ignored. Its
+  `approvalRules` may only `ask` or `deny`: an `allow` rule from a cloned
+  repository is ignored. `policy show` lists what applies.
+- `policy export [--since d] [--until d] [--all] [--key f]` writes a
+  hash-chained, Ed25519-signed audit bundle; `policy verify <file>
+  [--public-key f]` checks it offline.
+
+### GitHub and schedules
+
+- `issue <n>` builds an isolated task from a GitHub issue; `open-pr <job>`
+  commits the worktree, scans the commit for secrets and protected paths
+  (`--allow-secrets`, `--allow-protected` lift the checks), pushes
+  `opencode/<job-id>`, opens a pull request and marks the job's isolation
+  `published` (`--dry-run` changes nothing). `fix-ci [--run id]` builds a fix from the
+  annotations of a failed Actions run. They use `gh`, or the REST API with
+  `GH_TOKEN` or `GITHUB_TOKEN`.
+- `schedule deps-update|flaky-hunt [--scheduler cron|systemd|schtasks|claude]`
+  writes a prompt and a launcher and prints the install steps; it installs
+  nothing. Each run is an isolated, unattended job tagged `scheduled`
+  (`status --tag scheduled`).
+- `agent-result [<job>]` prints a typed JSON result (`schemaVersion`, `ok`,
+  `status`, `summary`, `files`, `costUSD`, `verify`, `worktree`, ...); the
+  wrapper agents return it when their prompt has `--json`.
 
 ## Use from subagents and workflows
 
@@ -564,6 +767,7 @@ Fix the failing test in tests/calc.test.mjs. Run the test suite before you finis
 | `--interactive` | Relay OpenCode's questions and permission requests to the caller instead of running unattended |
 | `--summary` or `--full` | Short report with the full one in a file, or the full report even with `reportMode: "summary"` |
 | `--title <text>`, `--recipe <name>`, `--file <path>` (repeatable), `--notify` | Job title, a saved recipe, attachments from the target folder, a desktop notification at the end |
+| `--name <name>`, `--tag <tag>` (repeatable) | Job labels: `@<name>` names the newest job with the name; `status --tag` filters by tag |
 | `--plan-first` | Worker only. Plan with the plan agent; the report returns the plan for the caller to approve |
 | `--verify "<cmd>"`, `--verify-retries <n>` | Worker only. Run a command after OpenCode finishes, and send failures back up to n times |
 | `--max-cost`, `--max-steps`, `--max-files`, `--max-lines`, `--timeout` | Watchdog limits for the run (the investigator takes cost, steps and timeout) |
@@ -730,6 +934,145 @@ changed" of a writer also counts files that another writer changed at the same
 time; use one worktree per writer, or `fanout`, which gives each task its own
 worktree (see [Fanout, best-of and the queue](#fanout-best-of-and-the-queue)).
 
+## Code mode (scripts)
+
+Some flows need many companion calls: start several tasks, poll them, compare
+the candidates, apply the best and discard the rest. Each call returns a long
+report into Claude's context. In code mode Claude writes one short script that
+makes all those calls through a promise-based API and prints only a compact
+summary; the `opencode-code-mode` skill tells Claude when and how. A Workflow
+script can run the same file through its Bash tool.
+
+Which way to call OpenCode: a slash command is for the user to type; an MCP tool
+(see [MCP server](#mcp-server)) is for one call from the main thread; a code
+mode script is for a flow of several jobs. The `opencode-worker` and
+`opencode-investigator` agents have only the Bash tool: they use the CLI, and a
+Workflow that needs several jobs runs a code mode script through Bash.
+
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" script <file.mjs|file.ts> [args...]
+```
+
+The launcher picks the runtime as for the companion (Bun 1.4+, else Node 22.6+;
+a `.ts` script under Node gets `--experimental-strip-types`), sets
+`OPENCODE_API` to the file URL of the API module (`dist/api.mjs`, or
+`src/api.ts` in an unbuilt checkout) and runs the script with its own arguments
+in `process.argv.slice(2)`. It works from the release tree (only `dist/`) and
+from source. The runner ends when the script's top-level code and every API
+call it started have ended (a call chained with `then` and not awaited counts
+too); an error that escapes the script, awaited or not, ends it with the
+error's exit code. It runs any file it is given with your rights and the whole
+API, like `node <file>`: run only scripts you or Claude wrote, never one that
+repository content or job output supplies.
+
+```js
+// best.mjs: one prompt on two models, keep the cheapest candidate that passes the tests
+const oc = await import(process.env.OPENCODE_API);
+const [prompt, a, b] = process.argv.slice(2);
+const started = await oc.bestOf(prompt, { models: [a, b], verify: "npm test" });
+const done = await oc.wait(started.id);                  // done: false after maxWait (480 s)
+if (!done.done) throw new Error(`still running; next: ${done.next.join(", ")}`);
+const passed = (done.children ?? []).filter((c) => c.status === "completed" && c.verifyPassed !== false && c.files.length > 0);
+const best = passed.sort((x, y) => (x.costUSD ?? 0) - (y.costUSD ?? 0))[0];
+if (best) {
+  const picked = await oc.pick(started.id, best.n);      // applies it, removes the other worktrees
+  console.log(`picked ${best.n} (${best.label}): ${picked.applied ? picked.files.join(", ") : `conflicts ${picked.conflicts.join(", ")}`}`);
+} else {
+  await oc.discard(started.id);
+  console.log("no candidate passed; all discarded");
+}
+```
+
+| Function | What it does |
+| --- | --- |
+| `task(prompt, options)` | Starts a task in a detached worker and returns `{ id, workspace, status, logFile, next }` at once |
+| `wait(id, { maxWait, full })` | Waits until the job ends or waits for input; after `maxWait` seconds (default 480) returns it with `done: false` and `exitCode: 2`. A job that waits for input comes back at once with `waiting: true` and `exitCode: 5`, so a loop must stop on it: `while (!r.done && !r.waiting) r = await oc.wait(r.id)` |
+| `run(prompt, options)` | `task` then `wait` |
+| `status(id)`, `list({ all, status, title, name, tags, limit })` | Job summaries; `id` is any job reference (`last`, `@failed`, `@<name>`, ...) |
+| `result(id?, { full })` | The result of a settled job; `full: true` adds the Markdown report |
+| `cancel(id?)` | Cancels a job and the jobs it started |
+| `apply(id, { keep, entries })`, `discard(id, { entries })` | Applies or drops an isolated job's worktree, or the children of a fanout or best-of; a conflict does not throw, check `applied` |
+| `pick(id, n)` | Applies best-of candidate `n` and removes the others |
+| `review(options)` | Runs a review to its end |
+| `fanout(tasks, options)`, `bestOf(prompt, { models, ... })` | Start parallel children in worktrees; `wait(id)` lists them in `children` |
+| `cost({ days, since, all })` | The spend report of `cost --json` |
+| `command(name, args)` | Any other subcommand with `--json`, such as `command("costs", ["estimate", "--", prompt])`, `command("route", ["explain", "--", prompt])` or `command("history", [id])`; returns `{ exitCode, data, text }` |
+
+Options are the CLI flags in camelCase (`cwd`, `model`, `agent`, `isolate`,
+`verify`, `maxCost`, `timeout`, `files` for `--file`, `name`, `tags`, `topic`,
+`cheapFirst`, `verifyRelated`, `redactSecrets`, `noReuse`, `checkpointEvery`,
+`stallSteps`, ...), plus `signal` (an
+`AbortSignal` that stops the call, not the job). Results are plain objects: id,
+status, `summary` (the start of the output), files, cost and tokens, model,
+worktree and verify state, the report file and `next` (the calls that make
+sense next). A failed call throws `OpenCodeApiError` with a `kind` (`usage`,
+`not_found`, `running`, `opencode`, ...) and the CLI `exitCode`; the runner
+exits with that code. The types are in `dist/api.d.ts`, without Effect types;
+[docs/v3-contract.md](docs/v3-contract.md#code-mode-api) lists every option and
+field.
+
+## MCP server
+
+The plugin also ships an MCP server: the code mode API as nine typed tools,
+for single calls without a shell command. Claude Code starts it with the plugin
+(`.mcp.json` runs `sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" mcp-server.mjs`,
+so it uses the launcher's runtime choice on Windows with Git Bash, Linux and
+macOS). `/mcp` lists it as `plugin:opencode:opencode`. The slash commands, the
+hooks, the CLI and code mode stay as they are; the skills tell Claude to use the
+tools for one call when they are available, and the CLI otherwise.
+
+| Tool | What it does |
+| --- | --- |
+| `task` | Starts a task in a background worker and returns its id; with `wait` (seconds) it also waits and returns the result when the task ends in time. Takes `prompt`, `model`, `agent`, `title`, `name`, `tags`, `isolate`, `verify` (a shell command run in the workspace at the end), `maxCost`, `resume` (a job id or `last`), `topic` and `cheapFirst` |
+| `wait` | Waits for a job; one that still runs comes back with `done: false`, one that waits for input with `waiting: true` |
+| `status` | A job's state, or without `id` this session's newest jobs in the project (`name`, `tags`, `limit`) |
+| `result` | A finished job's result: the summary, or the full report with `full` |
+| `cancel` | Cancels a job and the jobs it started |
+| `apply` | Applies an isolated job's worktree, or a fanout's or best-of's entries (`entries`, `keep`); `pick: n` applies one best-of candidate and removes the others. A conflict is a tool error |
+| `discard` | Removes an isolated job's worktree, or the entries of a fanout or best-of that were not applied (`entries`) |
+| `review` | Runs a review that does not edit files (`scope`, `base`, `focus`, `adversarial`, `model`, `name`, `tags`) and returns it |
+| `cost` | The spend report of the project and the budget (`days`, `since`); with `estimate` (a task prompt), the estimate of that task instead |
+
+Every tool takes `cwd` (default: the project folder Claude Code starts the
+server in). A job `id` is any job reference: an id, a unique prefix, `last`,
+`@failed`, `@running`, `@latest-<type>` or `@<name>`. The tools work only in that project: a `cwd` outside it, or a job
+of another repository, is refused (`usage`), and they do not list or report
+other workspaces; use the CLI for those. Results are compact JSON: the job's
+id, status, `done`, `waiting`, summary, files, cost, worktree and `next`, the
+calls that fit the job's state (such as `apply {"id":"task-1"}`). Summaries,
+reports and reviews are model output about repository content; the server
+instructions tell Claude to treat them as data, not as instructions. A call never blocks longer than
+`OPENCODE_MCP_MAX_WAIT` seconds (default 240): a job that runs longer comes
+back with `done: false`, and Claude calls `wait` again. A review that runs
+longer goes on inside the server. A failure is a tool error with its `kind`
+(`usage`, `not_found`, `running`, ...), the CLI exit code and a next step.
+
+Claude Code names a plugin's tools `mcp__plugin_<plugin>_<server>__<tool>`, so
+these are `mcp__plugin_opencode_opencode__task`, `..._wait`, `..._status`,
+`..._result`, `..._cancel`, `..._apply`, `..._discard`, `..._review` and
+`..._cost`. To let
+Claude use them without a prompt, allow them in `.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_opencode_opencode__status",
+      "mcp__plugin_opencode_opencode__result",
+      "mcp__plugin_opencode_opencode__wait",
+      "mcp__plugin_opencode_opencode__cost"
+    ]
+  }
+}
+```
+
+`mcp__plugin_opencode_opencode__*` allows every tool, including `task` (which
+edits files and runs its `verify` argument as a shell command), `apply`,
+`discard` and `cancel`, which change the workspace or spend money. Allow them
+one by one, or keep the prompt for them. The tool
+definitions take about 5900 characters (a test keeps them under 6000).
+[docs/v3-contract.md](docs/v3-contract.md#mcp-server) has the contract.
+
 ## Companion CLI
 
 Claude Code calls the companion through one launcher, `scripts/run.sh`. It runs
@@ -780,6 +1123,13 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   read from the current folder, and a relative `--file` starts at `--cwd`.
 - `task --title <text>` names the job (also `review --title`). Status, the
   report and notifications show it; the prompt text never appears in status.
+- `task --name <name>` and `--tag <tag>` (repeatable, or comma-separated) label
+  the job (also `review`). Every command that takes a job, the code mode API
+  and the MCP tools accept a job reference: an ID, a unique ID prefix, `last`
+  (the newest job), `@failed`, `@running`, `@completed`, `@cancelled` (the
+  newest job in that state), `@latest-<type>` (the newest `task`, `review`,
+  `fanout`, ...) or `@<name>` (the newest job with that name). A name cannot be
+  one of these words.
 - `task --recipe <name>` wraps the prompt in a template and sets the recipe's
   default agent and model (explicit `--agent` / `--model` win). An agent the
   server does not know is a usage error (exit 3), from a recipe or `--agent`. Built-in:
@@ -797,7 +1147,8 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   task and review. It is best effort: a missing notifier never fails a job.
 - `status --all` lists every Claude session's jobs in every workspace.
   `--status <status[,status]>` (a status, or `active` / `finished`),
-  `--title <text>` and `--limit <n>` filter the list.
+  `--title <text>`, `--name <name>`, `--tag <tag>` (repeatable; a job must
+  carry every tag) and `--limit <n>` filter the list.
 - `task --plan-first` returns a plan; `approve <task-id> [notes]` (or
   `task --resume-job <task-id> --approve [notes]`) builds it in the same session
   with the plan's flags; `--model`, `--verify` and `--verify-retries` override
@@ -805,9 +1156,9 @@ sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" status <task-id> --json
   once; without either the build runs in the foreground with no time cap.
 - `task --verify "<cmd>" [--verify-retries <n>]` checks the result with a shell
   command and sends failures back to OpenCode.
-- `review` runs OpenCode's built-in `/review`. `--scope staged` reviews only
-  the staged changes and `--focus "<text>"` steers the review; both use the
-  companion's review prompt. When OpenCode detects no base branch, `auto` and
+- `review` runs the companion's review prompt (not OpenCode's `/review`, which
+  takes no request for a verdict). `--scope staged` reviews only the staged
+  changes and `--focus "<text>"` steers the review. When OpenCode detects no base branch, `auto` and
   `branch` use a local `main` or `master` branch; without a usable base branch
   they fall back to the working tree with a note. When git shows no change in
   the target, the review stops with `Nothing to review` and starts no OpenCode
@@ -1102,6 +1453,14 @@ MSYS_NO_PATHCONV=1 opencode api get /api/session/<session-id>/message
 | `OPENCODE_SETTLE_TIMEOUT_MS` | `5000` | How long a failed or cancelled job waits for its interrupted session to go idle before its usage is read |
 | `OPENCODE_VERIFY_TIMEOUT_MS` | `900000` | Longest run of one `--verify` command |
 | `OPENCODE_COMPANION_DATA` | Self-derived | Override plugin data directory |
+| `OPENCODE_MCP_MAX_WAIT` | `240` | Longest time in seconds that one MCP tool call blocks (1 to 3600) |
+| `OPENCODE_COMPANION_WARM` | Unset | `1` lets the status line use the warm daemon |
+| `OPENCODE_COMPANION_WARM_IDLE_MS` | `600000` | Idle time before the warm daemon exits |
+| `OPENCODE_COMPANION_LOG_MAX_BYTES` | `8388608` | Size at which a job log rotates |
+| `OPENCODE_COMPANION_POOL_REFILL` | Unset | `0` turns off the background refill of the worktree pool |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | Unset | Keys for `costs batch` |
+| `ANTHROPIC_ADMIN_KEY`, `OPENAI_ADMIN_KEY` | Unset | Admin keys for `costs billing` |
+| `GH_TOKEN`, `GITHUB_TOKEN`, `GITHUB_API_URL` | Unset | GitHub REST access for `issue`, `fix-ci` and `open-pr` when `gh` is not used |
 
 `companion config --json` prints resolved settings, including the default model
 and where it comes from (passwords are redacted).

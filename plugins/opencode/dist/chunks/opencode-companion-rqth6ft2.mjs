@@ -1,0 +1,4 @@
+import{qm,Ur,Vm}from"./opencode-companion-twqxwv61.mjs";import{Zt,xn}from"./opencode-companion-yfm66pf3.mjs";import{Ne}from"./opencode-companion-vq0vw6dt.mjs";import{z}from"./opencode-companion-aptdxyb8.mjs";import{Ot,U,et,Ge,k,e,P,ae,kt,it,tt}from"./opencode-companion-ccgcw4eg.mjs";import{Gt}from"./opencode-companion-1kaenzgt.mjs";import a from"node:fs";import p from"node:path";var d="routing-stats.json",s=()=>p.join(Gt(),d);class er extends U()("opencode/RoutingStats"){}var f=z(qm),c=(t)=>{try{return Ot(f(JSON.parse(a.readFileSync(t,"utf8"))),()=>Ur)}catch{return Ur}},m=et(er,e(function*(){let t=yield*Zt;return{read:k(()=>c(s())),record:(o,r,i)=>kt(e(function*(){let n=s();yield*t.lock(`${n}.lock`),yield*it(Ne(n,Vm(c(n),o,r,i)))}))}})),tr=m.pipe(Ge(xn)),Qx=()=>tt(P(er,(t)=>t.read).pipe(ae(tr))),Xx=(t,o,r)=>tt(P(er,(i)=>i.record(t,o,r)).pipe(ae(tr)));
+export{er,tr,Qx,Xx};
+
+//# debugId=122EF37E096662BE64756E2164756E21

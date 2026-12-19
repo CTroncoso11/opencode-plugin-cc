@@ -1,0 +1,4 @@
+var n=Object.freeze({OK:0,FAILED:1,RUNNING:2,USAGE:3,NOT_FOUND:4,WAITING:5,BUDGET:6});class Je extends Error{exitCode;constructor(e,o=n.FAILED){super(e);this.name="CompanionError",this.exitCode=o}}var el=(e)=>Object.values(n).find((o)=>o===e)??n.FAILED;function l(e){return new Je(e,n.USAGE)}function qt(e){return String(e??"").replace(/\s*[\r\n]+\s*/g," ").trim()}function h(e){return e instanceof Error?e.message:String(e)}function It(e){if(typeof e!=="object"||e===null||!("code"in e))return;return typeof e.code==="string"?e.code:void 0}function Hf(e){let o=typeof e==="object"&&e!==null?e:{},t=(typeof o.message==="string"?o.message:"")||(typeof o.error==="string"?o.error:"");return[typeof o.name==="string"&&o.name!=="Error"?o.name:"",t].filter(Boolean).join(": ")||String(e)}
+export{n,Je,el,l,qt,h,It,Hf};
+
+//# debugId=D26DC75B99544E5164756E2164756E21
