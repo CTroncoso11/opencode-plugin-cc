@@ -71,6 +71,7 @@ test("an interrupted wait closes the event connection and interrupts the session
   await Effect.runPromise(Effect.gen(function* () {
     const fiber = yield* Effect.forkChild(waitForSession(apiOf(client), sessionID, 0, { subscribe }));
     yield* seen(calls, (call) => call.path.endsWith("/context"));
+    yield* seen(calls, (call) => call.path.endsWith("/event"));
     yield* Fiber.interrupt(fiber);
   }));
   assert.equal(signals.length, 1);
