@@ -13,7 +13,7 @@ import {
 } from "../domain/pricing.ts";
 import { OpenCodeError, type StateError } from "../errors.ts";
 import { writeJsonAtomic } from "../fs.ts";
-import { decodeModels, OpenCode, OpenCodeLive, request } from "./OpenCode.ts";
+import { OpenCode, OpenCodeLive } from "./OpenCode.ts";
 import { Settings, SettingsLive } from "./Settings.ts";
 
 export const PRICE_CACHE_FILE = "prices.json";
@@ -106,13 +106,6 @@ export const PricingLive = Layer.effect(Pricing, Effect.gen(function* () {
 /** Pricing with its live dependencies. */
 export const PricingWithServer = PricingLive.pipe(Layer.provide(Layer.mergeAll(OpenCodeLive, SettingsLive, PriceCacheLive)));
 
-/**
- * The price of a model for promise-based callers (src/lib/cost.ts), on the
- * model list of a client they already hold. Promise-based because its
- * callers in src/lib are.
- */
-export function priceWith(listModels: () => Promise<{ readonly data: ReadonlyArray<unknown> }>, model: string, directory: string): Promise<ModelPrice | null> {
-  const source: ModelSource = () => request(() => listModels()).pipe(Effect.map((listed) => decodeModels(listed.data)));
-  const program = Effect.flatMap(makePricing(source), (pricing) => pricing.price(directory, model));
-  return Effect.runPromise(program.pipe(Effect.provide(Layer.mergeAll(SettingsLive, PriceCacheLive)), Effect.map(Option.getOrNull)));
-}
+/** The price of a model on a model source of the caller, for a program that holds a client but no Pricing. */
+export const priceOf = (source: ModelSource, model: string, directory: string): Effect.Effect<Option.Option<ModelPrice>, never, Settings | PriceCache> =>
+  Effect.flatMap(makePricing(source), (pricing) => pricing.price(directory, model));

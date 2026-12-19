@@ -1,11 +1,10 @@
 // Keeps a job's saved inbox and waiting-input status in step with its
 // OpenCode session.
 
-import { readPendingInput, WAITING_STATUS, type InboxItem } from "./inbox.ts";
+import { WAITING_STATUS, type InboxItem } from "./inbox.ts";
 import { findJob, isActiveJob } from "./job-control.ts";
 import { isStringArray } from "./json.ts";
 import { appendLogLine } from "./log-rotation.ts";
-import { connect } from "./opencode-server.ts";
 import { jobLogPath, updateState, type StateData } from "./state.ts";
 
 const ANSWERED_KEEP = 20;
@@ -107,12 +106,5 @@ export const jobDirectory = (workspace: string, job: InboxJobRef): string => job
  * Leaves the record as it is when the server cannot be reached.
  */
 export async function refreshInbox(workspace: string, job: InboxJobRef | null | undefined): Promise<void> {
-  const sessionId = job?.opencodeSessionId;
-  if (!job || !sessionId) return;
-  try {
-    const client = await connect({ start: false, cwd: jobDirectory(workspace, job) });
-    saveInbox(workspace, job.id, await readPendingInput(client, sessionId));
-  } catch {
-    // The saved inbox stays until the server answers again.
-  }
+  return (await import("../core/opencode/services-facades.ts")).refreshInbox(workspace, job);
 }

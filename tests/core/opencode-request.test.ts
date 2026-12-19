@@ -32,7 +32,8 @@ test("an interrupted request aborts the signal its client calls get", async () =
   await Effect.runPromise(Effect.gen(function* () {
     const reading = yield* Effect.forkChild(request((signal) => readPendingInput(client, "ses_1", signal)));
     const sending = yield* Effect.forkChild(request((signal) => sendReply(client, "ses_1", "frm_1", { dismissed: true, message: undefined, summary: "dismissed" }, signal)));
-    yield* Effect.yieldNow;
+    // The facades load their program on the first call.
+    while (signals.length < 3) yield* Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, 5)));
     yield* Fiber.interrupt(reading);
     yield* Fiber.interrupt(sending);
   }));

@@ -3,8 +3,8 @@
 import { costOf, totalCostUSD } from "./audit.ts";
 import { isRecord } from "./json.ts";
 import { localDate } from "./local-day.ts";
-import { formatModel, type ModelReference } from "./opencode-server.ts";
-import { sumUsage, usageForSession, type MessagePager, type TokenCounts, type Usage, type UsageMessage } from "./usage.ts";
+import type { ModelReference } from "./opencode-server.ts";
+import type { MessagePager, TokenCounts, Usage, UsageMessage } from "./usage.ts";
 
 /** Two decimals from $1, up to four below. A cost under $0.0001 shows as "<$0.0001". */
 export function formatUSD(value: number | null | undefined): string {
@@ -45,16 +45,10 @@ export async function sessionUsage<M extends UsageMessage>(
   messages: ReadonlyArray<UsageMessage> | null = null,
   directory: string = process.cwd(),
 ): Promise<Usage | null> {
-  const usage = messages ? sumUsage(messages) : await usageForSession(client, sessionId, sinceMs).catch(() => null);
-  if (!usage) return null;
-  const model = typeof modelRef === "string" ? modelRef : formatModel(modelRef);
-  let savings: number | null = null;
-  if (usage.tokens.cacheRead > 0 && model) {
-    const [{ priceWith }, { cacheSavings }] = await Promise.all([import("../core/services/Pricing.ts"), import("../core/domain/pricing.ts")]);
-    const price = await priceWith(() => client.listModels(), model, directory).catch(() => null);
-    savings = price ? cacheSavings(price, usage.tokens.cacheRead) : null;
-  }
-  return { ...usage, cacheSavingsUSD: savings };
+  const [{ sessionUsage: priced }, { promiseMessages }, { request }] = await Promise.all([
+    import("../core/opencode/services-facades.ts"), import("../core/opencode/usage.ts"), import("../core/opencode/request.ts"),
+  ]);
+  return priced({ messages: promiseMessages(client), listModels: request(() => client.listModels()) }, sessionId, sinceMs, modelRef, messages, directory);
 }
 
 /** Every token of a usage record, in either shape the server or the companion stores. */

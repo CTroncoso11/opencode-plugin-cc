@@ -1,11 +1,14 @@
 import { Context, Effect, Layer } from "effect";
-import { readPendingInput, sendReply, type InboxReply } from "../../lib/inbox.ts";
+import type { InboxReply } from "../../lib/inbox.ts";
 import { applyInboxChange, inboxLogLine } from "../../lib/inbox-state.ts";
 import type { InboxItem } from "../domain/inbox.ts";
 import type { LockTimeoutError, OpenCodeError, StateError } from "../errors.ts";
 import { appendLogFileLine } from "../fs.ts";
 import { nowIso } from "../time.ts";
-import { OpenCode, OpenCodeLive, request, toPlainOpenCodeError } from "./OpenCode.ts";
+import { apiOf } from "../opencode/client.ts";
+import { readPendingInput, sendReply } from "../opencode/inbox.ts";
+import { toPlainOpenCodeError } from "../opencode/request.ts";
+import { OpenCode, OpenCodeLive } from "./OpenCode.ts";
 import { StateStore, StateStoreWithLock } from "./StateStore.ts";
 
 /** What one session waits on, and how to answer it. */
@@ -28,17 +31,20 @@ export class Inbox extends Context.Service<Inbox, {
   ) => Effect.Effect<boolean, StateError | LockTimeoutError>;
 }>()("opencode/Inbox") {}
 
+/** What the answer subcommand prints: the client's own message, without its error name. */
+const plainly = (error: OpenCodeError): OpenCodeError => toPlainOpenCodeError(error.cause ?? error);
+
 export const InboxLive = Layer.effect(Inbox, Effect.gen(function* () {
   const opencode = yield* OpenCode;
   const store = yield* StateStore;
   return {
     pending: (directory, sessionId) =>
       Effect.gen(function* () {
-        const client = yield* opencode.client(directory, { start: false });
-        const items = yield* request((signal) => readPendingInput(client, sessionId, signal), toPlainOpenCodeError);
+        const api = apiOf(yield* opencode.client(directory, { start: false }));
+        const items = yield* readPendingInput(api, sessionId).pipe(Effect.mapError(plainly));
         return {
           items,
-          send: (itemId, reply) => request((signal) => sendReply(client, sessionId, itemId, reply, signal), toPlainOpenCodeError),
+          send: (itemId, reply) => sendReply(api, sessionId, itemId, reply).pipe(Effect.mapError(plainly)),
         };
       }),
     save: (workspace, jobId, items, answered = []) =>

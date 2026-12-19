@@ -6,7 +6,7 @@ import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
 import { serveV2, cli } from "./v2-fixture.mjs";
 import { field, jsonField, records } from "./support.ts";
 import { resolveOpencodeBinary } from "../plugins/opencode/src/lib/process.ts";
-import { watchSession, eventSessionId } from "../plugins/opencode/src/lib/session-events.ts";
+import { eventSessionId } from "../plugins/opencode/src/lib/session-events.ts";
 import { formatDiffStat, sessionDiffChanges, toolChangedFiles, turnRange, type TurnRange } from "../plugins/opencode/src/lib/session-diff.ts";
 import {
   collectProgress, describeProgress, describeBackgroundJobs, describeActivity, mergeBackgroundJobs, messageReader, type BackgroundJob,
@@ -17,126 +17,16 @@ import { autoPrune, pruneWorkspace } from "../plugins/opencode/src/lib/prune.ts"
 import { jobLimit, jobLogPath, loadState, saveState, updateState, upsertJob, type JobData } from "../plugins/opencode/src/lib/state.ts";
 import { createJobContext, listJobHooks } from "../plugins/opencode/src/lib/job-hooks.ts";
 import { findJob } from "../plugins/opencode/src/lib/job-control.ts";
-import { createClient, type EventSource, type SubscribeInput } from "../plugins/opencode/src/lib/opencode-server.ts";
+import { createClient } from "../plugins/opencode/src/lib/opencode-server.ts";
 import type { ProgressSnapshot } from "../plugins/opencode/src/core/domain/hooks.ts";
 import "../plugins/opencode/src/lib/report-sections/runtime.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-interface TestEvent {
-  readonly type: string;
-  readonly data: object;
-}
-
-function eventQueue() {
-  const queue: TestEvent[] = [];
-  let wake: (() => void) | null = null;
-  const subscribed: SubscribeInput[] = [];
-  const client: EventSource = {
-    async *subscribeEvents(options: SubscribeInput) {
-      const signal = options?.signal;
-      if (options) subscribed.push(options);
-      while (!signal?.aborted) {
-        const event = queue.shift();
-        if (event) {
-          yield event;
-          continue;
-        }
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-          signal?.addEventListener("abort", () => resolve(), { once: true });
-        });
-      }
-    },
-  };
-  return {
-    push(event: TestEvent) {
-      queue.push(event);
-      wake?.();
-    },
-    client,
-    subscribedTypes: (): ReadonlyArray<string> => subscribed[0]?.types ?? [],
-  };
-}
-
 const elapsedSince = (started: number) => Date.now() - started;
 
 describe("session events", () => {
-  it("wakes on the session's events and ignores other sessions", async () => {
-    const events = eventQueue();
-    const watch = watchSession(events.client, "ses_a");
-    try {
-      events.push({ type: "server.connected", data: {} });
-      await watch.next(10);
-      assert.equal(watch.live, true);
-
-      const started = Date.now();
-      setTimeout(() => events.push({ type: "session.step.ended", data: { sessionID: "ses_b" } }), 20);
-      setTimeout(() => events.push({ type: "session.execution.succeeded", data: { sessionID: "ses_a" } }), 60);
-      await watch.next(10);
-      const waited = elapsedSince(started);
-      assert.ok(waited >= 60 && waited < 900, `woke after ${waited} ms`);
-      assert.ok(events.subscribedTypes().includes("session.idle"));
-      assert.ok(!events.subscribedTypes().includes("session.text.delta"), "only wake events are subscribed");
-
-      const settle = Date.now();
-      await watch.next(10);
-      assert.ok(elapsedSince(settle) < 1_000, "re-checks quickly after a terminal event");
-    } finally {
-      watch.close();
-    }
-  });
-
-  it("activity events wake the loop at most once a second", async () => {
-    const events = eventQueue();
-    const watch = watchSession(events.client, "ses_a");
-    try {
-      events.push({ type: "server.connected", data: {} });
-      await watch.next(10);
-      const started = Date.now();
-      for (let i = 0; i < 5; i++) events.push({ type: "session.tool.called", data: { sessionID: "ses_a" } });
-      await watch.next(10);
-      const waited = elapsedSince(started);
-      assert.ok(waited >= 900 && waited < 3_000, `woke after ${waited} ms`);
-    } finally {
-      watch.close();
-    }
-  });
-
-  it("polls at the normal interval without a stream, and stops on abort", async () => {
-    const watch = watchSession({}, "ses_a");
-    const started = Date.now();
-    await watch.next(30);
-    assert.ok(elapsedSince(started) >= 25);
-    assert.equal(watch.live, false);
-    const controller = new AbortController();
-    const pending = watch.next(10_000, controller.signal);
-    controller.abort(new Error("stop"));
-    await assert.rejects(pending, /stop/);
-    watch.close();
-  });
-
-  it("subscribes through the client, so a method that uses `this` works", async () => {
-    const events = eventQueue();
-    class StreamClient {
-      readonly #source = events.client;
-      subscribeEvents(options: SubscribeInput) {
-        const subscribe = this.#source.subscribeEvents;
-        assert.ok(subscribe);
-        return subscribe(options);
-      }
-    }
-    const watch = watchSession(new StreamClient(), "ses_a");
-    try {
-      events.push({ type: "server.connected", data: {} });
-      await watch.next(10);
-      assert.equal(watch.live, true);
-    } finally {
-      watch.close();
-    }
-  });
-
   it("finds the session of job events", () => {
     assert.equal(eventSessionId({ type: "experimental.job.updated", data: { info: { sessionID: "s1" } } }), "s1");
     assert.equal(eventSessionId({ type: "session.idle", data: { sessionID: "s2" } }), "s2");

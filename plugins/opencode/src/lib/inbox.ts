@@ -105,8 +105,7 @@ export function permissionItem(request: unknown): PermissionItem {
 
 /** Everything the session waits on: permission requests first, then forms (the question tool opens a form). */
 export async function readPendingInput(client: PendingInputSource, sessionId: string, signal?: AbortSignal): Promise<InboxItem[]> {
-  const [permissions, forms] = await Promise.all([client.listPermissions(sessionId, signal), client.listForms(sessionId, signal)]);
-  return [...(permissions ?? []).map(permissionItem), ...(forms ?? []).map(formItem)];
+  return (await import("../core/opencode/facades.ts")).readPendingInput(client, sessionId, signal);
 }
 
 /** The item an ID or unique prefix names; the first item without one. */
@@ -251,9 +250,7 @@ export function planReply(item: InboxItem, { text = "", fields = [], reject = fa
 
 /** Send a planned reply for the item with `itemId`. */
 export async function sendReply(client: InboxReplier, sessionId: string, itemId: string, reply: InboxReply, signal?: AbortSignal): Promise<void> {
-  if ("decision" in reply) await client.replyPermission(sessionId, itemId, reply.decision, reply.message, signal);
-  else if ("dismissed" in reply) await client.cancelForm(sessionId, itemId, reply.message, signal);
-  else await client.replyForm(sessionId, itemId, reply.answer, signal);
+  return (await import("../core/opencode/facades.ts")).sendReply(client, sessionId, itemId, reply, signal);
 }
 
 function optionList(field: InboxField): string {

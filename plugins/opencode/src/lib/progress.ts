@@ -1,14 +1,11 @@
 // Live progress of a running task and the OpenCode background jobs of its session.
 
-import { sessionMessages, sumUsage } from "./usage.ts";
 import type { Activity } from "../core/domain/job.ts";
 import type { BackgroundJob, JobProgress } from "../core/domain/progress.ts";
 import type { Usage } from "../core/domain/usage.ts";
 import { isRecord, numberOrNull, recordOf, stringOrNull, type JsonRecord } from "./json.ts";
-import { connect } from "./opencode-server.ts";
-import { MAX_BACKGROUND_JOBS, mergeBackgroundJobs } from "./progress-text.ts";
-import { createdAt, toolChangedFiles, type MessageClient } from "./session-diff.ts";
-import { upsertJob, type JobData } from "./state.ts";
+import type { MessageClient } from "./session-diff.ts";
+import type { JobData } from "./state.ts";
 
 export { describeBackgroundJobs, describeProgress, hasRunningBackgroundJobs, mergeBackgroundJobs } from "./progress-text.ts";
 export type { Activity, BackgroundJob, JobProgress };
@@ -53,7 +50,7 @@ export function describeActivity(message: unknown, now = Date.now()): Activity {
 }
 
 /** The companion's summary of an OpenCode JobInfo. */
-function summarizeBackgroundJob(raw: unknown): BackgroundJob {
+export function summarizeBackgroundJob(raw: unknown): BackgroundJob {
   const job = recordOf(raw);
   const time = recordOf(job["time"]);
   return {
@@ -67,27 +64,16 @@ function summarizeBackgroundJob(raw: unknown): BackgroundJob {
   };
 }
 
-const isList = (value: unknown): value is ReadonlyArray<unknown> => Array.isArray(value);
-
-const startedOf = (job: unknown): number => numberOrNull(recordOf(recordOf(job)["time"])["started"]) ?? 0;
+const facades = () => import("../core/opencode/facades.ts");
 
 /** The background jobs (shells, subagents, media) of a session and its children; null when the server cannot list them. */
 export async function fetchBackgroundJobs(client: JobLister, sessionId: string): Promise<BackgroundJob[] | null> {
-  try {
-    const listed = await client.listJobs(sessionId);
-    const jobs = isList(listed) ? [...listed] : [];
-    return jobs
-      .sort((a, b) => startedOf(b) - startedOf(a))
-      .slice(0, MAX_BACKGROUND_JOBS)
-      .map(summarizeBackgroundJob);
-  } catch {
-    return null;
-  }
+  return (await facades()).fetchBackgroundJobs(client, sessionId);
 }
 
 const OPEN_TYPES: ReadonlySet<unknown> = new Set(["assistant", "shell", "compaction"]);
 
-const isOpen = (message: unknown): boolean => {
+export const isOpen = (message: unknown): boolean => {
   const value = recordOf(message);
   return OPEN_TYPES.has(value["type"]) && !recordOf(value["time"])["completed"];
 };
@@ -98,15 +84,8 @@ const isOpen = (message: unknown): boolean => {
  * messages from the oldest unfinished one on.
  */
 export function messageReader(client: MessageClient, sessionId: string, sinceMs = 0): () => Promise<unknown[]> {
-  const known = new Map<unknown, unknown>();
-  let from = sinceMs;
-  return async () => {
-    for (const message of await sessionMessages(client, sessionId, from)) known.set(recordOf(message)["id"], message);
-    const all = [...known.values()];
-    const open = all.filter(isOpen);
-    from = Math.max(sinceMs, ...(open.length ? [Math.min(...open.map(createdAt))] : all.map(createdAt)));
-    return all;
-  };
+  let reader: Promise<() => Promise<unknown[]>> | undefined;
+  return async () => (await (reader ??= facades().then((core) => core.messageReader(client, sessionId, sinceMs))))();
 }
 
 export function progressFromUsage(usage: Usagelike | null | undefined, files: ReadonlyArray<string> | null, tool: string | null = null): JobProgress {
@@ -137,23 +116,8 @@ export interface MeasuredProgress {
  * Measure a running task: steps, tokens and cost so far, the current tool,
  * the files its write tools touched and the session's background jobs.
  */
-export async function collectProgress(
-  client: ProgressClient,
-  sessionId: string,
-  { sinceMs = 0, message, directory, readMessages }: ProgressOptions = {},
-): Promise<MeasuredProgress> {
-  const read = readMessages ?? (() => sessionMessages(client, sessionId, sinceMs));
-  const [messages, backgroundJobs] = await Promise.all([
-    read().catch(() => null),
-    fetchBackgroundJobs(client, sessionId),
-  ]);
-  const activity = message ? describeActivity(message) : null;
-  const tool = activity?.kind === "tool" ? `${activity.tool}${activity.command ? `: ${activity.command}` : ""}` : null;
-  const usage: Usagelike | null = messages ? sumUsage([...messages].filter(isRecord)) : null;
-  return {
-    progress: progressFromUsage(usage, messages ? toolChangedFiles(messages, directory) : null, tool),
-    backgroundJobs,
-  };
+export async function collectProgress(client: ProgressClient, sessionId: string, options: ProgressOptions = {}): Promise<MeasuredProgress> {
+  return (await facades()).collectProgress(client, sessionId, options);
 }
 
 /** A job that may have an OpenCode session and saved background jobs. */
@@ -162,30 +126,14 @@ export interface SessionJob extends JobData {
   backgroundJobs?: unknown;
 }
 
-const isBackgroundJob = (value: unknown): value is BackgroundJob =>
+export const isBackgroundJob = (value: unknown): value is BackgroundJob =>
   isRecord(value) && typeof value["id"] === "string" && typeof value["kind"] === "string" && typeof value["status"] === "string";
-
-const savedBackgroundJobs = (value: unknown): BackgroundJob[] | null => (Array.isArray(value) ? value.filter(isBackgroundJob) : null);
 
 /**
  * Refresh the background jobs of jobs that have an OpenCode session. The jobs
  * are updated in place; `persist` also saves the list on the job record.
  * Unreachable servers leave the jobs as they are.
  */
-export async function refreshBackgroundJobs(workspace: string, jobs: SessionJob[], { persist = false }: { readonly persist?: boolean } = {}): Promise<void> {
-  const withSession = jobs.filter((job) => typeof job.opencodeSessionId === "string" && job.opencodeSessionId);
-  if (withSession.length === 0) return;
-  let client: JobLister;
-  try {
-    client = await connect({ start: false, cwd: workspace });
-  } catch {
-    return;
-  }
-  await Promise.all(withSession.map(async (job) => {
-    const fetched = await fetchBackgroundJobs(client, String(job.opencodeSessionId));
-    if (!fetched) return;
-    const backgroundJobs = mergeBackgroundJobs(savedBackgroundJobs(job.backgroundJobs), fetched);
-    job.backgroundJobs = backgroundJobs;
-    if (persist) upsertJob(workspace, { id: job.id, backgroundJobs });
-  }));
+export async function refreshBackgroundJobs(workspace: string, jobs: SessionJob[], options: { readonly persist?: boolean } = {}): Promise<void> {
+  return (await import("../core/opencode/services-facades.ts")).refreshBackgroundJobs(workspace, jobs, options);
 }

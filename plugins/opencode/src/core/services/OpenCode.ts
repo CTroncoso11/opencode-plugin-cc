@@ -1,18 +1,23 @@
-import { Context, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
-import { errorText } from "../../lib/errors.ts";
+import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
 import { eventSessionId, WAKE_TYPES } from "../../lib/session-events.ts";
-import { sessionMessages, usageForSession } from "../../lib/usage.ts";
-import {
-  connect, discoverServer, extractResponseText, formatModel, isServerRunning, listModelsSettled, MODEL_TYPES, serverVersion, validateModel,
-  type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage, type SubscribeInput,
-} from "../../lib/opencode-server.ts";
+import { extractResponseText, formatModel, MODEL_TYPES, type CompanionClient, type ConnectedClient, type PromptOptions, type SessionMessage } from "../../lib/opencode-server.ts";
 import { lenientDecoder } from "../domain/decode.ts";
 import { Activity } from "../domain/job.ts";
 import type { Usage } from "../domain/usage.ts";
 import { ModelEntryFields, type ModelCatalog, type ModelEntry } from "../domain/models.ts";
 import { BackgroundJob } from "../domain/progress.ts";
-import { fromLegacy, OpenCodeError, type CompanionFailure } from "../errors.ts";
-import { settledPromise } from "../promise.ts";
+import { OpenCodeError, type CompanionFailure } from "../errors.ts";
+import { apiOf } from "../opencode/client.ts";
+import * as discovery from "../opencode/discovery.ts";
+import { eventStream, type EventType, type ServerEvent } from "../opencode/events.ts";
+import { listModelsSettled, validateModel } from "../opencode/models.ts";
+import { fetchBackgroundJobs } from "../opencode/progress.ts";
+import { toOpenCodeError, toPlainOpenCodeError, request, withAbort } from "../opencode/request.ts";
+import { fromPromiseOptions, sendPrompt } from "../opencode/session-wait.ts";
+import { apiMessages, sessionMessages, usageForSession } from "../opencode/usage.ts";
+
+export { request, toPlainOpenCodeError };
+export type { EventType, ServerEvent };
 
 /**
  * The OpenCode V2 service, as the companion uses it. Task runs create a
@@ -80,63 +85,28 @@ const decodeModel = (raw: unknown) => (modelDecoder ??= lenientDecoder(ModelEntr
 export const decodeModels = (listed: ReadonlyArray<unknown>): ReadonlyArray<ModelEntry> =>
   listed.flatMap((model): ReadonlyArray<ModelEntry> => Option.toArray(decodeModel(model)));
 
-const openCodeError = (text: (cause: unknown) => string) => (cause: unknown) => new OpenCodeError({ message: text(cause), cause });
-
-const toOpenCodeError = openCodeError(errorText);
-
-/** An Error's own message without its name, as the v2 subcommands printed it. */
-export const toPlainOpenCodeError = openCodeError((cause) => (cause instanceof Error ? cause.message : errorText(cause)));
-
-/** A client request whose AbortSignal is aborted when the effect is interrupted. */
-export const request = <A>(run: (signal: AbortSignal) => Promise<A>, toError: (cause: unknown) => OpenCodeError = toOpenCodeError) =>
-  Effect.tryPromise({ try: run, catch: toError });
-
-const withSignal = (options: PromptOptions, signal: AbortSignal): PromptOptions =>
-  ({ ...options, signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal });
-
-const prompt = (client: CompanionClient, sessionId: string, text: string, options: PromptOptions) => {
-  let waiting = false;
-  return Effect.acquireUseRelease(
-    request(() => client.sendPromptAsync(sessionId, text, options)),
-    (admitted) => Effect.suspend(() => {
-      waiting = true;
-      // An interrupted wait interrupts the session itself before it settles.
-      return settledPromise((signal) => client.waitForSession(sessionId, admitted.time.created, withSignal(options, signal)), toOpenCodeError);
-    }),
-    (_admitted, exit) => (Exit.isSuccess(exit) || waiting ? Effect.void : Effect.promise(() => client.abortSession(sessionId).then(() => undefined, () => undefined))),
+/** A prompt of this client: sent, then waited for until the session is idle; see `OpenCode.prompt`. */
+const prompt = (client: CompanionClient, sessionId: string, text: string, options: PromptOptions) =>
+  sendPrompt(apiOf(client), sessionId, text, fromPromiseOptions(options, client.subscribeEvents)).pipe(
+    withAbort(options.signal),
+    Effect.mapError((error) => (error._tag === "UsageError" ? new OpenCodeError({ message: error.message, cause: error }) : error)),
   );
-};
 
 const client = (directory: string, options: { readonly start?: boolean } = {}) =>
-  Effect.tryPromise({ try: (): Promise<ConnectedClient> => connect({ start: options.start ?? true, cwd: directory }), catch: toOpenCodeError });
+  discovery.connect({ start: options.start ?? true, cwd: directory });
 
-/** A server event as the stream yields it; decode its fields with Schema. */
-export interface ServerEvent {
-  readonly type: string;
-}
-
-export type EventType = NonNullable<NonNullable<SubscribeInput>["types"]>[number];
-
-const sessionEvents = (connected: CompanionClient, sessionId: string, types: ReadonlyArray<EventType>): Stream.Stream<ServerEvent, OpenCodeError> => {
-  const subscribe = connected.subscribeEvents?.bind(connected);
-  if (!subscribe) return Stream.empty;
-  // The signal closes the connection when the stream ends; an open one would keep the process alive.
-  const connection = Effect.acquireRelease(Effect.sync(() => new AbortController()), (controller) => Effect.sync(() => controller.abort()));
-  return Stream.unwrap(Effect.map(connection, (controller) =>
-    Stream.fromAsyncIterable(subscribe({ types: [...types], signal: controller.signal }), toOpenCodeError))).pipe(
-    Stream.filter((event) => eventSessionId(event) === sessionId),
-  );
-};
+const sessionEvents = (connected: CompanionClient, sessionId: string, types: ReadonlyArray<EventType>): Stream.Stream<ServerEvent, OpenCodeError> =>
+  eventStream(connected.subscribeEvents, types).pipe(Stream.filter((event) => eventSessionId(event) === sessionId));
 
 const sessionActivity = (connected: CompanionClient, sessionId: string): Stream.Stream<void, OpenCodeError> =>
   sessionEvents(connected, sessionId, WAKE_TYPES).pipe(Stream.map(() => undefined));
 
 const models = (directory: string, { all }: { readonly all: boolean }) =>
   Effect.gen(function* () {
-    const connected = yield* client(directory);
-    const listed = yield* request((signal) => listModelsSettled(connected, { types: all ? MODEL_TYPES : undefined, signal }));
+    const api = apiOf(yield* client(directory));
+    const listed = yield* listModelsSettled((types) => api.listModels({ types }), { types: all ? MODEL_TYPES : undefined });
     // Asked after the list: in a folder the server has not loaded yet, an earlier answer has no default.
-    const serverDefault = yield* Effect.promise(() => connected.defaultModel().then(formatModel, () => null));
+    const serverDefault = yield* api.defaultModel.pipe(Effect.map(formatModel), Effect.catch(() => Effect.succeed(null)));
     return {
       models: decodeModels(listed.data),
       listed: listed.data.length,
@@ -145,21 +115,22 @@ const models = (directory: string, { all }: { readonly all: boolean }) =>
     } satisfies ModelCatalog;
   });
 
-const checkModel = (directory: string, model: string) =>
+const checkModel = (directory: string, model: string): Effect.Effect<boolean, CompanionFailure> =>
   Effect.gen(function* () {
-    if (!(yield* Effect.promise(() => isServerRunning()))) return false;
+    if (!(yield* discovery.isServerRunning)) return false;
     const connected = yield* Effect.option(client(directory, { start: false }));
     if (Option.isNone(connected)) return false;
-    return yield* Effect.tryPromise({ try: (signal) => validateModel(connected.value, model, signal), catch: fromLegacy });
+    const api = apiOf(connected.value);
+    return yield* validateModel((types) => api.listModels({ types }), model);
   });
 
 export const OpenCodeLive = Layer.succeed(OpenCode, {
-  serverRunning: Effect.promise(() => isServerRunning()),
-  endpoint: Effect.promise(() => discoverServer().then((found) => found?.url || undefined, () => undefined)).pipe(Effect.map(Option.fromNullishOr)),
-  serverVersion: ({ anyVersion }) => Effect.promise(() => serverVersion({ anyVersion })).pipe(Effect.map(Option.fromNullishOr)),
+  serverRunning: discovery.isServerRunning,
+  endpoint: discovery.discoverServer.pipe(Effect.map((found) => Option.fromNullishOr(found?.url || undefined)), Effect.catch(() => Effect.succeed(Option.none()))),
+  serverVersion: ({ anyVersion }) => discovery.serverVersion({ anyVersion }).pipe(Effect.map(Option.fromNullishOr)),
   providers: (directory) =>
     client(directory, { start: false }).pipe(
-      Effect.flatMap((connected) => Effect.tryPromise({ try: (): Promise<unknown> => connected.listProviders(), catch: toOpenCodeError })),
+      Effect.flatMap((connected) => apiOf(connected).listProviders),
       Effect.flatMap((raw) => Schema.decodeUnknownEffect(ProviderList)(raw).pipe(Effect.mapError(toOpenCodeError))),
       Effect.map((list) => list.data.map((provider) => provider.id)),
     ),
@@ -172,8 +143,9 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
       if (sessionIds.length === 0) return new Map();
       const connected = yield* Effect.option(client(directory, { start: false }));
       if (Option.isNone(connected)) return new Map();
+      const api = apiOf(connected.value);
       const entries = yield* Effect.forEach(sessionIds, (sessionId) =>
-        Effect.promise(async (): Promise<unknown> => (await import("../../lib/progress.ts")).fetchBackgroundJobs(connected.value, sessionId)).pipe(
+        fetchBackgroundJobs(api, sessionId).pipe(
           Effect.map((raw) => Option.map(decodeBackgroundJobs(raw), (jobs) => [sessionId, jobs] as const)),
         ), { concurrency: "unbounded" });
       return new Map(entries.flatMap(Option.toArray));
@@ -181,18 +153,23 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
   client,
   models,
   checkModel,
-  serverUrl: Effect.promise(() => discoverServer().catch(() => undefined)).pipe(Effect.map((endpoint) => Option.fromNullishOr(endpoint?.url || undefined))),
+  serverUrl: discovery.discoverServer.pipe(Effect.map((endpoint) => Option.fromNullishOr(endpoint?.url || undefined)), Effect.catch(() => Effect.succeed(Option.none()))),
   createSession: (connected, { title, readOnly, allowShell, allowSubagent }) =>
-    request(() => connected.createSession({ title, readOnly, allowShell, allowSubagent })).pipe(Effect.map((session) => session.id)),
+    apiOf(connected).createSession({ title, readOnly, allowShell, allowSubagent }).pipe(
+      Effect.map((session) => session.id),
+      Effect.mapError((error) => (error._tag === "UsageError" ? new OpenCodeError({ message: error.message, cause: error }) : error)),
+    ),
   prompt,
-  sessionUsage: (connected, sessionId, sinceMs) => request(() => usageForSession(connected, sessionId, sinceMs)),
+  sessionUsage: (connected, sessionId, sinceMs) => usageForSession(apiMessages(apiOf(connected)), sessionId, sinceMs),
   sessionActivity,
   sessionEvents,
-  abortSession: (connected, sessionId) => request(() => connected.abortSession(sessionId).then(() => undefined)),
+  abortSession: (connected, sessionId) => Effect.asVoid(apiOf(connected).abortSession(sessionId)),
   partialOutput: (connected, sessionId, sinceMs) =>
-    Effect.promise(async () => {
-      const messages = await sessionMessages(connected, sessionId, sinceMs).catch(() => []);
-      const last = messages.findLast((message) => message.type === "assistant");
-      return last && "content" in last ? extractResponseText(last) : "";
-    }),
+    sessionMessages(apiMessages(apiOf(connected)), sessionId, sinceMs).pipe(
+      Effect.catch(() => Effect.succeed([])),
+      Effect.map((messages) => {
+        const last = messages.findLast((message) => message.type === "assistant");
+        return last && "content" in last ? extractResponseText(last) : "";
+      }),
+    ),
 });

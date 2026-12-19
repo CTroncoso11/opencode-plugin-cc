@@ -3,20 +3,14 @@
 
 import { OpenCode, type OpenCodeClient } from "@opencode/client";
 import { Service } from "@opencode/client/service";
-import { setTimeout as delay } from "node:timers/promises";
-import { promptFiles } from "./attachments.ts";
-import { watchSession } from "./session-events.ts";
+import type { Effect } from "effect";
 import { usageError } from "./errors.ts";
-import { isRecord } from "./json.ts";
-import { opencodeServiceCommand } from "./process.ts";
-
-const envMs = (name: string, fallback: number): number => Number(process.env[name]) || fallback;
-const REQUEST_TIMEOUT_MS = envMs("OPENCODE_REQUEST_TIMEOUT_MS", 1_800_000);
-const PROMPT_TIMEOUT_MS = envMs("OPENCODE_PROMPT_TIMEOUT_MS", 14_400_000);
-const POLL_MS = envMs("OPENCODE_COMPLETION_POLL_MS", 5_000);
+import type { CompanionFailure } from "../core/errors.ts";
+import type { OpenCodeApi } from "../core/opencode/api.ts";
 
 type Native = OpenCodeClient;
-type Input<F> = F extends (input: infer I, ...rest: infer _R) => unknown ? I : never;
+export type { Native as NativeClient };
+export type Input<F> = F extends (input: infer I, ...rest: infer _R) => unknown ? I : never;
 type Output<F> = F extends (...args: infer _A) => Promise<infer O> ? O : never;
 
 export type SessionInfo = Output<Native["session"]["get"]>;
@@ -29,7 +23,7 @@ export type PermissionRule = NonNullable<Input<Native["session"]["update"]>["per
 export type ModelRef = NonNullable<Input<Native["session"]["switchModel"]>["model"]>;
 export type SubscribeInput = Input<Native["event"]["subscribe"]>;
 
-/** What watchSession needs: the server's event stream. */
+/** A client that may stream the server's events. */
 export interface EventSource {
   readonly subscribeEvents?: (options: SubscribeInput) => AsyncIterable<{ readonly type: string }>;
 }
@@ -39,7 +33,8 @@ export interface Endpoint {
   readonly auth?: { readonly type: "basic"; readonly username: string; readonly password: string } | undefined;
 }
 
-function explicitEndpoint(): Endpoint | undefined {
+/** The server the environment names (OPENCODE_SERVER_URL), read at call time. */
+export function explicitEndpoint(): Endpoint | undefined {
   const url = process.env["OPENCODE_SERVER_URL"];
   if (!url) return undefined;
   const password = process.env["OPENCODE_SERVER_PASSWORD"];
@@ -49,44 +44,25 @@ function explicitEndpoint(): Endpoint | undefined {
   };
 }
 
-const isV2 = (version: string | null | undefined): boolean => typeof version === "string" && version.startsWith("2.");
+export const isV2 = (version: string | null | undefined): boolean => typeof version === "string" && version.startsWith("2.");
 
 export const endpointHeaders = (endpoint: Endpoint): Record<string, string> =>
   Service.headers(endpoint.auth ? { url: endpoint.url, auth: endpoint.auth } : { url: endpoint.url }) ?? {};
 
-export async function discoverServer(): Promise<Endpoint | undefined> {
-  return explicitEndpoint() ?? await Service.discover({ version: isV2 });
-}
+const facades = () => import("../core/opencode/facades.ts");
+
+export const discoverServer = async (): Promise<Endpoint | undefined> => (await facades()).discoverServer();
 
 /**
  * The version of the OpenCode server, whatever its major release, so a
  * server the plugin cannot use can still be reported. `anyVersion: false`
  * finds only V2 servers. Null when no server answers.
  */
-export async function serverVersion({ anyVersion = true }: { readonly anyVersion?: boolean } = {}): Promise<string | null> {
-  try {
-    const endpoint = explicitEndpoint() ?? await Service.discover({ version: anyVersion ? () => true : isV2 });
-    if (!endpoint) return null;
-    return (await createClient(endpoint.url, { headers: endpointHeaders(endpoint) }).health()).version ?? null;
-  } catch {
-    return null;
-  }
-}
+export const serverVersion = async (options: { readonly anyVersion?: boolean } = {}): Promise<string | null> => (await facades()).serverVersion(options);
 
-export async function isServerRunning(): Promise<boolean> {
-  const version = await serverVersion({ anyVersion: false });
-  return !!version && isV2(version);
-}
+export const isServerRunning = async (): Promise<boolean> => (await facades()).isServerRunning();
 
-export async function ensureServer(): Promise<Endpoint> {
-  const command = opencodeServiceCommand();
-  const endpoint = explicitEndpoint() ?? await Service.ensure({ version: isV2, ...(command ? { command } : {}) });
-  const info = await createClient(endpoint.url, { headers: endpointHeaders(endpoint) }).health();
-  if (!isV2(info.version)) {
-    throw new Error(`OpenCode V2 is required (server reports ${info.version ?? "no version"}).`);
-  }
-  return endpoint;
-}
+export const ensureServer = async (): Promise<Endpoint> => (await facades()).ensureServer();
 
 /** Parse "provider/model" or "provider/model#variant". */
 export function parseModel(model: string): ModelRef;
@@ -120,36 +96,16 @@ export function formatModel(ref: ModelReference | null | undefined): string | nu
 /** Every model type the server can list; without `types` it lists chat models only. */
 export const MODEL_TYPES = ["chat", "decision", "image", "video", "realtime", "embedding", "transcription", "speech"];
 
-const LIST_TRIES = 12;
-const LIST_INTERVAL_MS = 250;
-
-type Listed<T> = ReadonlyArray<T> | { readonly data?: ReadonlyArray<T> | undefined } | null | undefined;
+export type Listed<T> = ReadonlyArray<T> | { readonly data?: ReadonlyArray<T> | undefined } | null | undefined;
 
 const isList = <T>(listed: Listed<T>): listed is ReadonlyArray<T> => Array.isArray(listed);
 
-const listData = <T>(listed: Listed<T>): ReadonlyArray<T> => (isList(listed) ? listed : listed?.data) ?? [];
+export const listData = <T>(listed: Listed<T>): ReadonlyArray<T> => (isList(listed) ? listed : listed?.data) ?? [];
 
 export interface SettledList<T> {
   readonly data: ReadonlyArray<T>;
   /** False when the list never became stable. */
   readonly settled: boolean;
-}
-
-/**
- * Read a server list (models, agents) until it stops changing. In a
- * workspace the server has not loaded yet, the first answers are empty or
- * partial. `first` is a list already read; `signal` stops the reads.
- */
-async function listSettled<T>(read: () => Promise<Listed<T>>, first: ReadonlyArray<T> | null = null, signal?: AbortSignal): Promise<SettledList<T>> {
-  let previous = first;
-  for (let i = 0; i < LIST_TRIES; i++) {
-    signal?.throwIfAborted();
-    if (previous) await delay(LIST_INTERVAL_MS, undefined, { signal });
-    const data = listData(await read());
-    if (previous && data.length > 0 && data.length === previous.length) return { data, settled: true };
-    previous = data;
-  }
-  return { data: previous ?? [], settled: false };
 }
 
 /** The fields of a listed model that the model checks read. */
@@ -177,11 +133,8 @@ export interface SettleOptions<M> {
 }
 
 /** The server's model list once it stops changing. */
-export function listModelsSettled<M extends ListedModel = ModelInfo>(
-  client: ModelLister<M>,
-  { types, first, signal }: SettleOptions<M> = {},
-): Promise<SettledList<M>> {
-  return listSettled(() => client.listModels({ types }), first ?? null, signal);
+export async function listModelsSettled<M extends ListedModel = ModelInfo>(client: ModelLister<M>, options: SettleOptions<M> = {}): Promise<SettledList<M>> {
+  return (await facades()).listModelsSettled(client, options);
 }
 
 /**
@@ -191,31 +144,7 @@ export function listModelsSettled<M extends ListedModel = ModelInfo>(
  * working setup. An aborted `signal` stops the check with its reason.
  */
 export async function validateModel<M extends ListedModel>(client: ModelLister<M>, model: string, signal?: AbortSignal): Promise<boolean> {
-  const ref = parseModel(model);
-  const find = (models: ReadonlyArray<M>) =>
-    models.find((m) => m.providerID === ref.providerID && (m.id === ref.id || m.modelID === ref.id));
-  let models: ReadonlyArray<M>;
-  try {
-    models = listData(await client.listModels());
-    if (!find(models)) models = (await listModelsSettled(client, { first: models, signal })).data;
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return false;
-  }
-  if (models.length === 0) return false;
-  const match = find(models);
-  if (!match) {
-    const providers = [...new Set(models.map((m) => m.providerID))].sort();
-    const hint = providers.includes(ref.providerID)
-      ? `Provider "${ref.providerID}" has no model "${ref.id}". Run "opencode models" to list model ids.`
-      : `Unknown provider "${ref.providerID}". Configured providers: ${providers.join(", ")}.`;
-    throw usageError(`Unknown model "${model}". ${hint}`);
-  }
-  const variants = (match.variants ?? []).map((v) => v.id);
-  if (ref.variant && variants.length > 0 && !variants.includes(ref.variant)) {
-    throw usageError(`Model "${ref.providerID}/${ref.id}" has no variant "${ref.variant}". Variants: ${variants.join(", ")}.`);
-  }
-  return true;
+  return (await facades()).validateModel(client, model, signal);
 }
 
 /**
@@ -224,17 +153,7 @@ export async function validateModel<M extends ListedModel>(client: ModelLister<M
  * list cannot be read, so validation never blocks a working setup.
  */
 export async function validateAgent(client: AgentLister, agent: string): Promise<void> {
-  const known = (list: ReadonlyArray<AgentInfo>) => list.some((a) => a.id === agent);
-  let agents: ReadonlyArray<AgentInfo>;
-  try {
-    agents = listData(await client.listAgents());
-    if (!known(agents)) agents = (await listSettled(() => client.listAgents(), agents)).data;
-  } catch {
-    return;
-  }
-  if (agents.length === 0 || known(agents)) return;
-  const usable = agents.filter((a) => !a.hidden && a.mode !== "subagent").map((a) => a.id).sort();
-  throw usageError(`Unknown agent "${agent}". Agents: ${usable.join(", ")}.`);
+  return (await facades()).validateAgent(client, agent);
 }
 
 export interface TextContent {
@@ -251,7 +170,7 @@ export function extractResponseText(message: string | TextContent | null | undef
 /** Actions a read-only session denies on every resource. */
 export const READ_ONLY_ACTIONS: ReadonlyArray<string> = Object.freeze(["edit", "shell", "subagent"]);
 
-function headlessPermissions(readOnly: boolean, allow: ReadonlyArray<string> = []): PermissionRule[] {
+export function headlessPermissions(readOnly: boolean, allow: ReadonlyArray<string> = []): PermissionRule[] {
   const rules: PermissionRule[] = [{ action: "question", resource: "*", effect: allow.includes("question") ? "allow" : "deny" }];
   if (readOnly) {
     // A plan agent denies edits, but its shell permission can still mutate the
@@ -271,7 +190,7 @@ export interface SessionAccess {
   readonly allowQuestion?: boolean | undefined;
 }
 
-function allowedActions(options: SessionAccess): string[] {
+export function allowedActions(options: SessionAccess): string[] {
   return [
     ...(options.allowShell ? ["shell"] : []),
     ...(options.allowSubagent ? ["subagent"] : []),
@@ -322,168 +241,67 @@ interface ClientOptions {
   readonly directory?: string | undefined;
 }
 
-const field = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
-
 /** A header value must be ASCII: a folder with other characters travels percent-encoded, which the service decodes. */
 export const directoryHeader = (directory: string): string => (/^[\x20-\x7e]*$/.test(directory) ? directory : encodeURIComponent(directory));
 
+type ClientProgram<A> = Effect.Effect<A, CompanionFailure>;
+
+/**
+ * The promise client of one server and folder: each call runs the Effect
+ * program of `core/opencode/api.ts`. `native` and `directory` let the Effect
+ * side use the same connection. A call that takes a signal is interrupted by it.
+ */
 export function createClient(baseUrl: string, opts: ClientOptions = {}) {
   const headers: Record<string, string> = { ...opts.headers };
   if (opts.directory) headers["x-opencode-directory"] = directoryHeader(opts.directory);
   const native = OpenCode.make({ baseUrl, headers });
-  const requestOptions = (signal?: AbortSignal, timeoutMs = REQUEST_TIMEOUT_MS) => {
-    const timeout = AbortSignal.timeout(timeoutMs);
-    return { signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
-  };
-  const location = opts.directory ? { directory: opts.directory } : undefined;
+  const { directory } = opts;
+  const run = <A>(use: (api: OpenCodeApi) => ClientProgram<A>, signal?: AbortSignal): Promise<A> =>
+    facades().then((core) => core.runWith(native, directory, use, signal));
+  const subscribeEvents = (options: SubscribeInput = {}) => native.event.subscribe(options);
+  const waitFor = (sessionID: string, startedAt: number, options: WaitOptions): Promise<SessionMessage> =>
+    facades().then((core) => core.runWith(native, directory, (api) => core.waitForSession(api, sessionID, startedAt, options, subscribeEvents), options.signal));
 
-  const listAgents = () => native.agent.list({ location }, requestOptions());
-
-  const agentModel = async (agent: string | null | undefined): Promise<ModelRef | undefined> => {
-    if (!agent) return undefined;
-    try {
-      return listData<AgentInfo>(await listAgents()).find((a) => a.id === agent)?.model ?? undefined;
-    } catch {
-      return undefined; // fall back to the server default
-    }
-  };
-
-  const getSession = (sessionID: string) => native.session.get({ sessionID }, requestOptions());
-  const abortSession = (sessionID: string) => native.session.interrupt({ sessionID, resume: false }, { signal: AbortSignal.timeout(10_000) });
-  // A cursor carries its page order; the server rejects a cursor with an order.
-  const getMessagePage = (sessionID: string, options: Omit<MessageListInput, "sessionID"> = {}) => native.message.list({
-    sessionID, ...(options.cursor ? {} : { order: "desc" as const }), ...options,
-  }, requestOptions());
-
-  // Only an idle SESSION completes a job. A completed assistant tool-call
-  // message is an intermediate step, not a terminal result in V2.
-  const readSessionResult = async (sessionID: string, startedAt = 0, signal?: AbortSignal): Promise<SessionResult> => {
-    const request = requestOptions(signal, 10_000);
-    const [session, active, messages, inbox] = await Promise.all([
-      native.session.get({ sessionID }, request), native.session.active(request),
-      native.session.context({ sessionID }, request),
-      native.session.inbox.list({ sessionID }, request),
-    ]);
-    const last = messages.findLast((m) => m.type === "assistant");
-    const idle = session.time.idle || 0;
-    const running = Boolean(field(active, sessionID)) || inbox.length > 0;
-    const terminal = !running && idle > 0 && idle >= startedAt;
-    const error = field(messages.findLast((m) => m.type === "idle"), "error") ?? field(last, "error");
-    const message = field(error, "message");
-    return {
-      terminal, running, outcome: session.outcome, completed: idle, message: last,
-      text: extractResponseText(last && "content" in last ? last : null), finish: field(last, "finish"),
-      error: typeof message === "string" ? message : undefined,
-      lastUpdatedAt: session.time.updated || 0,
-    };
-  };
-
-  const prepareSession = async (sessionID: string, options: PrepareOptions = {}): Promise<SessionInfo> => {
-    if (options.agent) await native.session.switchAgent({ sessionID, agent: options.agent }, requestOptions());
-    // Without an explicit --model, use the model configured for the agent
-    // instead of letting the server fall back to its own default.
-    const model = options.model ? parseModel(options.model) : await agentModel(options.agent);
-    if (model) await native.session.switchModel({ sessionID, model }, requestOptions());
-    const session = await getSession(sessionID);
-    const headless = headlessPermissions(!!options.readOnly || options.agent === "plan", allowedActions(options));
-    await native.session.update({
-      sessionID,
-      permissions: [
-        ...(session.permissions ?? []).filter((rule) =>
-          !headless.some((restriction) => restriction.action === rule.action && restriction.resource === rule.resource)),
-        ...headless,
-      ],
-    }, requestOptions());
-    return session;
-  };
-
-  const sendPromptAsync = async (sessionID: string, text: string, options: PromptOptions = {}) => {
-    await prepareSession(sessionID, options);
-    // Keep default steering delivery so the task is consumed alongside any
-    // pending Plan reminder, rather than leaving only the reminder runnable.
-    const files = options.files?.length ? { files: promptFiles([...options.files]) } : {};
-    return native.session.prompt({ sessionID, text, ...files }, requestOptions());
-  };
-
-  // `signal` stops the wait early; `onProgress` sees every non-terminal poll;
-  // `timeoutMs` replaces the default completion timeout. Session events wake
-  // the loop at once; polling stays as the fallback. With `relayInput` a
-  // pending permission request waits for an answer instead of failing the run.
-  const waitForSession = async (sessionID: string, startedAt: number, { signal: stop, onProgress, timeoutMs, relayInput = false }: WaitOptions = {}): Promise<SessionMessage> => {
-    const timeout = AbortSignal.timeout(timeoutMs || PROMPT_TIMEOUT_MS);
-    const signal = stop ? AbortSignal.any([timeout, stop]) : timeout;
-    const events = watchSession(client, sessionID, { signal });
-    try {
-      while (true) {
-        signal.throwIfAborted();
-        const result = await readSessionResult(sessionID, startedAt, signal);
-        if (result.terminal) {
-          if (result.outcome !== "succeeded" || !result.message) {
-            throw new Error(result.error || `OpenCode session ${result.outcome || "ended without a response"}.`);
-          }
-          return result.message;
-        }
-        if (onProgress) await onProgress(result);
-        const pending = relayInput ? [] : await native.permission.list({ sessionID }, { signal });
-        const first = pending[0];
-        if (first) {
-          throw new Error(`OpenCode needs permission for ${first.action}: ${first.resources.join(", ")}. Configure a narrow allow rule and retry, or run the task with --background (without --unattended) to answer it with the answer subcommand; no global permissions were changed.`);
-        }
-        await events.next(POLL_MS, signal);
-      }
-    } catch (error) {
-      await abortSession(sessionID).catch(() => {});
-      throw stop?.aborted ? stop.reason : error;
-    } finally {
-      events.close();
-    }
-  };
-
-  const client = {
+  return {
     baseUrl,
-    health: () => native.server.info({ signal: AbortSignal.timeout(3_000) }),
-    createSession: ({ readOnly = false, allowShell = false, allowSubagent = false, allowQuestion = false, model, ...input }: CreateSessionOptions = {}) => native.session.create({
-      ...input, location, ...(model ? { model: parseModel(model) } : {}),
-      permissions: headlessPermissions(readOnly, allowedActions({ allowShell, allowSubagent, allowQuestion })),
-    }, requestOptions()),
-    getSession,
-    setSessionPermissions: (sessionID: string, permissions: PermissionRule[]) => native.session.update({ sessionID, permissions }, requestOptions()),
-    abortSession,
-    getSessionDiff: (sessionID: string, range: Omit<Input<Native["session"]["diff"]>, "sessionID"> = {}) => native.session.diff({ sessionID, ...range }, requestOptions()),
-    getMessagePage,
-    getMessages: async (sessionID: string, options: Omit<MessageListInput, "sessionID"> = {}) => (await getMessagePage(sessionID, options)).data,
+    native,
+    directory,
+    health: () => run((api) => api.health),
+    createSession: (options: CreateSessionOptions = {}) => run((api) => api.createSession(options)),
+    getSession: (sessionID: string) => run((api) => api.getSession(sessionID)),
+    setSessionPermissions: (sessionID: string, permissions: PermissionRule[]) => run((api) => api.setSessionPermissions(sessionID, permissions)),
+    abortSession: (sessionID: string) => run((api) => api.abortSession(sessionID)),
+    getSessionDiff: (sessionID: string, range: Omit<Input<Native["session"]["diff"]>, "sessionID"> = {}) => run((api) => api.getSessionDiff(sessionID, range)),
+    getMessagePage: (sessionID: string, options: Omit<MessageListInput, "sessionID"> = {}) => run((api) => api.getMessagePage(sessionID, options)),
+    getMessages: (sessionID: string, options: Omit<MessageListInput, "sessionID"> = {}) => run((api) => api.getMessages(sessionID, options)),
     // Closes the server's handles on a folder, so Windows lets it be deleted.
-    releaseDirectory: (directory: string) => native.debug.location.evict({ location: { directory } }, { signal: AbortSignal.timeout(10_000) }),
-    listAgents,
-    listProviders: () => native.provider.list({ location }, requestOptions()),
-    listModels: ({ types }: { readonly types?: ReadonlyArray<string> | undefined } = {}) =>
-      native.model.list({ location, ...(types ? { types: [...types] } : {}) }, { signal: AbortSignal.timeout(10_000) }),
-    defaultModel: async () => (await native.model.default({ location }, { signal: AbortSignal.timeout(10_000) })).data,
-    vcsBase: async () => (await native.vcs.base({ location }, requestOptions())).data,
-    vcsStatus: async () => (await native.vcs.status({ location }, requestOptions())).data ?? [],
-    listJobs: (sessionID: string) => native.experimental.job.list({ sessionID, descendants: true }, { signal: AbortSignal.timeout(10_000) }),
-    subscribeEvents: (options: Input<Native["event"]["subscribe"]> = {}) => native.event.subscribe(options),
-    sessionStats: (input: Input<Native["experimental"]["session"]["stats"]> = {}) => native.experimental.session.stats(input, requestOptions()),
-    listProjects: () => native.project.list({}, requestOptions()),
-    listForms: (sessionID: string, signal?: AbortSignal) => native.session.form.list({ sessionID }, requestOptions(signal)),
+    releaseDirectory: (folder: string) => run((api) => api.releaseDirectory(folder)),
+    listAgents: () => run((api) => api.listAgents),
+    listProviders: () => run((api) => api.listProviders),
+    listModels: (input: { readonly types?: ReadonlyArray<string> | undefined } = {}) => run((api) => api.listModels(input)),
+    defaultModel: () => run((api) => api.defaultModel),
+    vcsBase: () => run((api) => api.vcsBase),
+    vcsStatus: () => run((api) => api.vcsStatus),
+    listJobs: (sessionID: string) => run((api) => api.listJobs(sessionID)),
+    subscribeEvents,
+    sessionStats: (input: Input<Native["experimental"]["session"]["stats"]> = {}) => run((api) => api.sessionStats(input)),
+    listProjects: () => run((api) => api.listProjects),
+    listForms: (sessionID: string, signal?: AbortSignal) => run((api) => api.listForms(sessionID), signal),
     replyForm: (sessionID: string, formID: string, answer: Input<Native["session"]["form"]["reply"]>["answer"], signal?: AbortSignal) =>
-      native.session.form.reply({ sessionID, formID, answer }, requestOptions(signal)),
+      run((api) => api.replyForm(sessionID, formID, answer), signal),
     cancelForm: (sessionID: string, formID: string, message?: string, signal?: AbortSignal) =>
-      native.session.form.cancel({ sessionID, formID, message }, requestOptions(signal)),
-    listPermissions: (sessionID: string, signal?: AbortSignal) => native.permission.list({ sessionID }, requestOptions(signal)),
+      run((api) => api.cancelForm(sessionID, formID, message), signal),
+    listPermissions: (sessionID: string, signal?: AbortSignal) => run((api) => api.listPermissions(sessionID), signal),
     replyPermission: (
       sessionID: string, requestID: string, decision: Input<Native["permission"]["reply"]>["decision"], message?: string, signal?: AbortSignal,
-    ) => native.permission.reply({ sessionID, requestID, decision, message }, requestOptions(signal)),
-    readSessionResult,
-    prepareSession,
-    sendPromptAsync,
-    waitForSession,
-    sendPrompt: async (sessionID: string, text: string, options: PromptOptions = {}) => {
-      const admitted = await sendPromptAsync(sessionID, text, options);
-      return waitForSession(sessionID, admitted.time.created, options);
-    },
+    ) => run((api) => api.replyPermission(sessionID, requestID, decision, message), signal),
+    readSessionResult: (sessionID: string, startedAt = 0, signal?: AbortSignal) => run((api) => api.readSessionResult(sessionID, startedAt), signal),
+    prepareSession: (sessionID: string, options: PrepareOptions = {}) => run((api) => api.prepareSession(sessionID, options)),
+    sendPromptAsync: (sessionID: string, text: string, options: PromptOptions = {}) => run((api) => api.sendPromptAsync(sessionID, text, options)),
+    waitForSession: waitFor,
+    sendPrompt: (sessionID: string, text: string, options: PromptOptions = {}): Promise<SessionMessage> =>
+      facades().then((core) => core.runWith(native, directory, (api) => core.sendPrompt(api, sessionID, text, options, subscribeEvents), options.signal)),
   };
-  return client;
 }
 
 export type CompanionClient = ReturnType<typeof createClient>;
@@ -496,8 +314,5 @@ export interface ConnectOptions {
 }
 
 export async function connect(opts: ConnectOptions = {}): Promise<ConnectedClient> {
-  const endpoint = opts.start === false ? await discoverServer() : await ensureServer();
-  if (!endpoint) throw new Error("OpenCode V2 service is not running. Start OpenCode or run opencode service start.");
-  const client = createClient(endpoint.url, { directory: opts.cwd, headers: endpointHeaders(endpoint) });
-  return { ...client, serverInfo: { url: endpoint.url } };
+  return (await facades()).connect(opts);
 }

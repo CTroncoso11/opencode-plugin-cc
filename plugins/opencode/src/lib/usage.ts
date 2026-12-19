@@ -2,8 +2,8 @@
 
 import type { Usage } from "../core/domain/usage.ts";
 
-const PAGE_SIZE = 100;
-const MAX_PAGES = 50;
+export const PAGE_SIZE = 100;
+export const MAX_PAGES = 50;
 
 export type { Usage };
 
@@ -66,19 +66,10 @@ export function sumUsage(messages: ReadonlyArray<UsageMessage>): Usage {
 
 /** A session's messages created at or after `sinceMs` (server clock; 0 reads the whole session), newest page first. */
 export async function sessionMessages<M extends UsageMessage>(client: MessagePager<M>, sessionID: string, sinceMs = 0): Promise<M[]> {
-  const messages: M[] = [];
-  let cursor: string | null | undefined;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const { data = [], cursor: next } = await client.getMessagePage(sessionID, { limit: PAGE_SIZE, ...(cursor ? { cursor } : {}) });
-    const recent = data.filter((message) => (message.time?.created ?? 0) >= sinceMs);
-    messages.push(...recent);
-    cursor = next?.next;
-    if (!cursor || recent.length < data.length || data.length === 0) break;
-  }
-  return messages;
+  return (await import("../core/opencode/facades.ts")).sessionMessages(client, sessionID, sinceMs);
 }
 
 /** Usage of a session's messages created at or after `sinceMs`; 0 counts the whole session. */
 export async function usageForSession<M extends UsageMessage>(client: MessagePager<M>, sessionID: string, sinceMs = 0): Promise<Usage> {
-  return sumUsage(await sessionMessages(client, sessionID, sinceMs));
+  return (await import("../core/opencode/facades.ts")).usageForSession(client, sessionID, sinceMs);
 }
