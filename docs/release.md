@@ -16,6 +16,17 @@ npm, TypeScript, Bun as a build tool, or `node_modules`.
 | Plugin tag `opencode--v<version>` | That commit on `release` | `publish` job |
 | `opencode-plugin-cc-v<version>.zip` and `SHA256SUMS` | Assets of the GitHub Release | `publish` job |
 
+`.claude-plugin/marketplace.json` on `main` is what users and catalogs read. Its
+plugin has a `git-subdir` source: the folder `plugins/opencode` of the branch
+`release`. `scripts/marketplace.mjs` makes the two other copies from it, which
+differ only in the plugin's `source`:
+
+| Copy | Plugin source | For |
+| --- | --- | --- |
+| `main`: `.claude-plugin/marketplace.json` | `git-subdir`, branch `release` | `/plugin marketplace add CTroncoso11/opencode-plugin-cc` |
+| `release` and the zip: the same path | `./plugins/opencode` | `#release`, `#opencode--v<version>`, offline installs |
+| A clone, after a build: `plugins/.claude-plugin/marketplace.json` (ignored by git) | `./opencode` | Development: the plugin runs in place |
+
 The `release` branch holds only the built tree:
 
 ```text
@@ -32,12 +43,12 @@ plugins/opencode/dist/THIRD_PARTY_LICENSES.txt   licenses of the bundled package
 
 Why this design:
 
-- **Claude Code installs from git.** A user adds a marketplace as
-  `owner/repo#<ref>`, and a plugin with a relative `source` is read from that
-  same checkout ([Host and maintain a marketplace](https://code.claude.com/docs/en/plugins/host-marketplace.md),
+- **Claude Code installs from git.** A user adds a marketplace as `owner/repo`
+  or `owner/repo#<ref>`. A plugin with a `git-subdir` source is read from the
+  branch it names, one with a relative `source` from the marketplace's own checkout ([Host and maintain a marketplace](https://code.claude.com/docs/en/plugins/host-marketplace.md),
   [Marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference.md)).
   A branch that holds the built tree is therefore an installable marketplace
-  with no build step on the user's machine. `#release` follows new releases;
+  with no build step on the user's machine. No ref and `#release` follow new releases;
   `#opencode--v<version>` stays on one.
 - **Built files stay out of `main`.** Minified bundles in `main` would conflict
   on every change and could drift from their sources. The `release` branch is
@@ -108,7 +119,10 @@ npm run version:sync    # writes package.json's version into every copy
    4. tests the zip with `unzip -t` and `sha256sum -c`;
    5. runs `scripts/publish-release.sh`, which commits the tree onto `release`
       and pushes it with the tag `opencode--v<version>`;
-   6. attaches the zip and `SHA256SUMS` to the GitHub Release, and only then
+   6. installs the plugin with Claude Code from the marketplace on `main`, and
+      checks its version and that it runs. If this fails, the release stays a
+      draft, but the branch `release` has moved: publish a fix at once;
+   7. attaches the zip and `SHA256SUMS` to the GitHub Release, and only then
       makes it public and marks it as the latest release.
 4. Check the release: `/plugin marketplace add CTroncoso11/opencode-plugin-cc#opencode--v<version>`
    in a scratch Claude Code profile, or unzip the asset and run

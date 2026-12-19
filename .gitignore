@@ -4,6 +4,7 @@ node_modules/
 .generated/
 /tmp/
 plugins/opencode/dist/
+plugins/.claude-plugin/
 /.bench/
 test.log
 bun-junit.xml

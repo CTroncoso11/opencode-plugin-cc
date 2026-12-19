@@ -1,6 +1,35 @@
-# OpenCode V2 plugin for Claude Code
+# OpenCode for Claude Code
 
-Use OpenCode from inside Claude Code for code reviews or to delegate tasks.
+**One orchestrator. Any model.**
+
+Multi-model agent orchestration for Claude Code through [OpenCode](https://github.com/anomalyco/opencode).
+Delegate coding, research and code reviews to local or cloud-based LLMs, in
+parallel and in the background, and keep Claude in charge.
+
+```text
+/plugin marketplace add CTroncoso11/opencode-plugin-cc
+/plugin install opencode@ctroncoso-opencode-plugin-cc
+/reload-plugins
+/opencode:setup
+```
+
+You need OpenCode V2 with a provider; see [Requirements](#requirements).
+This is an independent community project. It is not affiliated with or endorsed
+by Anthropic or the OpenCode project.
+
+## What you can do with it
+
+| Goal | Start with |
+| --- | --- |
+| Use another model from inside Claude Code | `/opencode:delegate --model <provider/model> <task>` |
+| Use a local LLM as a subagent | `/opencode:route` sets up a local model tier; see [Routing](#routing) |
+| Use fewer Claude tokens | Delegate with `--summary`, so only a short report reaches Claude |
+| Run agents in parallel | `/opencode:fanout`: one git worktree per task |
+| Compare models on one task | `/opencode:best-of` |
+| Get a second opinion on a change | `/opencode:review --adversarial` |
+| Limit what it spends | `--max-cost`, `/opencode:budget` and `/opencode:cost` |
+
+## About this project
 
 It continues [armedi/opencode-plugin-cc](https://github.com/armedi/opencode-plugin-cc)
 (the OpenCode V2 port of [tasict/opencode-plugin-cc](https://github.com/tasict/opencode-plugin-cc)),
@@ -94,7 +123,7 @@ This repository is a Claude Code **plugin marketplace** with one plugin.
 | Item | Value |
 | --- | --- |
 | Marketplace name | `ctroncoso-opencode-plugin-cc` |
-| Marketplace source | GitHub `CTroncoso11/opencode-plugin-cc`, branch `release` (compiled releases) |
+| Marketplace source | GitHub `CTroncoso11/opencode-plugin-cc`; the plugin itself comes from the branch `release` (compiled releases) |
 | Manifest | [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) |
 | Plugin | `opencode` (folder `plugins/opencode`, manifest `plugins/opencode/.claude-plugin/plugin.json`) |
 | Plugin ID | `opencode@ctroncoso-opencode-plugin-cc` |
@@ -106,14 +135,15 @@ This repository is a Claude Code **plugin marketplace** with one plugin.
 The same steps work on macOS, Linux and Windows. Inside Claude Code:
 
 ```text
-/plugin marketplace add CTroncoso11/opencode-plugin-cc#release
+/plugin marketplace add CTroncoso11/opencode-plugin-cc
 /plugin install opencode@ctroncoso-opencode-plugin-cc
 /reload-plugins
 /opencode:setup
 ```
 
-`#release` is the branch that holds the latest compiled release. `main` holds the
-sources, which need a build, so do not add the marketplace without `#release`.
+The marketplace on `main` points at the branch `release`, which holds the latest
+compiled release, so you need no branch name and no build. Adding
+`CTroncoso11/opencode-plugin-cc#release` still works and installs the same files.
 Choose the installation scope in the plugin panel (for example,
 **Install for you (user scope)**). `/opencode:setup` checks OpenCode, its
 service and its providers.
@@ -121,7 +151,7 @@ service and its providers.
 From the terminal, outside a session, the same steps are:
 
 ```bash
-claude plugin marketplace add CTroncoso11/opencode-plugin-cc#release
+claude plugin marketplace add CTroncoso11/opencode-plugin-cc
 claude plugin install opencode@ctroncoso-opencode-plugin-cc
 ```
 
@@ -172,19 +202,20 @@ compiled files; do not install from them.
 Claude Code gives you a new copy when the plugin version changes. To update
 without these commands, turn on auto-update for the marketplace under
 **Marketplaces** in `/plugin`. A marketplace added at a `opencode--v<version>` tag
-never moves; remove it and add a newer tag, or `#release`.
+never moves. Add the marketplace again without the tag to follow new releases;
+Claude Code replaces the old source and keeps the installed plugin.
 
 Release notes are in [CHANGELOG.md](CHANGELOG.md) and on the GitHub Releases page.
 
-### Move from the `main` branch marketplace
+### Move from version 2.2.0 or earlier
 
-Versions up to 2.2.0 were installed from `main`. Switch to the compiled
-releases once; `--keep-data` keeps your jobs and settings:
+Versions up to 2.2.0 ran from the sources on `main`. Install the compiled release
+once; `--keep-data` keeps your jobs and settings:
 
 ```bash
 claude plugin uninstall opencode@ctroncoso-opencode-plugin-cc --keep-data
 claude plugin marketplace remove ctroncoso-opencode-plugin-cc
-claude plugin marketplace add CTroncoso11/opencode-plugin-cc#release
+claude plugin marketplace add CTroncoso11/opencode-plugin-cc
 claude plugin install opencode@ctroncoso-opencode-plugin-cc
 ```
 
@@ -198,11 +229,13 @@ git clone git@github.com:CTroncoso11/opencode-plugin-cc.git
 cd opencode-plugin-cc
 npm ci
 npm run build
-claude plugin marketplace add "$(pwd)"
+claude plugin marketplace add "$(pwd)/plugins"
 claude plugin install opencode@ctroncoso-opencode-plugin-cc
 ```
 
-Then run `/reload-plugins` in Claude Code. A marketplace added from a local
+The build writes a marketplace for this clone in `plugins/`. Add that folder, not
+the root: the marketplace in the root installs the published release. Then run
+`/reload-plugins` in Claude Code. A marketplace added from a local
 folder loads the plugin in place, so a rebuild takes effect at the next
 `/reload-plugins`. Maintainers: see [docs/release.md](docs/release.md) to cut a
 release and [docs/build.md](docs/build.md) for the toolchain.
@@ -1446,6 +1479,22 @@ In Git Bash on Windows, `MSYS_NO_PATHCONV=1` keeps the path from being rewritten
 MSYS_NO_PATHCONV=1 opencode api get /api/session/<session-id>/message
 ```
 
+## Data and privacy
+
+- **What leaves your machine:** OpenCode sends the prompt, the attached files and
+  what its agent reads to the model provider you chose. The terms of that provider
+  apply. With a local model, they stay on the machine that runs the model.
+- **What stays on disk:** jobs, logs, reports and the audit log are in the plugin
+  data folder, as plain files. OpenCode keeps its own sessions. `prune` removes
+  old jobs.
+- **Secrets:** a prompt that looks like it has a secret is refused before it is
+  sent or saved; see [Safety](#safety-isolation-undo-edit-rules-and-secrets). The
+  check finds known patterns, not every secret, and it does not see what an agent
+  reads later.
+- **Permissions:** OpenCode runs with the permissions you give it. The plugin adds
+  rules to the session and does not change your global OpenCode configuration.
+- **No telemetry:** the plugin sends no usage data to its maintainers.
+
 ## Environment variables
 
 | Variable | Default | Purpose |
@@ -1482,8 +1531,8 @@ The old V1 idle/pgrep/strict-terminal environment settings are no longer used.
   `opencode service restart`.
 - **No providers:** open OpenCode and use `/connect`, then rerun setup.
 - **"no compiled files (dist/)" or missing `@opencode/client`:** the plugin
-  was installed from `main`, which has only sources. Switch to the compiled
-  release as in [Move from the `main` branch marketplace](#move-from-the-main-branch-marketplace).
+  runs from the sources. Install the compiled release as in
+  [Move from version 2.2.0 or earlier](#move-from-version-220-or-earlier).
   In a clone of `main`, run `npm ci` and `npm run build` at the repository root.
 - **Permission requested:** configure a narrow V2 `permissions` rule for the
   reported action/resource; the companion deliberately does not auto-approve.
@@ -1534,6 +1583,11 @@ subcommand is an Effect program in `src/core/commands/`, listed in
 `src/core/main.ts` and `src/lib/commands.ts`. The shared modules
 and extension points (settings, usage, worktrees, report sections, task hooks)
 are described in [docs/v3-contract.md](docs/v3-contract.md).
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) to propose a change, and
+[SECURITY.md](SECURITY.md) to report a vulnerability in private.
 
 ## License
 

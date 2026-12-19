@@ -78,6 +78,16 @@ jobs:
         run: |
           sh scripts/publish-release.sh "$OUT/tree" "$VERSION" "$(git rev-parse HEAD)" \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+      - name: Install the published plugin as a user does
+        env:
+          CLAUDE_CODE_PLUGIN_PREFER_HTTPS: "1"
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.352
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/claude" OPENCODE_COMPANION_DATA="$RUNNER_TEMP/companion"
+          mkdir -p "$CLAUDE_CONFIG_DIR"
+          claude plugin marketplace add "$GITHUB_REPOSITORY"
+          claude plugin install opencode@ctroncoso-opencode-plugin-cc
+          sh "$CLAUDE_CONFIG_DIR/plugins/cache/ctroncoso-opencode-plugin-cc/opencode/$VERSION/scripts/run.sh" status --json
       - name: Attach the zips and checksums, then make the release public
         env:
           GH_TOKEN: ${{ github.token }}

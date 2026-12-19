@@ -7,9 +7,11 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import ts from "typescript";
+import { writeLocalMarketplace } from "./marketplace.mjs";
 import { LICENSES_FILE, writeThirdPartyLicenses } from "./third-party.mjs";
 
-const PLUGIN = path.resolve(import.meta.dir, "../plugins/opencode");
+const ROOT = path.resolve(import.meta.dir, "..");
+const PLUGIN = path.join(ROOT, "plugins/opencode");
 const OUT_DIR = path.join(PLUGIN, "dist");
 
 /** Entry points by their path under src/, without the extension. Each bundles into dist/<base name>.mjs. */
@@ -110,3 +112,4 @@ if (unlicensed.length > 0) {
 }
 console.log(path.relative(process.cwd(), path.join(OUT_DIR, LICENSES_FILE)));
 if (failed) process.exit(1);
+console.log(`Local marketplace: ${writeLocalMarketplace(ROOT)}`);
