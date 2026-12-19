@@ -237,7 +237,7 @@ test("a run with no step event for stall.idleMs stalls on the next progress chec
   const old = Date.now() - 5000;
   await send(ctx, [StepEvent.RunStarted({ ...base(ctx), at: old })]);
   lib.upsertJob(ctx.workspace, { id: ctx.job.id, status: "waiting-input" });
-  const snapshot = { terminal: false, outcome: undefined, completed: 0, message: undefined, text: "", finish: undefined, error: undefined, lastUpdatedAt: 0 };
+  const snapshot = { terminal: false, running: true, outcome: undefined, completed: 0, message: undefined, text: "", finish: undefined, error: undefined, lastUpdatedAt: 0 };
   await lib.runJobHooks("onProgress", ctx, snapshot);
   assert.equal(controlOf(stored(ctx)).stall ?? null, null, "a job that waits for an answer is not stalled");
   lib.upsertJob(ctx.workspace, { id: ctx.job.id, status: "running" });

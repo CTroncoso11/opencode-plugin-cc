@@ -306,6 +306,8 @@ export interface PromptOptions extends PrepareOptions, WaitOptions {
 /** One read of a session's completion state. */
 export interface SessionResult {
   readonly terminal: boolean;
+  /** Whether the session works, or has a prompt it did not start yet. */
+  readonly running: boolean;
   readonly outcome: SessionInfo["outcome"];
   readonly completed: number;
   readonly message: SessionMessage | undefined;
@@ -364,11 +366,12 @@ export function createClient(baseUrl: string, opts: ClientOptions = {}) {
     ]);
     const last = messages.findLast((m) => m.type === "assistant");
     const idle = session.time.idle || 0;
-    const terminal = !field(active, sessionID) && inbox.length === 0 && idle > 0 && idle >= startedAt;
+    const running = Boolean(field(active, sessionID)) || inbox.length > 0;
+    const terminal = !running && idle > 0 && idle >= startedAt;
     const error = field(messages.findLast((m) => m.type === "idle"), "error") ?? field(last, "error");
     const message = field(error, "message");
     return {
-      terminal, outcome: session.outcome, completed: idle, message: last,
+      terminal, running, outcome: session.outcome, completed: idle, message: last,
       text: extractResponseText(last && "content" in last ? last : null), finish: field(last, "finish"),
       error: typeof message === "string" ? message : undefined,
       lastUpdatedAt: session.time.updated || 0,

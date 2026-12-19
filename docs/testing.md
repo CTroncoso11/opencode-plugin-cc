@@ -21,4 +21,4 @@ Measured with `npm run coverage` on the merged hardening branches:
 
 ## Live suite
 
-Last run: 46 tests, 45 pass on the first run. The failure was `cancels a running task and keeps its changes undoable`, a timing race with the real model (the task can finish before the cancel). It passed when run again alone.
+Last run: 62 tests, 62 pass.

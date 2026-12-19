@@ -77,7 +77,7 @@ async function context(t: TestContext, { flags = {}, failMessages = false, resum
 const ok: RunResult = { ok: true };
 
 const snapshot: SessionResult = {
-  terminal: false, outcome: undefined, completed: 0, message: undefined, text: "", finish: undefined, error: undefined, lastUpdatedAt: 0,
+  terminal: false, running: true, outcome: undefined, completed: 0, message: undefined, text: "", finish: undefined, error: undefined, lastUpdatedAt: 0,
 };
 
 const usage = (costUSD: number, steps: number): Usage => ({

@@ -18,7 +18,7 @@ import {
 } from "../lib/parallel.ts";
 import { upsertJobIn } from "../lib/state.ts";
 import { spawnJobProcess, startTaskWorker } from "../lib/task-launch.ts";
-import { createJobRecord, type JobLog } from "../lib/tracked-jobs.ts";
+import { createJobRecord, jobCancelled, type JobLog } from "../lib/tracked-jobs.ts";
 import type { ParallelApplyOutcome, ChildSpec, ParallelEntry } from "./domain/parallel.ts";
 import type { WorktreeInfo } from "./domain/worktree.ts";
 import { CommandFailedError, fromLegacy, NotFoundError, UsageError, type CompanionFailure } from "./errors.ts";
@@ -280,7 +280,7 @@ export const applyEntries = (workspace: string, entries: ReadonlyArray<ParallelE
   });
 
 export const isCancelled = (workspace: string, jobId: string): Effect.Effect<boolean> =>
-  Effect.sync(() => findJob(workspace, jobId)?.status === "cancelled");
+  Effect.sync(() => jobCancelled(workspace, jobId));
 
 /**
  * Run the parent's --setup command in a child's worktree before the child

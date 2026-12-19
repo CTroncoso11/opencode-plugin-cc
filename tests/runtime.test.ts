@@ -518,7 +518,7 @@ describe("progress hook", () => {
     upsertJob(workspace, { id: "task-hook", status: "running" });
     const ctx = createJobContext({ job: { id: "task-hook" }, workspace, client, sessionId: "s", options: { taskText: "x" } });
     const snapshot: ProgressSnapshot = {
-      terminal: false, outcome: undefined, completed: 0, message: undefined, text: "", finish: null, error: undefined, lastUpdatedAt: 0,
+      terminal: false, running: true, outcome: undefined, completed: 0, message: undefined, text: "", finish: null, error: undefined, lastUpdatedAt: 0,
     };
     await hook.onBeforePrompt?.(ctx);
     const started = Date.now();

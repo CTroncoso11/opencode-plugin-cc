@@ -23,7 +23,8 @@ import {
 
 export { getClaudeSessionId };
 
-const settleTimeout = (): number => Number(process.env["OPENCODE_SETTLE_TIMEOUT_MS"] ?? 5_000);
+/** How long an interrupted session may take to go idle (ms). */
+export const settleTimeout = (): number => Number(process.env["OPENCODE_SETTLE_TIMEOUT_MS"] ?? 5_000);
 
 
 const finishListeners = new Set<JobFinishedListener>();
@@ -105,6 +106,9 @@ export function jobLog(workspace: string, jobId: string): JobLog {
 /** Mark a job running in this process; a job cancelled before it started is refused. */
 const notCancelled = (job: JobData | undefined): boolean => job?.["status"] !== "cancelled";
 
+/** Whether a job was cancelled; the cancel then audits it, once the session stopped and its usage is known. */
+export const jobCancelled = (workspace: string, jobId: string): boolean => findJob(workspace, jobId)?.status === "cancelled";
+
 export function startTrackedJob(workspace: string, jobId: string): JobLog {
   if (!upsertJobWhen(workspace, { id: jobId, status: "running", pid: process.pid }, notCancelled)) {
     throw new Error(`Job ${jobId} was cancelled before it started.`);
@@ -169,7 +173,7 @@ export async function runTrackedJob<R extends TrackedResult>(workspace: string, 
     await announceFinished(workspace, job.id);
     throw error;
   } finally {
-    recordAudit(workspace, job.id);
+    if (!jobCancelled(workspace, job.id)) recordAudit(workspace, job.id);
   }
 }
 

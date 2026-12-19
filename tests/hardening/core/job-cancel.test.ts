@@ -12,7 +12,8 @@ import { readAudit } from "../../../plugins/opencode/src/lib/audit.ts";
 import { findJob, type StoredJob } from "../../../plugins/opencode/src/lib/job-control.ts";
 import { upsertJob } from "../../../plugins/opencode/src/lib/state.ts";
 import { createJobRecord } from "../../../plugins/opencode/src/lib/tracked-jobs.ts";
-import { serveV2 } from "../../v2-fixture.mjs";
+import { serveV2, type V2Options } from "../../v2-fixture.mjs";
+import { waitFor } from "../../support.ts";
 import { isolatedData, tempDir, withEnv } from "./harness.ts";
 
 const CLOCK_STEP_MS = 50;
@@ -38,25 +39,27 @@ function processes(world: ProcessWorld, killed: number[]) {
   });
 }
 
-async function setup(t: TestContext, world: ProcessWorld = {}) {
+async function setup(t: TestContext, world: ProcessWorld = {}, fixture: V2Options = {}) {
   isolatedData(t);
   const workspace = tempDir(t, "hard-core-cancel-ws");
-  const server = await serveV2(t);
+  const server = await serveV2(t, fixture);
   withEnv(t, { OPENCODE_SERVER_URL: server.baseUrl, OPENCODE_SERVER_PASSWORD: "fixture" });
   const killed: number[] = [];
   const layer = Layer.mergeAll(AuditLogLive, OpenCodeLive, StateStoreWithLock, processes(world, killed));
-  const run = <A>(effect: Effect.Effect<A, unknown, Layer.Success<typeof layer>>, advance?: Duration.Input) =>
-    Effect.runPromise(Effect.gen(function* () {
+  type Services = Layer.Success<typeof layer>;
+  /** Runs on the real clock, or with `advance` on a test clock moved by that time. */
+  const run = <A>(effect: Effect.Effect<A, unknown, Services>, advance?: Duration.Input) => {
+    if (advance === undefined) return Effect.runPromise(effect.pipe(Effect.provide(layer)));
+    return Effect.runPromise(Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(effect);
-      if (advance !== undefined) {
-        const total = Duration.toMillis(Duration.fromInputUnsafe(advance));
-        for (let elapsed = 0; elapsed < total && fiber.pollUnsafe() === undefined; elapsed += CLOCK_STEP_MS) {
-          yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
-          yield* TestClock.adjust(`${Math.min(CLOCK_STEP_MS, total - elapsed)} millis`);
-        }
+      const total = Duration.toMillis(Duration.fromInputUnsafe(advance));
+      for (let elapsed = 0; elapsed < total && fiber.pollUnsafe() === undefined; elapsed += CLOCK_STEP_MS) {
+        yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+        yield* TestClock.adjust(`${Math.min(CLOCK_STEP_MS, total - elapsed)} millis`);
       }
       return yield* Fiber.join(fiber);
     }).pipe(Effect.provide(Layer.mergeAll(layer, TestClock.layer()))));
+  };
   return { workspace, server, killed, run };
 }
 
@@ -132,8 +135,29 @@ test("a session the worker records while the cancel stops it is interrupted too"
   sessionId = server.sessionID;
   const job = createJobRecord(workspace, "task", { status: "running", pid: 4321 });
   jobId = job.id;
-  await run(cancel(workspace, stored(workspace, job.id)), "500 millis");
+  await run(cancel(workspace, stored(workspace, job.id)));
   assert.ok(server.calls.some((call) => call.path.endsWith("/interrupt")), "the late session was interrupted");
+  assert.equal(stored(workspace, job.id).status, "cancelled");
+});
+
+test("a prompt that starts after the first interrupt is interrupted until the session stays idle", async (t) => {
+  let promptRuns = false;
+  const { workspace, server, run } = await setup(t, { onKill: () => { promptRuns = true; } }, { active: () => promptRuns });
+  withEnv(t, { OPENCODE_SETTLE_TIMEOUT_MS: "20000" });
+  const interrupts = () => server.calls.filter((call) => call.path.endsWith("/interrupt")).length;
+  const job = createJobRecord(workspace, "task", { status: "running", pid: 4321, opencodeSessionId: server.sessionID });
+  const cancelled = run(cancel(workspace, stored(workspace, job.id)));
+  await waitFor("repeated interrupts while the prompt runs", () => interrupts() >= 3);
+  assert.deepEqual(readAudit({ workspace }), [], "nothing is recorded while the session still works");
+  promptRuns = false;
+  assert.deepEqual(await cancelled, [job.id]);
+  assert.equal(readAudit({ workspace }).length, 1);
+});
+
+test("a session that never goes idle holds the cancel only for a bounded time", async (t) => {
+  const { workspace, server, run } = await setup(t, {}, { active: true });
+  const job = createJobRecord(workspace, "task", { status: "running", opencodeSessionId: server.sessionID });
+  assert.deepEqual(await run(cancel(workspace, stored(workspace, job.id))), [job.id]);
   assert.equal(stored(workspace, job.id).status, "cancelled");
 });
 

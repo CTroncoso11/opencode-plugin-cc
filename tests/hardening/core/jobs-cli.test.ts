@@ -205,6 +205,7 @@ test("a cancel wins over a run that finishes or fails afterwards", async (t) => 
     return Promise.reject(new Error("died while stopping"));
   }), /died while stopping/);
   assert.equal(findJob("/w", failing.id)?.status, "cancelled");
+  assert.equal(findJob("/w", failing.id)?.["auditedAt"], undefined, "the cancel writes the audit line");
   assert.match(fs.readFileSync(jobLogPath("/w", failing.id), "utf8"), /\[failed\] .* died while stopping/);
   const cancelled = createJobRecord("/w", "task", { status: "cancelled" });
   assert.throws(() => startTrackedJob("/w", cancelled.id), /cancelled before it started/);

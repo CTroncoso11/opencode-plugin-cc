@@ -7,7 +7,7 @@ import { cleanupTmpDir, createTmpDir } from "../helpers.mjs";
 import { useDataDir } from "../support.ts";
 import { serveV2 } from "../v2-fixture.mjs";
 import { makeWorld, type World } from "./fakes.ts";
-import { runTask } from "../../plugins/opencode/src/core/task-runner.ts";
+import { runTask, trackedJob } from "../../plugins/opencode/src/core/task-runner.ts";
 import { cancel } from "../../plugins/opencode/src/core/job-cancel.ts";
 import { findJob } from "../../plugins/opencode/src/lib/job-control.ts";
 import { listJobHooks, registerJobHook, unregisterJobHook, type JobContext } from "../../plugins/opencode/src/lib/job-hooks.ts";
@@ -197,6 +197,16 @@ test("interrupting a run during a later turn aborts that turn and its session be
   assert.equal(turn.aborted, true);
   assert.deepEqual(recorder.aborted, [recorder.prompts[0]?.sessionId]);
   assert.equal(findJob(workspace, job.id)?.errorMessage, "The task run was interrupted.");
+});
+
+test("a run that was cancelled leaves the audit line to the cancel", async (t) => {
+  const { workspace, job, layer, recorder } = await setup(t);
+  const cancelled = trackedJob(workspace, job.id, () => Effect.suspend(() => {
+    upsertJob(workspace, { id: job.id, status: "cancelled" });
+    return Effect.interrupt;
+  }));
+  assert.ok(Exit.isFailure(await Effect.runPromise(Effect.exit(cancelled).pipe(Effect.provide(layer)))));
+  assert.deepEqual(recorder.audited, []);
 });
 
 test("a task that starts over the daily budget never sends its prompt", async (t) => {

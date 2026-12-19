@@ -12,7 +12,7 @@ import { watchdogStopKind } from "../lib/jobs.ts";
 import { extractResponseText, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import { jobDataPath } from "../lib/state.ts";
 import {
-  announceFinished, cancelledBeforeFinish, completeJobIn, failTrackedJob, recordOutcome, startTrackedJob, summaryOf,
+  announceFinished, cancelledBeforeFinish, completeJobIn, failTrackedJob, jobCancelled, recordOutcome, startTrackedJob, summaryOf,
   type JobLog, type RunOutcome, type TrackedResult,
 } from "../lib/tracked-jobs.ts";
 import { planBudget, withBudgetWatch, type BudgetWatchInput } from "./budget-watch.ts";
@@ -58,7 +58,8 @@ const classify = (failure: CompanionFailure): CompanionFailure => {
 /**
  * Run a job with its lifecycle: running, then completed with the body's
  * result, or failed with its error (a cancel wins over both). Finished
- * listeners and the audit line see every ending, interruption included.
+ * listeners see every ending, interruption included; so does the audit line,
+ * except for a cancelled job, which the cancel audits.
  */
 export const trackedJob = <A extends TrackedResult, R>(
   workspace: string,
@@ -85,7 +86,8 @@ export const trackedJob = <A extends TrackedResult, R>(
       yield* Effect.promise(() => announceFinished(workspace, jobId));
       return result;
     });
-    return yield* run.pipe(Effect.onError(finish), Effect.ensuring(audit.recordJob(workspace, jobId)));
+    const record = Effect.suspend(() => (jobCancelled(workspace, jobId) ? Effect.void : audit.recordJob(workspace, jobId)));
+    return yield* run.pipe(Effect.onError(finish), Effect.ensuring(record));
   });
 
 /** What a task asks for; `worktreeBefore` (an escalation retry) counts changed files from an earlier snapshot. */

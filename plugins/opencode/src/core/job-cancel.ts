@@ -7,16 +7,18 @@ import { Effect, Layer, Schedule } from "effect";
 import { recordStoppedJob } from "../lib/isolation.ts";
 import { lastAttempt } from "../lib/attempts.ts";
 import { activeChildJobs, findJob, isActiveJob, type StoredJob } from "../lib/job-control.ts";
-import { recordJobOutcome } from "../lib/tracked-jobs.ts";
+import type { CompanionClient } from "../lib/opencode-server.ts";
+import { recordJobOutcome, settleTimeout } from "../lib/tracked-jobs.ts";
 import type { CompanionFailure } from "./errors.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
-import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
+import { OpenCode, OpenCodeLive, request } from "./services/OpenCode.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { nowIso } from "./time.ts";
 
 export const WORKER_EXIT_WAIT = "3 seconds";
 const WORKER_POLL = Schedule.spaced("100 millis");
+const SESSION_POLL = "250 millis";
 const COMPANION_SCRIPT_NAME = "opencode-companion.";
 const DEFAULT_REASON = "Cancelled by user";
 
@@ -28,24 +30,36 @@ const markCancelled = (workspace: string, id: string, reason: string) =>
     yield* (yield* StateStore).upsertJob(workspace, { id, status: "cancelled", phase: "cancelled", completedAt, errorMessage: reason, inbox: [] });
   });
 
-/**
- * Abort the session the job record names now, unless it is `done`, and
- * store its usage and changes. The session id, or null.
- */
-const abortSession = (workspace: string, job: StoredJob, done: string | null = null) =>
+/** Use a client of the running server with the session the job record names now; a job without one is skipped. Never fails. */
+const withSession = (workspace: string, job: StoredJob, use: (client: CompanionClient, sessionId: string, current: StoredJob) => Effect.Effect<void, unknown, OpenCode>) =>
   Effect.gen(function* () {
     const current = findJob(workspace, job.id) ?? job;
-    const sessionId = current.opencodeSessionId ?? null;
-    if (!sessionId || sessionId === done) return sessionId;
-    yield* (yield* OpenCode).client(workspace, { start: false }).pipe(
-      Effect.flatMap((client) => Effect.tryPromise(async () => {
-        await client.abortSession(sessionId);
-        await recordJobOutcome(workspace, current, client);
-      })),
-      Effect.ignore,
-    );
-    return sessionId;
-  });
+    const sessionId = current.opencodeSessionId;
+    if (!sessionId) return;
+    const client = yield* (yield* OpenCode).client(workspace, { start: false });
+    yield* use(client, sessionId, current);
+  }).pipe(Effect.ignore);
+
+const interrupt = (client: CompanionClient, sessionId: string) =>
+  Effect.flatMap(OpenCode, (opencode) => opencode.abortSession(client, sessionId));
+
+/**
+ * Interrupt the session until it stays idle. The server drops an interrupt
+ * that arrives before the prompt it should stop, so one interrupt and one
+ * idle answer are not enough.
+ */
+const quietSession = (client: CompanionClient, sessionId: string) => {
+  const isQuiet = interrupt(client, sessionId).pipe(
+    Effect.andThen(request((signal) => client.readSessionResult(sessionId, 0, signal))),
+    Effect.map((result) => !result.running),
+  );
+  const staysQuiet = isQuiet.pipe(Effect.flatMap((quiet) => (quiet ? Effect.delay(isQuiet, SESSION_POLL) : Effect.succeed(false))));
+  return staysQuiet.pipe(
+    Effect.repeat({ schedule: Schedule.spaced(SESSION_POLL), until: (quiet) => quiet }),
+    Effect.timeoutOption(settleTimeout()),
+    Effect.ignore,
+  );
+};
 
 /** Store the end snapshot of a stopped job and audit it. */
 const recordStopped = (workspace: string, jobId: string) =>
@@ -54,9 +68,11 @@ const recordStopped = (workspace: string, jobId: string) =>
     yield* (yield* AuditLog).recordJob(workspace, jobId);
   });
 
-/** Abort the job's session, then store its usage, changes and end snapshot, and audit it. */
+/** Stop the session of a job without a worker, then store its usage, changes and end snapshot, and audit it. */
 const abortJob = (workspace: string, job: StoredJob) =>
-  abortSession(workspace, job).pipe(Effect.andThen(recordStopped(workspace, job.id)));
+  withSession(workspace, job, (client, sessionId, current) => quietSession(client, sessionId).pipe(
+    Effect.andThen(Effect.promise(() => recordJobOutcome(workspace, current, client))),
+  )).pipe(Effect.andThen(recordStopped(workspace, job.id)));
 
 /**
  * Stop the job's worker with the processes it started, and wait briefly for
@@ -83,12 +99,11 @@ export const cancel = (workspace: string, job: StoredJob, reason = DEFAULT_REASO
     // Marked first: a worker that sees the abort then keeps the status and
     // does not start an escalation retry.
     yield* markCancelled(workspace, job.id, reason);
-    const aborted = yield* abortSession(workspace, job);
+    yield* withSession(workspace, job, interrupt);
     const stopped = yield* stopWorker(findJob(workspace, job.id)?.pid ?? job.pid);
-    // The worker may have recorded its session and sent the prompt after the
-    // first read: once it is gone, that session is aborted too.
-    if (stopped) yield* abortSession(workspace, job, aborted);
-    yield* recordStopped(workspace, job.id);
+    // Only now: the worker may have recorded its session or sent the prompt
+    // after the first interrupt.
+    yield* abortJob(workspace, job);
     if (stopped) {
       // A retry created while the worker was stopping belongs to the same chain.
       const next = (id: string) => {
