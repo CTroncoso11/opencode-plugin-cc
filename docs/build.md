@@ -14,6 +14,7 @@ at runtime.
 | `plugins/opencode/src/core/` | The Effect core: domain types, services, and every subcommand |
 | `plugins/opencode/src/mcp/` | The MCP server: the stdio protocol (`json-rpc.ts`) and the tools (`tools.ts`) |
 | `plugins/opencode/scripts/run.sh` | The launcher |
+| `plugins/opencode/scripts/mcp`, `mcp.cmd` | Start the MCP server; Windows runs the `.cmd`, without `sh` |
 | `plugins/opencode/.mcp.json` | Registers the MCP server with Claude Code |
 | `plugins/opencode/dist/` | Build output: one `<entry>.mjs` bundle (plus `.map`) per entry point, `chunks/` with code they share or load lazily, `api.d.ts` and `THIRD_PARTY_LICENSES.txt`. Not committed. |
 | `scripts/build.ts` | Bundles the entry points with `Bun.build` |

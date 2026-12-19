@@ -1,5 +1,5 @@
 // The plugin's MCP server over stdio: the code mode API as a few typed tools.
-// Claude Code starts it from .mcp.json with `sh run.sh mcp-server.mjs`. The
+// Claude Code starts it from .mcp.json through scripts/mcp (mcp.cmd on Windows). The
 // tools (and the core behind them) load on the first tools/list or tools/call.
 
 import fs from "node:fs";

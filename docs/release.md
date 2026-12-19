@@ -34,9 +34,10 @@ The `release` branch holds only the built tree:
 .gitattributes                       "* -text": files check out byte for byte
 CHANGELOG.md  LICENSE  NOTICE  README.md
 plugins/opencode/.claude-plugin/plugin.json
-plugins/opencode/.mcp.json           the MCP server, started through run.sh
+plugins/opencode/.mcp.json           the MCP server, started through scripts/mcp
 plugins/opencode/{agents,commands,hooks,prompts,skills}/
-plugins/opencode/scripts/run.sh      the only script; it runs dist/<entry>.mjs
+plugins/opencode/scripts/run.sh      the launcher; it runs dist/<entry>.mjs
+plugins/opencode/scripts/mcp(.cmd)   start the MCP server (.cmd on Windows)
 plugins/opencode/dist/*.mjs(.map)    one bundle per entry point
 plugins/opencode/dist/THIRD_PARTY_LICENSES.txt   licenses of the bundled packages
 ```
@@ -178,7 +179,7 @@ It also checks that the version fields agree, that `plugin.json` and
 path and every `run.sh <entry>` in commands, skills, agents and hooks exists in
 the tree, that hooks start through `run.sh`, that each MCP server in
 `.mcp.json` (or in `mcpServers` of `plugin.json`) starts as
-`sh ${CLAUDE_PLUGIN_ROOT}/scripts/run.sh <entry>.mjs` with the entry in `dist/`
+`${CLAUDE_PLUGIN_ROOT}/scripts/mcp` with its entry in `dist/`
 (the smoke test then calls `initialize`, `tools/list` and the status tool),
 that `scripts/` holds nothing
 else and that `src/` is not shipped (so `run.sh` can only run `dist/`), that `dist/THIRD_PARTY_LICENSES.txt`

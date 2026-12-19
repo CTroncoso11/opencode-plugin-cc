@@ -767,15 +767,19 @@ as MCP tools over stdio. `plugins/opencode/.mcp.json` registers it as the
 server `opencode`:
 
 ```json
-{ "mcpServers": { "opencode": { "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run.sh", "mcp-server.mjs"] } } }
+{ "mcpServers": { "opencode": { "command": "${CLAUDE_PLUGIN_ROOT}/scripts/mcp" } } }
 ```
+
+On Linux and macOS this runs `scripts/mcp`, which calls `run.sh`. On Windows it
+runs `scripts/mcp.cmd`: Claude Code starts MCP servers outside Git Bash, where
+`sh` is usually not on `PATH`.
 
 Claude Code starts it in the project folder with `CLAUDE_PROJECT_DIR`,
 `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA` set, names it
 `plugin:opencode:opencode` in `/mcp`, and names its tools
 `mcp__plugin_opencode_opencode__<tool>` in permission rules and hook matchers.
 `scripts/release-dry-run.mjs` fails when a server of the plugin does not start
-as `sh ${CLAUDE_PLUGIN_ROOT}/scripts/run.sh <entry>.mjs` with the entry in
+through `${CLAUDE_PLUGIN_ROOT}/scripts/mcp` with its entry in
 `dist/`, and starts each one from the extracted release under Node and Bun
 (initialize, tools/list, the status tool).
 

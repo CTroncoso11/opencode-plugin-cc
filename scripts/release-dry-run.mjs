@@ -45,8 +45,11 @@ try {
 }
 console.log(JSON.stringify({ jobs: jobs.length, missing, args: process.argv.slice(2) }));
 `;
-/** How a plugin MCP server must start: through the launcher, so it runs dist/ with the runtime run.sh picks. */
-const MCP_LAUNCHER = "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh";
+/** How the plugin MCP server must start: `mcp` on Linux and macOS, its twin `mcp.cmd` on Windows. Neither needs sh on PATH in Windows. */
+const MCP_LAUNCHER = "${CLAUDE_PLUGIN_ROOT}/scripts/mcp";
+/** The scripts a release ships, and the ones that must stay executable. */
+const SHIPPED_SCRIPTS = ["mcp", "mcp.cmd", "run.sh"];
+const EXECUTABLE_SCRIPTS = ["mcp", "run.sh"];
 /** The tools the plugin's MCP server lists. */
 const MCP_TOOLS = ["task", "wait", "status", "result", "cancel", "apply", "discard", "review", "cost"];
 /** Source maps stay out of the release tree and zip; they ship as their own asset. */
@@ -100,7 +103,7 @@ const posix = (file) => file.split(path.sep).join("/");
 function shipped(file) {
   if (!file.startsWith(PLUGIN_PREFIX)) return true;
   const inPlugin = file.slice(PLUGIN_PREFIX.length);
-  if (inPlugin === "scripts/run.sh") return true;
+  if (SHIPPED_SCRIPTS.some((name) => inPlugin === `scripts/${name}`)) return true;
   return !/^(?:src|scripts|dist|node_modules)\//.test(inPlugin) && inPlugin !== "package.json" && inPlugin !== "package-lock.json";
 }
 
@@ -259,18 +262,14 @@ function mcpServers(pluginDir, manifest, errors) {
 }
 
 /**
- * A stdio MCP server must start as `sh ${CLAUDE_PLUGIN_ROOT}/scripts/run.sh <entry>.mjs`, with the entry in dist/.
+ * The stdio MCP server must start through scripts/mcp, with its entry in dist/.
  * @param {string} pluginDir
  * @param {McpServerEntry} server
  * @returns {string | undefined} the problem, if any
  */
 function mcpServerProblem(pluginDir, server) {
-  const args = Array.isArray(server.args) ? server.args : [];
-  const entry = args[1];
-  if (server.command !== "sh" || args[0] !== MCP_LAUNCHER || typeof entry !== "string" || !entry.endsWith(".mjs")) {
-    return `MCP server "${server.name}" must start as "sh" with args ["${MCP_LAUNCHER}", "<entry>.mjs", ...].`;
-  }
-  if (!fs.existsSync(path.join(pluginDir, "dist", entry))) return `MCP server "${server.name}" needs dist/${entry}, which is missing.`;
+  if (server.command !== MCP_LAUNCHER) return `MCP server "${server.name}" must start as "${MCP_LAUNCHER}".`;
+  if (!fs.existsSync(path.join(pluginDir, "dist", "mcp-server.mjs"))) return `MCP server "${server.name}" needs dist/mcp-server.mjs, which is missing.`;
   return undefined;
 }
 
@@ -328,7 +327,7 @@ function validateTree(dir, version) {
 
     if (fs.existsSync(path.join(pluginDir, "package.json"))) errors.push(`${label}: package.json is shipped; the bundles must not need one.`);
     const scripts = fs.existsSync(path.join(pluginDir, "scripts")) ? fs.readdirSync(path.join(pluginDir, "scripts")) : [];
-    if (scripts.join() !== "run.sh") errors.push(`${label}: scripts/ must hold only run.sh (found ${scripts.join(", ")}).`);
+    if (scripts.sort().join() !== SHIPPED_SCRIPTS.join()) errors.push(`${label}: scripts/ must hold only ${SHIPPED_SCRIPTS.join(", ")} (found ${scripts.join(", ")}).`);
     if (fs.existsSync(path.join(pluginDir, "src"))) errors.push(`${label}: src/ is shipped; the launcher must run dist/ only.`);
 
     const servers = mcpServers(pluginDir, manifest, errors);
@@ -463,7 +462,7 @@ async function mcpSmokeTest(dir, runtimes) {
         for (const name of ["CLAUDE_PLUGIN_DATA", "NODE_PATH", "OPENCODE_COMPANION_FROM_SOURCE"]) delete env[name];
         if (runtime.kind === "node") env.PATH = `${path.dirname(runtime.bin)}${path.delimiter}${process.env.PATH ?? ""}`;
         const start = performance.now();
-        const client = startMcpServer(String(server.command), args, { cwd: workspace, env });
+        const client = startMcpServer(String(server.command).replace("${CLAUDE_PLUGIN_ROOT}", pluginRoot), args, { cwd: workspace, env });
         const label = `[${runtime.label}] MCP server "${server.name}"`;
         try {
           const initialized = await client.request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "release-dry-run", version: "1" } });
@@ -585,7 +584,9 @@ async function main() {
   const clone = path.join(out, "clone");
   runOk("git", ["-c", "core.autocrlf=true", "clone", "-q", "--branch", tag, posix(remote), posix(clone)]);
   assertSameFiles(`A clone of ${tag}`, clone, entries, [".git"]);
-  if (!runOk("git", ["-C", clone, "ls-files", "-s", `${PLUGIN_PREFIX}scripts/run.sh`]).startsWith("100755")) throw new Error("run.sh is not executable in the release commit.");
+  for (const name of EXECUTABLE_SCRIPTS) {
+    if (!runOk("git", ["-C", clone, "ls-files", "-s", `${PLUGIN_PREFIX}scripts/${name}`]).startsWith("100755")) throw new Error(`scripts/${name} is not executable in the release commit.`);
+  }
   console.log(`  ok  a clone of ${tag} matches the release tree byte for byte`);
 
   console.log(`

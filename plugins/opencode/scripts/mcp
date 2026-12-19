@@ -1,0 +1,4 @@
+#!/bin/sh
+# Start the MCP server on Linux and macOS. .mcp.json names this file without an
+# extension; Windows, which often has no sh on PATH, then runs mcp.cmd instead.
+exec sh "$(dirname -- "$0")/run.sh" mcp-server.mjs "$@"

@@ -4,6 +4,7 @@
 // what the server sends without an id (notifications).
 
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import { createInterface } from "node:readline";
 
 /**
@@ -36,6 +37,20 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const isMessage = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
+ * Spawn a command as Claude Code does: on Windows a script without an extension runs its .cmd twin.
+ * @param {string} command
+ * @param {ReadonlyArray<string>} args
+ * @param {{ cwd: string | undefined, env: NodeJS.ProcessEnv }} options
+ */
+function spawnServer(command, args, options) {
+  const settings = { ...options, stdio: /** @type {["pipe", "pipe", "pipe"]} */ (["pipe", "pipe", "pipe"]), windowsHide: true };
+  const twin = `${command}.cmd`;
+  if (process.platform !== "win32" || !fs.existsSync(twin)) return spawn(command, [...args], settings);
+  const line = [twin.replaceAll("/", "\\"), ...args].map((part) => `"${part}"`).join(" ");
+  return spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `"${line}"`], { ...settings, windowsVerbatimArguments: true });
+}
+
+/**
  * Start an MCP server process and talk to it over stdin and stdout.
  * @param {string} command
  * @param {ReadonlyArray<string>} args
@@ -43,7 +58,7 @@ const isMessage = (value) => typeof value === "object" && value !== null && !Arr
  * @returns {McpClient}
  */
 export function startMcpServer(command, args, { cwd, env } = {}) {
-  const child = spawn(command, [...args], { cwd, env: env ?? process.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const child = spawnServer(command, args, { cwd, env: env ?? process.env });
   /** @type {Map<string | number, (message: McpMessage) => void>} */
   const waiting = new Map();
   /** @type {McpMessage[]} */

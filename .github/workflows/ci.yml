@@ -61,7 +61,7 @@ jobs:
       - name: Build and check the release artifact
         run: node scripts/release-dry-run.mjs --skip-build --out "$RUNNER_TEMP/release"
       - name: Check shell syntax
-        run: bash -n install.sh && sh -n scripts/publish-release.sh && sh -n plugins/opencode/scripts/run.sh
+        run: bash -n install.sh && sh -n scripts/publish-release.sh && sh -n plugins/opencode/scripts/run.sh && sh -n plugins/opencode/scripts/mcp
 
   client:
     name: node ${{ matrix.node }} / client ${{ matrix.client }}

@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, it, type TestContext } from "node:test";
 import * as oc from "../plugins/opencode/src/api.ts";
 import { isRecord, type JsonRecord } from "../plugins/opencode/src/lib/json.ts";
+import { resolveExecutable } from "../plugins/opencode/src/lib/process.ts";
 import { runCommand } from "./promise-api/process.ts";
 import { createJobRecord } from "../plugins/opencode/src/lib/tracked-jobs.ts";
 import { startMcpServer } from "../scripts/mcp-client.mjs";
@@ -79,15 +80,19 @@ describe("MCP server: protocol", () => {
     assert.ok(size <= DEFINITION_BUDGET, `the tool definitions and instructions take ${size} characters, over the budget of ${DEFINITION_BUDGET}`);
   });
 
-  it("starts from the .mcp.json registration through run.sh", async (t) => {
+  it("starts from the .mcp.json registration, on Windows without sh on PATH", async (t) => {
     const config: unknown = JSON.parse(fs.readFileSync(path.join(PLUGIN, ".mcp.json"), "utf8"));
     const server = field(config, "mcpServers", "opencode");
     const command = field(server, "command");
-    const args = field(server, "args");
-    assert.equal(command, "sh");
-    assert.ok(Array.isArray(args) && args.every((arg) => typeof arg === "string"));
-    const root = PLUGIN.replace(/\\/g, "/");
-    const client = startMcpServer("sh", args.map((arg: string) => arg.replace("${CLAUDE_PLUGIN_ROOT}", root)), { env: { ...process.env, OPENCODE_COMPANION_FROM_SOURCE: "0" } });
+    assert.equal(command, "${CLAUDE_PLUGIN_ROOT}/scripts/mcp");
+    assert.equal(field(server, "args"), undefined);
+    const env: NodeJS.ProcessEnv = { ...process.env, OPENCODE_COMPANION_FROM_SOURCE: "0" };
+    if (process.platform === "win32") {
+      for (const name of Object.keys(env)) if (name.toUpperCase() === "PATH") delete env[name];
+      env["PATH"] = path.dirname(process.execPath);
+      assert.equal(resolveExecutable("sh", { env: { PATH: env["PATH"] } }), null);
+    }
+    const client = startMcpServer(`${PLUGIN.replaceAll("\\", "/")}/scripts/mcp`, [], { env });
     t.after(() => client.close());
     const initialized = resultOf(await client.request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "test", version: "1" } }));
     assert.equal(initialized["protocolVersion"], "2024-11-05");
