@@ -1,8 +1,8 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "ctroncoso-opencode-plugin-cc",
-  "version": "3.1.0",
-  "description": "OpenCode plugin for Claude Code (needs an OpenCode 2.x server): delegate tasks and run code reviews with OpenCode.",
+  "version": "3.2.0",
+  "description": "OpenCode for Claude Code: delegate coding, research and code reviews to any model OpenCode can run. Needs an OpenCode 2.x server.",
   "owner": {
     "name": "Cristian Troncoso",
     "url": "https://github.com/CTroncoso11"
@@ -10,7 +10,8 @@
   "plugins": [
     {
       "name": "opencode",
-      "description": "Use OpenCode from Claude Code to review code or delegate tasks. Plugin 3.x; needs an OpenCode 2.x server.",
+      "displayName": "OpenCode for Claude Code",
+      "description": "Multi-model agent orchestration for Claude Code through OpenCode V2. Delegate coding, research and code reviews to local or cloud-based LLMs with parallel execution, persistent sessions, adaptive routing and cost controls.",
       "author": {
         "name": "Cristian Troncoso",
         "url": "https://github.com/CTroncoso11"
@@ -18,8 +19,25 @@
       "homepage": "https://github.com/CTroncoso11/opencode-plugin-cc",
       "repository": "https://github.com/CTroncoso11/opencode-plugin-cc",
       "license": "Apache-2.0",
-      "source": "./plugins/opencode",
-      "category": "development"
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/CTroncoso11/opencode-plugin-cc.git",
+        "path": "plugins/opencode",
+        "ref": "release"
+      },
+      "category": "development",
+      "keywords": [
+        "opencode",
+        "claude-code",
+        "multi-agent",
+        "agent-orchestration",
+        "local-llm",
+        "code-review",
+        "task-delegation",
+        "multi-model",
+        "mcp",
+        "workflows"
+      ]
     }
   ]
 }

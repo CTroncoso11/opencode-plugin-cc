@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { createTmpDir, cleanupTmpDir } from "./helpers.mjs";
+import { sourceProblems, withPluginSource, writeLocalMarketplace } from "../scripts/marketplace.mjs";
 import { parseJsonPath, syncVersions, versionTargets } from "../scripts/version.mjs";
 import { createZip, readZip } from "../scripts/zip.mjs";
 
@@ -83,4 +84,34 @@ test("createZip is reproducible and readZip restores names, bytes and modes", ()
   const corrupt = Buffer.from(zip);
   corrupt[40] = (corrupt[40] ?? 0) ^ 0xff;
   assert.throws(() => readZip(corrupt));
+});
+
+test("the marketplace on main installs the compiled plugin of the release branch", () => {
+  const text = fs.readFileSync(".claude-plugin/marketplace.json", "utf8");
+  assert.deepEqual(sourceProblems(text), []);
+  assert.match(sourceProblems(withPluginSource(text, "./plugins/opencode")).join("\n"), /git-subdir/);
+  assert.match(sourceProblems(text.replace('"ref": "release"', '"ref": "main"')).join("\n"), /source\.ref is "main", not "release"/);
+});
+
+test("the release and local marketplaces differ from main only in the plugin source", (t) => {
+  const text = fs.readFileSync(".claude-plugin/marketplace.json", "utf8");
+  const main = JSON.parse(text);
+  const release = JSON.parse(withPluginSource(text, "./plugins/opencode"));
+  assert.equal(release.plugins[0].source, "./plugins/opencode");
+  assert.deepEqual({ ...release, plugins: [{ ...release.plugins[0], source: main.plugins[0].source }] }, main);
+
+  const root = createTmpDir("opencode-marketplace");
+  t.after(() => cleanupTmpDir(root));
+  fs.cpSync(".claude-plugin", path.join(root, ".claude-plugin"), { recursive: true });
+  const local = JSON.parse(fs.readFileSync(path.join(writeLocalMarketplace(root), ".claude-plugin/marketplace.json"), "utf8"));
+  assert.equal(local.name, main.name);
+  assert.equal(local.plugins[0].source, "./opencode");
+});
+
+test("the marketplace entry and plugin.json describe the plugin the same way", () => {
+  const entry = JSON.parse(fs.readFileSync(".claude-plugin/marketplace.json", "utf8")).plugins[0];
+  const manifest = JSON.parse(fs.readFileSync("plugins/opencode/.claude-plugin/plugin.json", "utf8"));
+  for (const field of ["name", "displayName", "description", "author", "homepage", "repository", "license", "keywords"]) {
+    assert.deepEqual(entry[field], manifest[field], field);
+  }
 });

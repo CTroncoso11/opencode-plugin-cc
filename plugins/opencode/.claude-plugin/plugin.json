@@ -1,12 +1,25 @@
 {
   "name": "opencode",
-  "version": "3.1.0",
-  "description": "Use OpenCode from Claude Code to review code or delegate tasks. Plugin 3.x; needs an OpenCode 2.x server.",
+  "version": "3.2.0",
+  "displayName": "OpenCode for Claude Code",
+  "description": "Multi-model agent orchestration for Claude Code through OpenCode V2. Delegate coding, research and code reviews to local or cloud-based LLMs with parallel execution, persistent sessions, adaptive routing and cost controls.",
   "author": {
     "name": "Cristian Troncoso",
     "url": "https://github.com/CTroncoso11"
   },
   "homepage": "https://github.com/CTroncoso11/opencode-plugin-cc",
   "repository": "https://github.com/CTroncoso11/opencode-plugin-cc",
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "keywords": [
+    "opencode",
+    "claude-code",
+    "multi-agent",
+    "agent-orchestration",
+    "local-llm",
+    "code-review",
+    "task-delegation",
+    "multi-model",
+    "mcp",
+    "workflows"
+  ]
 }

@@ -22,15 +22,15 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import ts from "typescript";
+import { MARKETPLACE_FILE, PLUGIN_PATH, RELEASE_BRANCH, sourceProblems, withPluginSource } from "./marketplace.mjs";
 import { startMcpServer } from "./mcp-client.mjs";
 import { LICENSES_FILE, listFiles, unlicensedPackages } from "./third-party.mjs";
 import { isRecord, syncVersions } from "./version.mjs";
 import { createZip, readZip } from "./zip.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const PLUGIN_PREFIX = "plugins/opencode/";
+const PLUGIN_PREFIX = `${PLUGIN_PATH}/`;
 const ROOT_FILES = ["LICENSE", "NOTICE", "README.md", "CHANGELOG.md"];
-const RELEASE_BRANCH = "release";
 const COMPANION = "opencode-companion.mjs";
 /** The code mode files a release ships in dist/. */
 const CODE_MODE_FILES = ["api.mjs", "api.d.ts", "script-runner.mjs"];
@@ -105,8 +105,9 @@ function shipped(file) {
 }
 
 /**
- * Tracked files as the index holds them (line endings as committed), plus the
- * bundles in dist/ without their source maps.
+ * Tracked files as the index holds them (line endings as committed), with the
+ * marketplace pointing at the plugin next to it, plus the bundles in dist/
+ * without their source maps.
  * @returns {ZipEntry[]}
  */
 function releaseEntries() {
@@ -129,7 +130,15 @@ function releaseEntries() {
   for (const file of staged) {
     const headerEnd = blobs.stdout.indexOf(0x0a, cursor);
     const size = Number(blobs.stdout.toString("utf8", cursor, headerEnd).split(" ")[2]);
-    entries.push({ name: file.name, mode: file.mode, data: blobs.stdout.subarray(headerEnd + 1, headerEnd + 1 + size) });
+    const data = blobs.stdout.subarray(headerEnd + 1, headerEnd + 1 + size);
+    if (file.name === MARKETPLACE_FILE) {
+      const problems = sourceProblems(data.toString("utf8"));
+      if (problems.length > 0) throw new Error(problems.join("\n"));
+    }
+    entries.push({
+      name: file.name, mode: file.mode,
+      data: file.name === MARKETPLACE_FILE ? Buffer.from(withPluginSource(data.toString("utf8"), `./${PLUGIN_PATH}`)) : data,
+    });
     cursor = headerEnd + 1 + size + 1;
   }
 
@@ -588,7 +597,7 @@ CI would publish:
           ${mapsZipName}  sha256 ${mapsSha256}
           SHA256SUMS
 Users install it with:
-  /plugin marketplace add CTroncoso11/opencode-plugin-cc#${RELEASE_BRANCH}     (latest release)
+  /plugin marketplace add CTroncoso11/opencode-plugin-cc     (latest release)
   /plugin marketplace add CTroncoso11/opencode-plugin-cc#${tag}   (this release only)`);
 }
 
