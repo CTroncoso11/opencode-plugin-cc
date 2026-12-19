@@ -2,10 +2,11 @@
 
 import { Console, Duration, Effect } from "effect";
 import { EXIT } from "../../lib/errors.ts";
-import { pingWarm, stopWarm, warmSocketPath, warmVersion } from "../../lib/warm-client.ts";
+import { warmSocketPath, warmVersion } from "../../lib/warm-client.ts";
 import { commandInput, defineOptions, Flag } from "../cli.ts";
 import { CommandFailedError, UsageError } from "../errors.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
+import { pingWarm, stopWarm } from "../warm-client.ts";
 import { runWarmRequest, serveWarm } from "../warm.ts";
 
 export const DaemonOptions = defineOptions({ json: Flag });
@@ -36,7 +37,7 @@ const serve = (json: boolean) =>
 const status = (json: boolean) =>
   Effect.gen(function* () {
     const socket = warmSocketPath();
-    const pong = yield* Effect.promise(() => pingWarm(socket));
+    const pong = yield* pingWarm(socket);
     const current = warmVersion();
     if (json) {
       yield* Console.log(JSON.stringify({ running: pong !== null, socket, pid: pong?.pid ?? null, version: pong?.version ?? null, current: pong?.version === current }));
@@ -47,7 +48,7 @@ const status = (json: boolean) =>
 
 const stop = (json: boolean) =>
   Effect.gen(function* () {
-    const stopped = yield* Effect.promise(() => stopWarm());
+    const stopped = yield* stopWarm();
     yield* Console.log(json ? JSON.stringify({ stopped }) : stopped ? "The warm companion stops." : "The warm companion is not running.");
     return EXIT.OK;
   });

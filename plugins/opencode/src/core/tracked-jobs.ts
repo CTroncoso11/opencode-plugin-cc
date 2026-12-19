@@ -4,13 +4,10 @@
 // their names in src/lib/tracked-jobs.ts, which loads this module on first use.
 
 import { Cause, Effect, Layer, Option, Ref, Schedule } from "effect";
-import { sessionUsage } from "../lib/cost.ts";
 import type { StoredJob } from "../lib/job-control.ts";
 import { formatModel, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
-import { jobChanges } from "../lib/session-diff.ts";
 import { jobDataPath } from "../lib/state.ts";
 import { runSignal } from "../lib/run-signal.ts";
-import { sessionMessages } from "../lib/usage.ts";
 import {
   cancelledBeforeFinish, completeJobIn, failTrackedJob, finishedListeners, jobCancelled, jobUsageSince, settleTimeout, startTrackedJob, summaryOf,
   waitingListeners, type JobLog, type RunOutcome, type TrackedResult,
@@ -18,13 +15,23 @@ import {
 import type { JobFinishedListener } from "./domain/hooks.ts";
 import { attempt, attemptPromise, commandFailed, legacyErrorOf, type CompanionFailure } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
+import { jobChanges } from "./job-changes.ts";
+import { pricedUsage } from "./opencode/priced-usage.ts";
+import { promiseMessages, sessionMessages } from "./opencode/usage.ts";
 import { toPromise } from "./promise.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
+import { GitLive } from "./services/Git.ts";
+import { request as clientRequest } from "./services/OpenCode.ts";
+import { PriceCacheLive } from "./services/Pricing.ts";
+import { SettingsLive } from "./services/Settings.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
 import { nowIso } from "./time.ts";
 
 const INTERRUPTED = "The task run was interrupted.";
 const SETTLE_POLL = Schedule.spaced(250);
+
+/** What the measures of recordOutcome read: git, the settings and the price cache. */
+const measuring = Layer.mergeAll(GitLive, SettingsLive, PriceCacheLive);
 
 const announce = (listeners: ReadonlyArray<JobFinishedListener>, workspace: string, jobId: string) =>
   Effect.gen(function* () {
@@ -125,13 +132,16 @@ export const recordOutcome = (workspace: string, jobId: string, outcome: RunOutc
     if (!response) yield* settleSession(client, sessionId);
     const answered = responseField(response, "model");
     const model = formatModel(answered && typeof answered === "object" ? answered : null) ?? request.model ?? (yield* lastModel(client, sessionId));
-    const messages: unknown = yield* attemptPromise(() => sessionMessages(client, sessionId, sinceMs)).pipe(Effect.orElseSucceed((): unknown => null));
-    const window = Array.isArray(messages) ? { messages } : {};
-    const filesChanged: unknown = yield* attemptPromise(() => jobChanges({ directory, before: before ?? null, client, sessionId, sinceMs, ...window })).pipe(
-      Effect.orElseSucceed((): unknown => null),
-    );
+    const messages = yield* sessionMessages(promiseMessages(client), sessionId, sinceMs).pipe(Effect.orElseSucceed(() => null));
+    const window = messages ? { messages } : {};
+    const { filesChanged, usage } = yield* Effect.gen(function* () {
+      const changed = yield* jobChanges({ directory, before: before ?? null, client, sessionId, sinceMs, ...window });
+      const priced = yield* pricedUsage(
+        { messages: promiseMessages(client), listModels: clientRequest(() => client.listModels()) }, sessionId, sinceMs, model, messages, directory,
+      );
+      return { filesChanged: changed, usage: Option.getOrNull(priced) };
+    }).pipe(Effect.provide(measuring));
     const agent = responseField(response, "agent");
-    const usage: unknown = yield* attemptPromise(() => sessionUsage(client, sessionId, sinceMs, model, Array.isArray(messages) ? messages : null, directory));
     const resolvedAgent = typeof agent === "string" ? agent : request.agentName ?? null;
     yield* (yield* StateStore).upsertJob(workspace, {
       id: jobId,

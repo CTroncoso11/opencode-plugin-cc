@@ -12,11 +12,11 @@ import { keptLines, moveChainStart } from "../lib/audit-log-chain.ts";
 import { isStaleLock, releaseLock, tryAcquireLock } from "../lib/file-lock.ts";
 import { isRecord } from "../lib/json.ts";
 import { loadState, stateRoot } from "../lib/state.ts";
-import { discardJobWorktree } from "../lib/worktree.ts";
 import { DAY_MS } from "./domain/config.ts";
 import { stateError, type LockTimeoutError, type StateError } from "./errors.ts";
 import { writeTextAtomic } from "./fs.ts";
 import { lockFile } from "./services/FileLock.ts";
+import { Worktree } from "./services/Worktree.ts";
 
 /** The audit log keeps at least this many days: monthly budgets and quarterly reports read it. */
 export const AUDIT_KEEP_DAYS = 92;
@@ -139,13 +139,14 @@ export const resourceFields = ({ auditRemoved, orphanWorktrees, staleLocks }: Re
 });
 
 /** Prune the audit log and remove what killed processes left behind. */
-export const pruneResources = (workspace: string, { days, dryRun, now }: ResourceRequest): Effect.Effect<ResourceReport, StateError | LockTimeoutError> =>
+export const pruneResources = (workspace: string, { days, dryRun, now }: ResourceRequest): Effect.Effect<ResourceReport, StateError | LockTimeoutError, Worktree> =>
   Effect.gen(function* () {
+    const worktrees = yield* Worktree;
     const auditRemoved = yield* pruneAudit(workspace, auditCutoff(now, days), dryRun);
     const orphans = yield* orphanWorktrees(workspace, now);
     if (!dryRun) {
       yield* Effect.forEach(orphans, (folder) =>
-        Effect.promise(() => discardJobWorktree(workspace, { path: folder, branch: `opencode/${path.basename(folder)}`, base: "" }).catch(() => null)),
+        worktrees.discard(workspace, { path: folder, branch: `opencode/${path.basename(folder)}`, base: "" }).pipe(Effect.ignore),
       { discard: true });
     }
     const staleLocks = yield* sweepStaleLocks(workspace, dryRun);

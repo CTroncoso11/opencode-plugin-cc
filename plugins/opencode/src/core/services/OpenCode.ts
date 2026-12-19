@@ -124,6 +124,17 @@ const checkModel = (directory: string, model: string): Effect.Effect<boolean, Co
     return yield* validateModel((types) => api.listModels({ types }), model);
   });
 
+/** The healing programs load on first use, so the commands that never ask for an activity stay light. */
+const lastActivity = (sessionId: string, directory: string): Effect.Effect<Option.Option<Activity>> =>
+  Effect.gen(function* () {
+    const connected = yield* client(directory, { start: false });
+    const { lastActivityOf } = yield* Effect.tryPromise(() => import("../auto-heal.ts"));
+    return yield* lastActivityOf(connected, sessionId);
+  }).pipe(
+    Effect.orElseSucceed((): Activity | null => null),
+    Effect.map(Schema.decodeUnknownOption(Activity)),
+  );
+
 export const OpenCodeLive = Layer.succeed(OpenCode, {
   serverRunning: discovery.isServerRunning,
   endpoint: discovery.discoverServer.pipe(Effect.map((found) => Option.fromNullishOr(found?.url || undefined)), Effect.catch(() => Effect.succeed(Option.none()))),
@@ -134,10 +145,7 @@ export const OpenCodeLive = Layer.succeed(OpenCode, {
       Effect.flatMap((raw) => Schema.decodeUnknownEffect(ProviderList)(raw).pipe(Effect.mapError(toOpenCodeError))),
       Effect.map((list) => list.data.map((provider) => provider.id)),
     ),
-  lastActivity: (sessionId, directory) =>
-    Effect.promise(async (): Promise<unknown> => (await import("../../lib/auto-heal.ts")).getSessionLastActivity(sessionId, { cwd: directory })).pipe(
-      Effect.map(Schema.decodeUnknownOption(Activity)),
-    ),
+  lastActivity,
   backgroundJobs: (directory, sessionIds) =>
     Effect.gen(function* () {
       if (sessionIds.length === 0) return new Map();

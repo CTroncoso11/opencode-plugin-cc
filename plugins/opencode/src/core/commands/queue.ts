@@ -8,13 +8,12 @@ import {
   claimIn, enqueueIn, findItem, isRunnerAlive, newItem, reconcileQueue, updateItemIn, type QueueItem,
 } from "../../lib/queue.ts";
 import { generateJobId } from "../../lib/state.ts";
-import { startTaskWorker } from "../../lib/task-launch.ts";
 import { TASK_SCHEMA } from "../../lib/task-options.ts";
 import { createJobRecord } from "../../lib/tracked-jobs.ts";
 import { QueueOptions, type QueueFlags } from "../domain/flags.ts";
 import type { ParallelEntry } from "../domain/parallel.ts";
 import { CommandFailedError, NotFoundError, UsageError } from "../errors.ts";
-import { extendedCommandInput, legacy, legacyPromise, loadPacks } from "../legacy.ts";
+import { extendedCommandInput, legacy, loadPacks } from "../legacy.ts";
 import { runJobs } from "../job-wait.ts";
 import { checkModels, isCancelled, launchParent, saveEntries, settleChild } from "../parallel.ts";
 import { changeQueue, modifyQueue } from "../queue-file.ts";
@@ -24,6 +23,7 @@ import { JobHealerLive } from "../services/JobHealer.ts";
 import { ProcessLive } from "../services/Process.ts";
 import { StateStoreWithLock } from "../services/StateStore.ts";
 import { WorktreeLive } from "../services/Worktree.ts";
+import { startTaskWorker } from "../task-launch.ts";
 import { trackedJob } from "../task-runner.ts";
 import { nowIso } from "../time.ts";
 
@@ -164,7 +164,7 @@ const runQueue = (workspace: string, runnerId: string) =>
           yield* saveEntries(workspace, runnerId, entries, { title: queueTitle(entries.length) });
           yield* legacy(() => report("running", `Running ${item.id} as ${entry.jobId}`));
           yield* runJobs(workspace, [entry.jobId], {
-            start: (id) => legacyPromise(() => startTaskWorker(workspace, id)), concurrency: 1, shouldStop: cancelled,
+            start: (id) => startTaskWorker(workspace, id), concurrency: 1, shouldStop: cancelled,
           });
           const job = yield* settleChild(workspace, runnerId, entries, entries.length - 1);
           const status = job?.status ?? "missing";

@@ -3,18 +3,23 @@
 // the review before the Stop hook's own timeout (hooks.json gives it 900 s),
 // so the session is interrupted and its spend is still audited.
 
-import { Clock, Console, Duration, Effect, Exit, Layer } from "effect";
-import { sessionUsage } from "../lib/cost.ts";
+import { Clock, Console, Duration, Effect, Exit, Layer, Option } from "effect";
 import { extractResponseText, formatModel, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import { fillTemplate } from "../lib/prompt-template.ts";
-import { parseStopReviewOutput, resolveGateModel } from "../lib/review-gate.ts";
-import { attempt, commandFailed, defectsAsFailures, legacyErrorOfFailure, TimeoutExceededError, type CompanionFailure } from "./errors.ts";
+import { parseStopReviewOutput } from "../lib/review-gate.ts";
+import { attempt, defectsAsFailures, legacyErrorOfFailure, TimeoutExceededError, type CompanionFailure } from "./errors.ts";
+import { resolveGateModel } from "./gate-state.ts";
+import { pricedUsage } from "./opencode/priced-usage.ts";
+import { promiseMessages } from "./opencode/usage.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
-import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
+import { OpenCode, OpenCodeLive, request } from "./services/OpenCode.ts";
+import { PriceCacheLive } from "./services/Pricing.ts";
+import { SettingsLive } from "./services/Settings.ts";
 import { nowIso } from "./time.ts";
 
 const DEFAULT_TIMEOUT_MS = 840_000;
 const GATE_AGENT = "plan";
+const pricing = Layer.mergeAll(SettingsLive, PriceCacheLive);
 
 export interface GateReviewInput {
   readonly workspace: string;
@@ -47,7 +52,9 @@ const auditGate = (client: CompanionClient, workspace: string, sessionId: string
   Effect.gen(function* () {
     const response = Exit.isSuccess(exit) ? exit.value : null;
     const { model, agent } = answeredBy(response);
-    const usage: unknown = yield* Effect.promise((): Promise<unknown> => sessionUsage(client, sessionId, 0, model).catch(() => null));
+    const usage = yield* pricedUsage(
+      { messages: promiseMessages(client), listModels: request(() => client.listModels()) }, sessionId, 0, model, null, process.cwd(),
+    ).pipe(Effect.map(Option.getOrNull), Effect.provide(pricing));
     yield* (yield* AuditLog).append(workspace, {
       type: "gate",
       title: "Stop review gate",
@@ -85,7 +92,7 @@ export const gateReview = (input: GateReviewInput): Effect.Effect<GateOutcome, C
     const opencode = yield* OpenCode;
     const createdAt = yield* nowIso;
     const client = yield* opencode.client(input.workspace);
-    const { model, note } = yield* Effect.tryPromise({ try: () => resolveGateModel(client, input.workspace), catch: commandFailed });
+    const { model, note } = yield* resolveGateModel(client, input.workspace);
     if (note) yield* Console.error(note);
     const response = yield* Effect.acquireUseRelease(
       opencode.createSession(client, { title: "Stop Review Gate", readOnly: true, allowShell: true }),

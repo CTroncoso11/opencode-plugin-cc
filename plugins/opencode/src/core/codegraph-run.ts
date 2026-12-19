@@ -8,9 +8,11 @@ import { OpenCode as OpenCodeClient } from "@opencode/client";
 import { connectClientMcp, type ClientMcpTool, type ClientMcpToolResult } from "@opencode/client/mcp";
 import { Effect, Exit, Layer, Option, Scope } from "effect";
 import { capabilityGap } from "../lib/capabilities.ts";
-import { discoverServer, endpointHeaders, serverVersion } from "../lib/opencode-server.ts";
+import { endpointHeaders } from "../lib/opencode-server.ts";
 import "./codegraph-advice.ts";
 import { codegraphMap, codeMentions, type CodegraphMode, type CodegraphRecord } from "./domain/prompt-pack.ts";
+import { discoverServer, serverVersion } from "./opencode/discovery.ts";
+import { request, within } from "./opencode/request.ts";
 import { Codegraph, CodegraphLive, CODEGRAPH_LOOKUPS, type CodegraphLookup } from "./services/Codegraph.ts";
 import { Settings, SettingsLive } from "./services/Settings.ts";
 
@@ -38,11 +40,11 @@ const indexFolder = (directory: string, workspace: string) =>
 
 /** Whether the server already has an MCP server for codegraph in this folder. */
 const serverHasCodegraph = (directory: string) =>
-  Effect.tryPromise(async () => {
-    const endpoint = await discoverServer();
+  Effect.gen(function* () {
+    const endpoint = yield* discoverServer;
     if (!endpoint) return false;
     const client = OpenCodeClient.make({ baseUrl: endpoint.url, headers: endpointHeaders(endpoint) });
-    const listed = await client.mcp.list({ location: { directory } }, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
+    const listed = yield* request((signal) => client.mcp.list({ location: { directory } }, { signal })).pipe(within(LIST_TIMEOUT_MS));
     return listed.data.some((server) => server.name.toLowerCase().includes(CODEGRAPH_MCP_NAME));
   }).pipe(Effect.orElseSucceed(() => false));
 
@@ -88,8 +90,8 @@ export const codegraphTools = (index: string) =>
 /** Serve the codegraph tools to the server while the scope is open; false when the server cannot be reached or is too old for client MCP. */
 const serveTools = (index: string, directory: string) =>
   Effect.gen(function* () {
-    const endpoint = yield* Effect.promise(() => discoverServer().catch(() => undefined));
-    if (!endpoint || capabilityGap("clientMcp", yield* Effect.promise(() => serverVersion())) !== null) return false;
+    const endpoint = yield* discoverServer.pipe(Effect.orElseSucceed(() => undefined));
+    if (!endpoint || capabilityGap("clientMcp", yield* serverVersion()) !== null) return false;
     const tools = yield* codegraphTools(index);
     yield* Effect.acquireRelease(
       Effect.sync(() => connectClientMcp({ url: endpoint.url, name: CODEGRAPH_MCP_NAME, directory, headers: endpointHeaders(endpoint), tools })),

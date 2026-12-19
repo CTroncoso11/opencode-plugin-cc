@@ -1,5 +1,4 @@
 import { Effect, Layer } from "effect";
-import { runRoutedTask } from "../../lib/model-routing.ts";
 import { workspaceOption } from "../../lib/args.ts";
 import { EXIT } from "../../lib/errors.ts";
 import { findJob } from "../../lib/job-control.ts";
@@ -7,7 +6,8 @@ import { isRecord } from "../../lib/json.ts";
 import { commandInput } from "../cli.ts";
 import { TaskWorkerOptions } from "../domain/flags.ts";
 import { NotFoundError, UsageError } from "../errors.ts";
-import { legacyPromise, loadPacks } from "../legacy.ts";
+import { loadPacks } from "../legacy.ts";
+import { layer as routingLayer, runRoutedTask } from "../model-routing.ts";
 import { WorkspaceOnGit } from "../services/Workspace.ts";
 
 /** The detached worker of a task job: runs the request saved on the job record. */
@@ -21,8 +21,8 @@ export const taskWorker = (argv: ReadonlyArray<string>) =>
     if (!isRecord(request) || !request["taskText"]) {
       return yield* new NotFoundError({ message: `No queued task ${jobId} in ${workspace}.` });
     }
-    const last: unknown = yield* legacyPromise((): Promise<unknown> => runRoutedTask(workspace, jobId, request));
-    return isRecord(last) && last["ok"] ? EXIT.OK : EXIT.FAILED;
+    const last = yield* runRoutedTask(workspace, jobId, request);
+    return last.ok ? EXIT.OK : EXIT.FAILED;
   });
 
-export const layer = Layer.mergeAll(WorkspaceOnGit);
+export const layer = Layer.mergeAll(WorkspaceOnGit, routingLayer);

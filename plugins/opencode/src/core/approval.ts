@@ -10,14 +10,15 @@ import { readJob, type StoredJob } from "../lib/job-control.ts";
 import { stringField } from "../lib/json.ts";
 import { approvalBlocker, approvalFlags, approvedBy, DEFAULT_APPROVAL_NOTE, type PlanJob } from "../lib/plan-first.ts";
 import { generateJobId, type StateData } from "../lib/state.ts";
-import { launchTask, type WaitWindow } from "../lib/task-launch.ts";
+import type { WaitWindow } from "../lib/task-launch.ts";
 import { createJobRecord } from "../lib/tracked-jobs.ts";
 import { validateVerifyOptions } from "../lib/verify.ts";
 import { connectChecked } from "./connect.ts";
 import { UsageError, type CompanionFailure } from "./errors.ts";
-import { legacy, legacyPromise } from "./legacy.ts";
+import { legacy } from "./legacy.ts";
 import { Settings, SettingsLive } from "./services/Settings.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
+import { launchTask, layer as launchLayer, type LaunchServices } from "./task-launch.ts";
 import { nowIso } from "./time.ts";
 
 const blocked = (message: string | null): Effect.Effect<void, UsageError> =>
@@ -71,7 +72,7 @@ export interface ApprovalRequest {
   readonly wait: WaitWindow | null;
 }
 
-export const startApproval = ({ workspace: cwdWorkspace, ref, options, noteWords, wait }: ApprovalRequest): Effect.Effect<ExitCode, CompanionFailure, StateStore | Settings> =>
+export const startApproval = ({ workspace: cwdWorkspace, ref, options, noteWords, wait }: ApprovalRequest): Effect.Effect<ExitCode, CompanionFailure, StateStore | Settings | LaunchServices> =>
   Effect.gen(function* () {
     const { job: plan, workspace } = yield* legacy(() => requireJob(ref, cwdWorkspace));
     yield* assertApprovablePlan(plan, workspace);
@@ -91,8 +92,8 @@ export const startApproval = ({ workspace: cwdWorkspace, ref, options, noteWords
       id, agent: "build", model, resumeSessionId: plan.opencodeSessionId, request,
       parentJobId: plan.id, title: plan.title ?? null, recipe: plan["recipe"] ?? null, files: plan["files"] ?? [], worktree: plan.worktree ?? null,
     })));
-    return yield* legacyPromise(() => launchTask(workspace, job, { background: !!options["background"], wait }));
+    return yield* launchTask(workspace, job, { background: !!options["background"], wait });
   });
 
 /** The services an approval uses. */
-export const layer = Layer.mergeAll(StateStoreWithLock, SettingsLive);
+export const layer = Layer.mergeAll(StateStoreWithLock, SettingsLive, launchLayer);

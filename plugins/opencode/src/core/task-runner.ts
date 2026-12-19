@@ -4,10 +4,10 @@
 // OpenCode session. A hook's abort (size and timeout watchdogs) and the budget watch
 // interrupt the prompt by winning a race against it.
 
-import { Cause, Clock, Deferred, Effect, Layer, Option, Schema } from "effect";
+import { Cause, Clock, Deferred, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { CompanionError, EXIT } from "../lib/errors.ts";
 import { findJob } from "../lib/job-control.ts";
-import { createJobContext, JobAbortError, listJobHooks, runAfterRunHooks, runJobHooks, type JobContext, type RunResult } from "../lib/job-hooks.ts";
+import { createJobContext, JobAbortError, listJobHooks, type JobContext, type RunResult } from "../lib/job-hooks.ts";
 import { watchdogStopKind } from "../lib/jobs.ts";
 import { extractResponseText, type CompanionClient, type SessionMessage } from "../lib/opencode-server.ts";
 import { jobDataPath } from "../lib/state.ts";
@@ -15,10 +15,11 @@ import type { JobLog, RunOutcome, TrackedResult } from "../lib/tracked-jobs.ts";
 import { planBudget, withBudgetWatch, type BudgetWatchInput } from "./budget-watch.ts";
 import { JobRequest } from "./domain/job.ts";
 import {
-  attempt, attemptPromise, BudgetExceededError, CommandFailedError, commandFailed, defectsAsFailures, legacyErrorOf, legacyErrorOfFailure, SizeExceededError, TimeoutExceededError, type CompanionFailure,
+  attempt, BudgetExceededError, CommandFailedError, commandFailed, defectsAsFailures, legacyErrorOf, legacyErrorOfFailure, SizeExceededError, TimeoutExceededError, type CompanionFailure,
 } from "./errors.ts";
 import { writeJsonAtomic } from "./fs.ts";
-import { settledPromise } from "./promise.ts";
+import { runAfterRun, runBeforePrompt, runProgress } from "./job-hooks.ts";
+import { settledPromise, toPromise } from "./promise.ts";
 import { AuditLog, AuditLogLive } from "./services/AuditLog.ts";
 import { Git, GitLive } from "./services/Git.ts";
 import { OpenCode, OpenCodeLive } from "./services/OpenCode.ts";
@@ -64,11 +65,8 @@ const worktreeBeforeOf = (request: TaskRequest): string | null => {
   return typeof before === "string" ? before : null;
 };
 
-/** A hook's onBeforePrompt error: `--escalate` does not retry it. */
-function markBeforePrompt(error: unknown): unknown {
-  if (error instanceof Error) Object.assign(error, { beforePrompt: true });
-  return error;
-}
+/** A hook's onBeforePrompt failure: `--escalate` does not retry it. */
+const markBeforePrompt = (failure: CompanionFailure): CompanionFailure => commandFailed(Object.assign(legacyErrorOfFailure(failure), { beforePrompt: true }));
 
 interface Started {
   readonly ctx: JobContext;
@@ -79,7 +77,7 @@ interface Started {
 const recordFailure = (workspace: string, jobId: string, { ctx, outcome }: Started, failure: CompanionFailure) =>
   recordOutcome(workspace, jobId, outcome(null)).pipe(
     Effect.ignore,
-    Effect.andThen(Effect.promise(() => runAfterRunHooks(ctx, { ok: false, error: legacyErrorOfFailure(failure) }).catch(() => undefined))),
+    Effect.andThen(runAfterRun(ctx, { ok: false, error: legacyErrorOfFailure(failure) }).pipe(Effect.ignore)),
   );
 
 const sessionOf = (client: CompanionClient, jobId: string, request: TaskRequest, log: JobLog) =>
@@ -124,7 +122,7 @@ const budgetedTurn = (getCtx: () => JobContext, client: CompanionClient, sinceMs
 /** Send the prompt; a hook's abort interrupts it, and the admitted prompt's release interrupts the session. */
 const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.Deferred<never, CompanionFailure>, log: JobLog, sinceMs: number) =>
   Effect.gen(function* () {
-    yield* Effect.tryPromise({ try: () => runJobHooks("onBeforePrompt", ctx), catch: (error) => commandFailed(markBeforePrompt(error)) });
+    yield* runBeforePrompt(ctx).pipe(Effect.mapError(markBeforePrompt));
     yield* attempt(() => log.report("investigating", "Sending task to OpenCode..."));
     const { agentName, model, isWrite } = ctx.options;
     yield* attempt(() => log.log(`Agent: ${agentName}, Model: ${model ?? "agent default"}, Write: ${isWrite}, Prompt: ${ctx.prompt.length} chars`));
@@ -136,11 +134,24 @@ const promptRun = (ctx: JobContext, client: CompanionClient, aborted: Deferred.D
       readOnly: !isWrite,
       files: ctx.files,
       timeoutMs: ctx.timeoutMs,
-      onProgress: watched ? (snapshot) => runJobHooks("onProgress", ctx, snapshot) : undefined,
+      onProgress: watched ? (snapshot) => toPromise(runProgress(ctx, snapshot)) : undefined,
     });
     const budgeted = withBudgetWatch(yield* watchInput(ctx, client, sinceMs), prompt);
     return yield* withStepEvents(ctx, client, budgeted.pipe(Effect.raceFirst(Deferred.await(aborted))));
   }).pipe(Effect.mapError(classify));
+
+/**
+ * Run the onAfterRun hooks. An interruption aborts the context's signal and
+ * then waits until the hooks have settled, so what a hook cleans up (a later
+ * turn it sent, for example) is done before the run ends.
+ */
+const afterRun = (ctx: JobContext, result: RunResult, interruption: AbortController) =>
+  Effect.gen(function* () {
+    const hooks = yield* Effect.forkDetach(runAfterRun(ctx, result));
+    return yield* Fiber.join(hooks).pipe(
+      Effect.onInterrupt(() => Effect.sync(() => interruption.abort()).pipe(Effect.andThen(Fiber.await(hooks)))),
+    );
+  });
 
 /** The body of a task job: connect, snapshot, session, hooks, prompt, outcome. */
 const taskBody = (workspace: string, jobId: string, request: TaskRequest, log: JobLog) =>
@@ -182,10 +193,7 @@ const taskBody = (workspace: string, jobId: string, request: TaskRequest, log: J
       Effect.tapError((failure) => recordFailure(workspace, jobId, started, failure)),
     );
     const result: RunResult = { ok: true, text: extractResponseText("content" in response ? response : null), response };
-    yield* settledPromise((signal) => {
-      signal.addEventListener("abort", () => interruption.abort(signal.reason), { once: true });
-      return runAfterRunHooks(ctx, result);
-    }, commandFailed).pipe(Effect.mapError(classify));
+    yield* afterRun(ctx, result, interruption).pipe(Effect.mapError(classify));
     if (!result.ok) return yield* Effect.fail(classify(commandFailed(result.error ?? new Error("A job hook failed the run."))));
     const text = result.text ?? "";
     return { rendered: text, summary: text.slice(0, 500) };

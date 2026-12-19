@@ -8,6 +8,7 @@ import { UsageError, type CompanionFailure } from "../errors.ts";
 import { extendedCommandInput, legacy, loadPacks } from "../legacy.ts";
 import type { Settings } from "../services/Settings.ts";
 import type { StateStore } from "../services/StateStore.ts";
+import type { LaunchServices } from "../task-launch.ts";
 
 /** The options of approve before the packs extend them (--verify, --verify-retries). */
 export const APPROVE_SCHEMA: OptionSchema = {
@@ -15,7 +16,7 @@ export const APPROVE_SCHEMA: OptionSchema = {
   booleanOptions: ["background", "wait"],
 };
 
-export const approve = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, StateStore | Settings> =>
+export const approve = (argv: ReadonlyArray<string>): Effect.Effect<ExitCode, CompanionFailure, StateStore | Settings | LaunchServices> =>
   Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
     yield* loadPacks;

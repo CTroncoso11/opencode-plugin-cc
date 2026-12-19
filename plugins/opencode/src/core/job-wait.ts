@@ -3,7 +3,6 @@
 // the fanout of runJobs is bounded by its concurrency.
 
 import { Clock, Console, Effect, FiberSet, Layer, Option, Schedule, Schema } from "effect";
-import { refreshInbox } from "../lib/inbox-state.ts";
 import { printJobReport } from "../lib/cli.ts";
 import { EXIT, type ExitCode } from "../lib/errors.ts";
 import { isActiveJob, type StoredJob } from "../lib/job-control.ts";
@@ -14,8 +13,10 @@ import { WAITING_STATUS } from "./domain/inbox.ts";
 import { JobProgress } from "./domain/progress.ts";
 import type { CompanionFailure } from "./errors.ts";
 import { lastAttempt, stillRuns } from "../lib/attempts.ts";
-import { legacy, legacyPromise } from "./legacy.ts";
+import { legacy } from "./legacy.ts";
+import { refreshInbox } from "./opencode/inbox-refresh.ts";
 import { toPromise } from "./promise.ts";
+import { InboxWithDeps } from "./services/Inbox.ts";
 import { JobHealer, JobHealerLive } from "./services/JobHealer.ts";
 import { Process, ProcessLive } from "./services/Process.ts";
 import { StateStore, StateStoreWithLock } from "./services/StateStore.ts";
@@ -63,7 +64,7 @@ export const jobPoller = (workspace: string): Effect.Effect<JobPoll, never, JobW
         const current = yield* find(jobId);
         if (!current || !(yield* workerGone(current))) return current;
         if (current.status === WAITING_STATUS) {
-          yield* legacyPromise(() => refreshInbox(workspace, current));
+          yield* refreshInbox(workspace, current).pipe(Effect.provide(InboxWithDeps));
           return yield* find(jobId);
         }
         if (!current.opencodeSessionId) {
