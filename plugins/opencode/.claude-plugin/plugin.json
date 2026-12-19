@@ -1,6 +1,6 @@
 {
   "name": "opencode",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Use OpenCode from Claude Code to review code or delegate tasks. Plugin 3.x; needs an OpenCode 2.x server.",
   "author": {
     "name": "Cristian Troncoso",
